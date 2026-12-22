@@ -4,19 +4,122 @@ POC of an AI agent platform whose end goal is to **build itself**: you write an 
 
 > **Status:** early stage. The gateway runs locally, and the seed agent turns an issue into a pull request.
 
-## How it will work
+## Architecture
 
-```text
-issue -> agent reads it (MCP) -> generates code (LLM) -> opens a PR -> human review -> merge
+You write an issue, an agent opens a pull request, and you review it. Every model and GitHub call goes through a single gateway, so agents never hold provider keys.
+
+### Components
+
+Solid boxes work today. Dashed boxes are planned, in the version shown.
+
+```mermaid
+flowchart TB
+    person([You])
+
+    subgraph github [GitHub]
+        app[GitHub App<br/>identity of the agent]
+        repo[Repository<br/>issues and pull requests]
+    end
+
+    subgraph events [Events, v0.5.0]
+        source[Source adapter<br/>GitHub first]
+        kafka[[Kafka<br/>waiting tasks]]
+    end
+
+    subgraph runtime [Agents]
+        worker[Workers, v0.5.0<br/>one task each]
+        langgraph[LangGraph, v0.4.0<br/>steps, retries and pauses]
+        agent[Agents<br/>read, write and review]
+    end
+
+    redis[(Redis, v0.5.0<br/>one worker per issue)]
+    postgres[(Postgres<br/>keys and spend<br/>checkpoints, v0.4.0)]
+    litellm{{LiteLLM gateway<br/>keys, budget, tools}}
+    openai[OpenAI<br/>models]
+
+    app -->|one-hour token| agent
+    person -->|writes issues, reviews| repo
+    repo -->|approved issue| source
+    source -->|publishes| kafka
+    kafka -->|delivers| worker
+    worker -->|locks the issue| redis
+    worker -->|starts| langgraph
+    langgraph -->|runs| agent
+    langgraph -->|saves each step| postgres
+    agent -->|model and tool calls| litellm
+    litellm -->|keys and spend| postgres
+    litellm -->|prompts| openai
+    litellm -->|MCP tools| repo
+
+    classDef planned stroke-dasharray: 6 4
+    class source,kafka,worker,langgraph,redis planned
 ```
 
-Every model and GitHub call goes through a single LLM gateway, so agents never hold provider keys.
-
-| Layer | Responsibility | Technology |
+| Component | Role | Status |
 |---|---|---|
-| Agent definitions | Prompt, model and allowed tools of each agent | YAML (planned) |
-| Orchestration | Order of steps, state, errors and human approval | LangGraph (planned) |
-| Gateway | Access to models and tools, with keys, budgets and cost tracking | LiteLLM |
+| GitHub repository | Where work is requested, delivered and reviewed | Works |
+| GitHub App | Gives the agent its own identity, with short-lived tokens | Works |
+| LiteLLM | Single entry point to models and tools, with keys, budgets and cost tracking | Works |
+| OpenAI | Models, reached only by the gateway | Works |
+| Agents | Plan and write the change. Our own code checks and publishes it | Works, YAML definitions in v0.3.0 |
+| Postgres | Keys and spend of the gateway. Later, checkpoints and the record of finished tasks | Works for the gateway |
+| LangGraph | Order of the steps, state, retries and human approval | v0.4.0 |
+| Kafka | Holds the tasks until a worker is free | v0.5.0 |
+| Workers | Take tasks from the queue and run the agents, several in parallel | v0.5.0 |
+| Redis | Lock that keeps two workers away from the same issue | v0.5.0 |
+
+### From an issue to a merge
+
+The complete flow, as planned for v0.5.0. Today you start the agent with a command, and it goes from reading the issue to opening the pull request without the queue, the lock and the checkpoints.
+
+```mermaid
+sequenceDiagram
+    actor You
+    participant GitHub
+    participant Source as Source adapter
+    participant Kafka
+    participant Worker
+    participant Redis
+    participant LangGraph as LangGraph<br/>and agents
+    participant Postgres
+    participant LiteLLM
+    participant OpenAI
+
+    You->>GitHub: Write an issue and add the label "agent"
+    GitHub-->>Source: Approved issue
+    Source->>Kafka: Publish the task
+    Kafka->>Worker: Deliver the task
+    Worker->>Redis: Lock the issue
+    Redis-->>Worker: Locked
+    Worker->>LangGraph: Start or continue the run
+    LangGraph->>Postgres: Look for a checkpoint
+    LangGraph->>GitHub: Ask for a token as the GitHub App
+    GitHub-->>LangGraph: Token for one hour
+
+    loop Until the change is ready or a limit is reached
+        LangGraph->>LiteLLM: Ask the model
+        LiteLLM->>OpenAI: Prompt, with the real key
+        OpenAI-->>LiteLLM: Answer
+        LiteLLM->>Postgres: Record the cost
+        LiteLLM-->>LangGraph: Answer
+        LangGraph->>LiteLLM: Read files with MCP tools
+        LiteLLM->>GitHub: Read, with the token of the App
+        GitHub-->>LiteLLM: Files
+        LiteLLM-->>LangGraph: Files
+        LangGraph->>Postgres: Save a checkpoint
+    end
+
+    LangGraph->>LangGraph: Check the guardrails
+    LangGraph->>LiteLLM: Create the branch, commit and pull request
+    LiteLLM->>GitHub: Write, with the token of the App
+    GitHub-->>LiteLLM: Pull request
+    LiteLLM-->>LangGraph: Pull request
+    LangGraph-->>Worker: Finished
+    Worker->>Postgres: Record the task as finished
+    Worker->>Redis: Release the lock
+    Worker->>Kafka: Confirm the task
+    You->>GitHub: Review and merge
+```
 
 ## Roadmap
 
@@ -24,9 +127,10 @@ Every model and GitHub call goes through a single LLM gateway, so agents never h
 |---|---|---|
 | [v0.1.0](https://github.com/felipebill/platform.ai/milestone/1) | Gateway with OpenAI and GitHub MCP | Human, with Claude Code |
 | [v0.2.0](https://github.com/felipebill/platform.ai/milestone/2) | Seed agent: reads an issue and opens a PR | Human, with Claude Code |
-| v0.3.0 | Agent definitions in YAML | The agent |
-| v0.4.0 | Orchestration with LangGraph | The agent, with human help |
-| v0.5.0 | RAG over the repository itself | The platform |
+| [v0.3.0](https://github.com/felipebill/platform.ai/milestone/3) | Agents in YAML, with a loop and answers to the review | The agent, with human help |
+| [v0.4.0](https://github.com/felipebill/platform.ai/milestone/4) | Agents that work together, with LangGraph and checkpoints | The agent, with human help |
+| [v0.5.0](https://github.com/felipebill/platform.ai/milestone/5) | Runs started by events, with Kafka, Redis and parallel workers | The agent, with human help |
+| [v0.6.0](https://github.com/felipebill/platform.ai/milestone/6) | RAG over the repository itself | The agent, with human help |
 
 ## Getting started
 

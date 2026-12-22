@@ -6,7 +6,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 from platform_agent import cli
-from platform_agent.planner import Change, Plan, PlanError, validate
+from platform_agent.errors import AgentError
+from platform_agent.guardrails import MAX_ATTEMPTS
+from platform_agent.planner import Change, Plan, check_plan
 
 FILES = {"README.md": "# Demo", "src/app.py": "print('hi')"}
 ISSUE = {
@@ -21,13 +23,14 @@ PLAN = {
     "summary": "Add a section.",
     "changes": [{"path": "README.md", "action": "modify", "reason": "Add how to run."}],
 }
+NEW_README = {"files": [{"path": "README.md", "content": "# Demo\n\nRun `python src/app.py`.\n"}]}
 
 
 class FakeGateway(ThreadingHTTPServer):
     def __init__(self):
         super().__init__(("127.0.0.1", 0), Handler)
         self.issue = dict(ISSUE)
-        self.answers = [{"paths": ["README.md", "made-up.md"]}, PLAN]
+        self.answers = [{"paths": ["README.md", "made-up.md"]}, PLAN, NEW_README]
         self.prompts = []
         self.headers_seen = []
 
@@ -97,12 +100,13 @@ def gateway(monkeypatch, tmp_path):
     server.shutdown()
 
 
-def test_prints_the_plan(gateway, capsys):
+def test_prints_the_plan_and_the_diff(gateway, capsys):
     cli.main()
     output = capsys.readouterr().out
     assert "modify  README.md" in output
     assert "Files read: README.md\n" in output
-    assert "Tokens used: 200" in output
+    assert "+Run `python src/app.py`." in output
+    assert "Calls to the model: 3. Tokens used: 300." in output
     # The content of the chosen file reaches the model, and only with the App's token.
     assert "<file path='README.md'>\n# Demo" in gateway.prompts[1]
     assert set(gateway.headers_seen) == {"Bearer ghs_test"}
@@ -123,10 +127,32 @@ def test_refuses_the_issue_before_calling_the_model(gateway, change, message):
     assert gateway.prompts == []
 
 
-def test_answer_in_the_wrong_format(gateway):
-    gateway.answers = [{"files": "README.md"}]
-    with pytest.raises(SystemExit, match="Failed"):
+def test_answer_in_the_wrong_format_is_rejected(gateway):
+    gateway.answers = [{"files": "README.md"}] * MAX_ATTEMPTS
+    with pytest.raises(SystemExit, match="Failed: .*wrong format"):
         cli.main()
+    assert len(gateway.prompts) == MAX_ATTEMPTS
+
+
+def test_the_model_can_fix_a_rejected_answer(gateway, capsys):
+    gateway.answers.insert(2, {"files": [{"path": ".github/workflows/ci.yml", "content": "on: push"}]})
+    cli.main()
+    assert "blocked path: .github/workflows/ci.yml" in gateway.prompts[3]
+    assert "ci.yml" not in capsys.readouterr().out
+
+
+def test_generated_code_is_neither_executed_nor_saved(gateway, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    code = "from pathlib import Path\nPath('executed').touch()\n"
+    gateway.answers = [
+        {"paths": []},
+        {"summary": "x", "changes": [{"path": "src/app.py", "action": "modify", "reason": "x"}]},
+        {"files": [{"path": "src/app.py", "content": code}]},
+    ]
+    cli.main()
+    assert list(tmp_path.iterdir()) == []
+    # A file of the plan is read even when the model did not ask for it.
+    assert "print('hi')" in gateway.prompts[2]
 
 
 @pytest.mark.parametrize(
@@ -134,17 +160,12 @@ def test_answer_in_the_wrong_format(gateway):
     [
         ("missing.md", "modify", "does not exist"),
         ("README.md", "create", "already exists"),
-        ("../outside.md", "create", "invalid path"),
-        ("/etc/passwd", "create", "invalid path"),
-        ("src\\app.py", "create", "invalid path"),
+        ("readme.md", "create", "name is taken"),
+        ("src", "create", "name is taken"),
+        ("gateway/config.yaml", "modify", "blocked path"),
     ],
 )
 def test_plan_that_does_not_match_the_repository(path, action, message):
     plan = Plan(summary="x", changes=[Change(path=path, action=action, reason="x")])
-    with pytest.raises(PlanError, match=message):
-        validate(plan, set(FILES))
-
-
-def test_empty_plan():
-    with pytest.raises(PlanError, match="no files"):
-        validate(Plan(summary="x", changes=[]), set(FILES))
+    with pytest.raises(AgentError, match=message):
+        check_plan(plan, {path: 10 for path in FILES})

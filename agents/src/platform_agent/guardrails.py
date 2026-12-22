@@ -1,0 +1,101 @@
+"""The rules the model cannot change.
+
+Everything here is plain code that runs on the model's output, never a request in a
+prompt. This file is itself a blocked path. The rules narrow what reaches a pull request;
+the review by a person and the ruleset on `main` are what protect the repository.
+"""
+
+import unicodedata
+from collections.abc import Collection
+from pathlib import PurePosixPath
+
+from .errors import AgentError, Refused
+
+AGENT_LABEL = "agent"
+
+# Limits per run.
+MAX_MODEL_CALLS = 8
+MAX_ATTEMPTS = 3
+MAX_OUTPUT_TOKENS = 32_000
+MAX_FILES_READ = 10
+MAX_CHANGES = 10
+MAX_FILE_BYTES = 60_000
+MAX_TOTAL_BYTES = 150_000
+
+# Files and directories. Compared without case, because Windows and macOS ignore it.
+BLOCKED_PATHS = (
+    ".git",
+    ".github",
+    "gateway",
+    "agents/src/platform_agent/guardrails.py",
+    "agents/src/platform_agent/github_app.py",
+    "agents/tests/test_guardrails.py",
+)
+
+
+def check_issue(*, number: int, author: str, labels: Collection[str], state: str, owner: str) -> None:
+    """Refuse anything the owner of the repository did not write and approve.
+
+    The repository is public: anyone can open an issue, and its text is given to the
+    model. Only people with write access can add a label.
+    """
+    if author.lower() != owner.lower():
+        raise Refused(f"issue #{number} was opened by {author}, not by {owner}")
+    if AGENT_LABEL not in labels:
+        raise Refused(f"issue #{number} does not have the label '{AGENT_LABEL}'")
+    if state.lower() != "open":
+        raise Refused(f"issue #{number} is {state}")
+
+
+def check_path(value: str) -> None:
+    """Accept only a plain relative path outside the blocked ones."""
+    path = PurePosixPath(value)
+    is_plain = value.isprintable() and not any(character in value for character in '\\:*?"<>|~')
+    if not is_plain or str(path) != value or path.is_absolute() or value == "." or ".." in path.parts:
+        raise AgentError(f"invalid path: {value!r}")
+    # Windows drops trailing dots and spaces, so ".github./x" would become ".github/x".
+    if any(part != part.rstrip(". ") for part in path.parts):
+        raise AgentError(f"invalid path: {value!r}")
+
+    lowered = PurePosixPath(value.lower())
+    if any(part.startswith(".env") for part in lowered.parts):
+        raise AgentError(f"blocked path: {value}")
+    for blocked in map(PurePosixPath, BLOCKED_PATHS):
+        # Also the parents: in Git, a file named "agents" would replace the whole directory.
+        if lowered.is_relative_to(blocked) or blocked.is_relative_to(lowered):
+            raise AgentError(f"blocked path: {value}")
+
+
+def check_paths(paths: list[str]) -> None:
+    if not paths:
+        raise AgentError("no files are changed")
+    if len(paths) > MAX_CHANGES:
+        raise AgentError(f"{len(paths)} files are changed, and the limit is {MAX_CHANGES}")
+    if len({path.lower() for path in paths}) != len(paths):
+        raise AgentError("the same file appears twice")
+    for path in paths:
+        check_path(path)
+
+
+def check_contents(contents: dict[str, str]) -> None:
+    check_paths(list(contents))
+    total = 0
+    for path, content in contents.items():
+        # They could hide part of the change from the person who reviews it.
+        if hidden := {character for character in content if _is_hidden(character)}:
+            codes = ", ".join(sorted(f"U+{ord(character):04X}" for character in hidden))
+            raise AgentError(f"{path} has control characters: {codes}")
+        size = len(content.encode())
+        if size > MAX_FILE_BYTES:
+            raise AgentError(f"{path} has {size} bytes, and the limit is {MAX_FILE_BYTES}")
+        total += size
+    if total > MAX_TOTAL_BYTES:
+        raise AgentError(f"the change has {total} bytes, and the limit is {MAX_TOTAL_BYTES}")
+
+
+def _is_hidden(character: str) -> bool:
+    """Control characters, and the ones that change the direction of the text."""
+    if character in "\n\r\t":
+        return False
+    is_bidirectional = "\u202a" <= character <= "\u202e" or "\u2066" <= character <= "\u2069"
+    return is_bidirectional or unicodedata.category(character) == "Cc"

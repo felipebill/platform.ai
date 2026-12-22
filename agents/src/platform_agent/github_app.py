@@ -9,12 +9,14 @@ from pathlib import Path
 
 import jwt
 
+from .errors import AgentError
+
 GITHUB_API = "https://api.github.com"
 # Asked for on every token, so extra permissions given to the App are not passed on.
 PERMISSIONS = {"contents": "write", "pull_requests": "write", "issues": "read"}
 
 
-class GitHubAppError(Exception):
+class GitHubAppError(AgentError):
     """The App is misconfigured, or GitHub refused to issue a token."""
 
 

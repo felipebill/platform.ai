@@ -1,7 +1,11 @@
 # LiteLLM configuration. Secrets are read from the environment, never written here.
 
-# Models arrive with issue #4.
-model_list: []
+model_list:
+  # Clients ask for the alias, so the model can change here without touching them.
+  - model_name: default
+    litellm_params:
+      model: openai/gpt-6.2-sol
+      api_key: os.environ/OPENAI_API_KEY
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY

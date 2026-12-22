@@ -6,21 +6,21 @@ The LiteLLM gateway, the single entry point to models and tools, with a Postgres
 
 You need Docker with Compose. Run the commands in this folder; on Windows, use Git Bash.
 
-1. Create the `.env` file:
+1. Create the `.env` file and fill in the blank secrets with random values:
 
    ```bash
-   cp .env.example .env
+   [ -f .env ] || cp .env.example .env
+   sed -i -e 's/\r$//' \
+     -e "s/^LITELLM_MASTER_KEY=$/&sk-$(openssl rand -hex 24)/" \
+     -e "s/^LITELLM_SALT_KEY=$/&sk-$(openssl rand -hex 24)/" \
+     -e "s/^POSTGRES_PASSWORD=$/&$(openssl rand -hex 24)/" \
+     -e 's/^POSTGRES_USER=$/&litellm/' \
+     -e 's/^POSTGRES_DB=$/&litellm/' .env
    ```
 
-2. Fill in these variables. `OPENAI_API_KEY` and `GITHUB_MCP_TOKEN` can stay empty for now.
+   Running it again is safe: it never changes a value that is already set.
 
-   | Variable | Value |
-   |---|---|
-   | `LITELLM_MASTER_KEY` | `sk-` followed by the output of `openssl rand -hex 24` |
-   | `LITELLM_SALT_KEY` | `sk-` followed by the output of another `openssl rand -hex 24` |
-   | `POSTGRES_USER` | `litellm` |
-   | `POSTGRES_PASSWORD` | The output of `openssl rand -hex 24` |
-   | `POSTGRES_DB` | `litellm` |
+2. Open `.env` and set `OPENAI_API_KEY` to a key from the [OpenAI dashboard](https://platform.openai.com/api-keys), from a project with a spending limit. `GITHUB_MCP_TOKEN` can stay empty for now.
 
 3. Start the services and wait until they are healthy. The first run downloads a few gigabytes.
 
@@ -35,6 +35,28 @@ You need Docker with Compose. Run the commands in this folder; on Windows, use G
    ```
 
 The admin UI is at <http://127.0.0.1:4000/ui>, with user `admin` and the master key as the password. The gateway is published on `127.0.0.1` only, so other machines cannot reach it.
+
+## Create a virtual key and test it
+
+Clients never use the OpenAI key. They get a virtual key that only reaches the `default` model alias and stops working after US$ 5 of total spend. The scripts need Python 3.10 or later and no packages.
+
+1. Create the key. It is shown only once:
+
+   ```bash
+   python scripts/create_key.py
+   ```
+
+2. Copy `../agents/.env.example` to `../agents/.env` and paste the key there.
+
+3. Run the smoke test. It makes one real call to OpenAI, which costs a fraction of a cent:
+
+   ```bash
+   python scripts/smoke_test.py
+   ```
+
+It checks that the model answers, that the spend is recorded on the key, and that an invalid key and a model outside the key's list are refused. The spend also appears in the admin UI, but it can take a minute.
+
+To change the model behind `default`, edit `config.yaml` and run `docker compose restart litellm`.
 
 ## Everyday commands
 

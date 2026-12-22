@@ -5,14 +5,16 @@ The master key is only used to create, and then delete, a key without permission
 
 import argparse
 
-from _gateway import DEFAULT_BASE_URL, ROOT, McpClient, McpError, call, load_env, require
+from _gateway import DEFAULT_BASE_URL, ROOT, call, load_env, require
 from platform_agent.github_app import GitHubAppError, installation_token
+from platform_agent.mcp import McpClient, McpError
 
 AGENT_ENV = ROOT / "agents" / ".env"
 GATEWAY_ENV = ROOT / "gateway" / ".env"
 EXPECTED_TOOLS = {
     "issue_read",
     "get_file_contents",
+    "get_repository_tree",
     "list_pull_requests",
     "create_branch",
     "push_files",

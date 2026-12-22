@@ -66,6 +66,7 @@ The gateway connects to GitHub's [remote MCP server](https://github.com/github/g
 |---|---|
 | `issue_read` | Read an issue |
 | `get_file_contents` | Read files and folders |
+| `get_repository_tree` | List all the files |
 | `list_pull_requests` | Find open pull requests |
 | `create_branch` | Create a branch |
 | `push_files` | Commit files to a branch |

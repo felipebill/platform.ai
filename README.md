@@ -1,3 +1,48 @@
 # platform.ai
 
-POC of an AI agent platform.
+POC of an AI agent platform whose end goal is to **build itself**: you write an issue, an agent implements it through the platform, and you review the pull request.
+
+> **Status:** early stage. The repository structure is in place; there is no application code yet.
+
+## How it will work
+
+```
+issue -> agent reads it (MCP) -> generates code (LLM) -> opens a PR -> human review -> merge
+```
+
+Every model and GitHub call goes through a single LLM gateway, so agents never hold provider keys.
+
+| Layer | Responsibility | Technology |
+|---|---|---|
+| Agent definitions | Prompt, model and allowed tools of each agent | YAML (planned) |
+| Orchestration | Order of steps, state, errors and human approval | LangGraph (planned) |
+| Gateway | Access to models and tools, with keys, budgets and cost tracking | LiteLLM (planned for v0.1.0) |
+
+## Roadmap
+
+| Version | Delivery | Built by |
+|---|---|---|
+| [v0.1.0](https://github.com/felipebill/platform.ai/milestone/1) | Gateway with OpenAI and GitHub MCP | Human |
+| [v0.2.0](https://github.com/felipebill/platform.ai/milestone/2) | Seed agent: reads an issue and opens a PR | Human |
+| v0.3.0 | Agent definitions in YAML | The agent |
+| v0.4.0 | Orchestration with LangGraph | The agent, with human help |
+| v0.5.0 | RAG over the repository itself | The platform |
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| [`gateway/`](gateway/) | LLM gateway configuration |
+| [`agents/`](agents/) | Agent code and definitions |
+| [`docs/adr/`](docs/adr/) | Architecture decision records |
+
+## Conventions
+
+- Everything in the repository is written in English.
+- One pull request per issue, linked with `Closes #N`.
+- Commits follow [Conventional Commits](https://www.conventionalcommits.org/).
+- Secrets live only in untracked `.env` files. Each `.env.example` lists the variables, without values.
+
+## License
+
+[MIT](LICENSE)

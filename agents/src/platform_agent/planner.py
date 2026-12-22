@@ -6,8 +6,8 @@ from typing import Literal
 from pydantic import Field
 
 from .errors import AgentError
-from .github import Issue, Repository
-from .guardrails import MAX_CHANGES, MAX_FILE_BYTES, MAX_FILES_READ, check_paths
+from .github import File, Issue, Repository
+from .guardrails import MAX_CHANGES, MAX_FILE_BYTES, MAX_FILES_READ, check_paths, check_text
 from .model import Answer, Model
 
 
@@ -22,34 +22,48 @@ class Change(Answer):
 
 
 class Plan(Answer):
+    title: str = Field(description="Title of the pull request, in the imperative, up to 72 characters")
     summary: str = Field(description="The approach, in two or three sentences")
     changes: list[Change]
 
 
-def make_plan(model: Model, repository: Repository, issue: Issue) -> tuple[Plan, dict[str, str]]:
+def make_plan(
+    model: Model, repository: Repository, issue: Issue, known: dict[str, File], *, is_update: bool
+) -> tuple[Plan, dict[str, str]]:
     """Return the plan and the contents of the files it is based on."""
-    sizes = repository.files()
+    sizes = {path: file.size for path, file in known.items()}
     context = f"{issue.as_prompt()}\n\nFiles in the repository:\n" + "\n".join(sorted(sizes))
 
     selection = model.ask(
         f"{context}\n\nChoose up to {MAX_FILES_READ} files you need to read to plan this change.", Selection
     )
     # Paths that do not exist are dropped: the model may guess a name.
-    known = [path for path in dict.fromkeys(selection.paths) if path in sizes]
-    readable = [path for path in known if sizes[path] <= MAX_FILE_BYTES]
+    existing = [path for path in dict.fromkeys(selection.paths) if path in sizes]
+    readable = [path for path in existing if sizes[path] <= MAX_FILE_BYTES]
     files = {path: repository.read(path) for path in readable[:MAX_FILES_READ]}
 
+    update = ""
+    if is_update:
+        update = (
+            " An open pull request already works on this issue, and the files above include its changes. "
+            "Plan only what is still missing, and list no files if nothing is."
+        )
     plan = model.ask(
         f"{context}\n\n{files_as_prompt(files)}\n\n"
-        f"Plan the change. List every file to create or modify, {MAX_CHANGES} at most.",
+        f"Plan the change. List every file to create or modify, {MAX_CHANGES} at most.{update}",
         Plan,
-        lambda answer: check_plan(answer, sizes),
+        lambda answer: check_plan(answer, sizes, may_be_empty=is_update),
     )
     return plan, files
 
 
-def check_plan(plan: Plan, sizes: dict[str, int]) -> None:
+def check_plan(plan: Plan, sizes: dict[str, int], *, may_be_empty: bool = False) -> None:
     """Check the plan against the repository instead of trusting the model."""
+    if may_be_empty and not plan.changes:
+        return
+    check_text(plan.title, plan.summary, *(change.reason for change in plan.changes))
+    if not plan.title.strip() or len(plan.title) > 72 or "\n" in plan.title:
+        raise AgentError("the title must be one line of up to 72 characters")
     check_paths([change.path for change in plan.changes])
     # A new file must not take the place of a directory, or of a file with another case.
     taken = {str(item).lower() for path in sizes for item in (path, *PurePosixPath(path).parents)}

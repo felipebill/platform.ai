@@ -31,6 +31,12 @@ class Model:
         self.client = client
         self.calls = 0
         self.tokens = 0
+        self.name = "unknown"
+        self.cost: float | None = 0.0
+
+    @property
+    def cost_text(self) -> str:
+        return "unknown" if self.cost is None else f"US$ {self.cost:.4f}"
 
     def ask(
         self, prompt: str, answer: type[AnswerType], check: Callable[[AnswerType], None] = lambda _: None
@@ -57,12 +63,17 @@ class Model:
             raise AgentError(f"the run reached the limit of {MAX_MODEL_CALLS} calls to the model")
         self.calls += 1
         schema = {"name": answer.__name__, "strict": True, "schema": answer.model_json_schema()}
-        completion = self.client.chat.completions.create(
+        response = self.client.chat.completions.with_raw_response.create(
             model=MODEL,
             messages=messages,
             max_completion_tokens=MAX_OUTPUT_TOKENS,
             response_format={"type": "json_schema", "json_schema": schema},
         )
+        completion = response.parse()
+        # The gateway answers with the alias in the body, and with the real model and cost here.
+        self.name = response.headers.get("x-litellm-model-name", MODEL)
+        cost = response.headers.get("x-litellm-response-cost")
+        self.cost = None if cost is None or self.cost is None else self.cost + float(cost)
         if completion.usage:
             self.tokens += completion.usage.total_tokens
         choice = completion.choices[0]

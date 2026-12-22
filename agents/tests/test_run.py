@@ -1,6 +1,7 @@
 """Run the command against a fake gateway that speaks MCP and the OpenAI API."""
 
 import json
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -20,6 +21,7 @@ ISSUE = {
     "labels": ["agent"],
 }
 PLAN = {
+    "title": "Explain how to run",
     "summary": "Add a section.",
     "changes": [{"path": "README.md", "action": "modify", "reason": "Add how to run."}],
 }
@@ -33,6 +35,28 @@ class FakeGateway(ThreadingHTTPServer):
         self.answers = [{"paths": ["README.md", "made-up.md"]}, PLAN, NEW_README]
         self.prompts = []
         self.headers_seen = []
+        # A small GitHub: files by commit, branches, pull requests and the calls that write.
+        self.commits = {"c0": dict(FILES)}
+        self.branches = {"main": "c0"}
+        self.pulls = []
+        self.writes = []
+        self.failing_tool = None
+        self.before_answer = {}
+
+    def list_pulls(self):
+        return [
+            {
+                **pull,
+                "html_url": f"https://github.com/me/app/pull/{pull['number']}",
+                "head": {
+                    "ref": pull["branch"],
+                    "sha": self.branches.get(pull["branch"], "x"),
+                    "repo": {"full_name": pull.get("repo", "me/app")},
+                },
+            }
+            for pull in self.pulls
+            if pull.get("state", "open") == "open"
+        ]
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -41,7 +65,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if self.path == "/v1/chat/completions":
-            return self.reply(self.chat(body))
+            headers = {"x-litellm-model-name": "openai/real-model", "x-litellm-response-cost": "0.0025"}
+            return self.reply(self.chat(body), headers)
         assert self.path == "/github/mcp"
         self.server.headers_seen.append(self.headers["x-mcp-github-authorization"])
         if body["method"] == "tools/call":
@@ -52,6 +77,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def chat(self, body):
         self.server.prompts.append(body["messages"][-1]["content"])
+        self.server.before_answer.pop(len(self.server.prompts), lambda: None)()
         message = {"role": "assistant", "content": json.dumps(self.server.answers.pop(0))}
         return {
             "id": "1",
@@ -64,23 +90,69 @@ class Handler(BaseHTTPRequestHandler):
 
     def tool(self, name, arguments):
         assert (arguments["owner"], arguments["repo"]) == ("me", "app")
+        github = self.server
+        if name == f"github-{github.failing_tool}":
+            return {**text("GitHub is down"), "isError": True}
+        if name in WRITES:
+            github.writes.append(name.removeprefix("github-"))
+            return text(json.dumps(WRITES[name](github, **arguments) or {}))
+        if name == "github-list_pull_requests":
+            return text(json.dumps(github.list_pulls() if arguments["page"] == 1 else []))
+        files = github.commits[arguments.get("tree_sha") or arguments.get("sha") or github.branches["main"]]
         if name == "github-issue_read":
             return text(json.dumps(self.server.issue))
         if name == "github-get_repository_tree":
-            tree = [{"path": path, "type": "blob", "size": len(body)} for path, body in FILES.items()]
+            tree = [
+                {"path": path, "type": "blob", "size": len(body), "sha": f"sha of {body}"}
+                for path, body in files.items()
+            ]
             return text(json.dumps({"tree": [*tree, {"path": "src", "type": "tree"}], "truncated": False}))
         assert name == "github-get_file_contents"
-        file = {"type": "resource", "resource": {"uri": "repo://x", "text": FILES[arguments["path"]]}}
+        file = {"type": "resource", "resource": {"uri": "repo://x", "text": files[arguments["path"]]}}
         return {"content": [*text("successfully downloaded text file")["content"], file]}
 
-    def reply(self, body):
+    def reply(self, body, headers=None):
         self.send_response(200)
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
         self.wfile.write(json.dumps(body).encode())
 
     def log_message(self, *args):
         pass
+
+
+def create_branch(github, branch, **_):
+    github.branches[branch] = github.branches["main"]
+
+
+def push_files(github, branch, files, message, **_):
+    commit = f"c{len(github.commits)}"
+    changed = {file["path"]: file["content"] for file in files}
+    github.commits[commit] = {**github.commits[github.branches[branch]], **changed}
+    github.branches[branch] = commit
+
+
+def create_pull_request(github, head, base, title, body, **_):
+    number = len(github.pulls) + 50
+    github.pulls.append({"number": number, "title": title, "body": body, "branch": head, "labels": []})
+    return {"id": "1", "url": f"https://github.com/me/app/pull/{number}"}
+
+
+def update_pull_request(github, pullNumber, body, **_):  # noqa: N803
+    github.pulls[pullNumber - 50]["body"] = body
+
+
+def issue_write(github, method, issue_number, labels, **_):
+    assert method == "update"
+    github.pulls[issue_number - 50]["labels"] = labels
+
+
+WRITES = {
+    f"github-{tool.__name__}": tool
+    for tool in (create_branch, push_files, create_pull_request, update_pull_request, issue_write)
+}
 
 
 def text(value):
@@ -100,13 +172,21 @@ def gateway(monkeypatch, tmp_path):
     server.shutdown()
 
 
-def test_prints_the_plan_and_the_diff(gateway, capsys):
+def test_opens_a_pull_request(gateway, capsys):
     cli.main()
     output = capsys.readouterr().out
     assert "modify  README.md" in output
     assert "Files read: README.md\n" in output
     assert "+Run `python src/app.py`." in output
-    assert "Calls to the model: 3. Tokens used: 300." in output
+    assert "Pull request opened: https://github.com/me/app/pull/50" in output
+    assert gateway.writes == ["create_branch", "push_files", "create_pull_request", "issue_write"]
+    [pull] = gateway.pulls
+    assert pull["title"] == "Explain how to run"
+    assert pull["labels"] == ["agent-authored"]
+    assert pull["body"].startswith("Closes #12.\n\nAdd a section.")
+    assert "| openai/real-model | 3 | 300 | US$ 0.0075 |" in pull["body"]
+    assert "python src/app.py" in gateway.commits[gateway.branches[pull["branch"]]]["README.md"]
+    assert gateway.commits[gateway.branches["main"]] == FILES
     # The content of the chosen file reaches the model, and only with the App's token.
     assert "<file path='README.md'>\n# Demo" in gateway.prompts[1]
     assert set(gateway.headers_seen) == {"Bearer ghs_test"}
@@ -146,7 +226,11 @@ def test_generated_code_is_neither_executed_nor_saved(gateway, monkeypatch, tmp_
     code = "from pathlib import Path\nPath('executed').touch()\n"
     gateway.answers = [
         {"paths": []},
-        {"summary": "x", "changes": [{"path": "src/app.py", "action": "modify", "reason": "x"}]},
+        {
+            "title": "x",
+            "summary": "x",
+            "changes": [{"path": "src/app.py", "action": "modify", "reason": "x"}],
+        },
         {"files": [{"path": "src/app.py", "content": code}]},
     ]
     cli.main()
@@ -166,6 +250,105 @@ def test_generated_code_is_neither_executed_nor_saved(gateway, monkeypatch, tmp_
     ],
 )
 def test_plan_that_does_not_match_the_repository(path, action, message):
-    plan = Plan(summary="x", changes=[Change(path=path, action=action, reason="x")])
+    plan = Plan(title="x", summary="x", changes=[Change(path=path, action=action, reason="x")])
     with pytest.raises(AgentError, match=message):
         check_plan(plan, {path: 10 for path in FILES})
+
+
+def test_dry_run_writes_nothing(gateway, monkeypatch, capsys):
+    monkeypatch.setattr("sys.argv", [*sys.argv, "--dry-run"])
+    cli.main()
+    assert "+Run `python src/app.py`." in capsys.readouterr().out
+    assert gateway.writes == []
+
+
+def test_running_again_updates_the_same_pull_request(gateway, capsys):
+    cli.main()
+    gateway.pulls[0]["labels"].append("docs")
+    gateway.writes.clear()
+    change = {"path": "docs.md", "action": "create", "reason": "x"}
+    gateway.answers = [
+        {"paths": ["README.md"]},
+        {"title": "Add docs", "summary": "Add the docs.", "changes": [change]},
+        {"files": [{"path": "docs.md", "content": "Docs"}]},
+    ]
+    cli.main()
+    assert "Pull request updated: https://github.com/me/app/pull/50" in capsys.readouterr().out
+    assert gateway.writes == ["push_files", "update_pull_request"]
+    [pull] = gateway.pulls
+    assert "Closes #12." in pull["body"] and "## Update\n\nAdd the docs." in pull["body"]
+    assert pull["labels"] == ["agent-authored", "docs"]
+    # The model saw the first version of the pull request, and the commit keeps it.
+    assert "python src/app.py" in gateway.prompts[4]
+    files = gateway.commits[gateway.branches[pull["branch"]]]
+    assert "python src/app.py" in files["README.md"] and files["docs.md"] == "Docs\n"
+
+
+def test_running_again_with_nothing_missing(gateway, capsys):
+    cli.main()
+    gateway.writes.clear()
+    gateway.answers = [{"paths": []}, {"title": "", "summary": "It is complete.", "changes": []}]
+    cli.main()
+    assert "Nothing is missing" in capsys.readouterr().out
+    assert gateway.writes == []
+
+
+@pytest.mark.parametrize("pull", [{"state": "closed"}, {"repo": "stranger/app"}])
+def test_ignores_closed_and_forked_pull_requests(gateway, pull):
+    old = {"number": 50, "body": "", "branch": "agent/issue-12-1", "labels": [], **pull}
+    gateway.pulls.append(old)
+    cli.main()
+    assert len(gateway.pulls) == 2
+    assert gateway.pulls[1]["branch"] != old["branch"]
+
+
+@pytest.mark.parametrize(
+    ("tool", "writes"),
+    [
+        ("create_branch", []),
+        ("push_files", ["create_branch"]),
+        ("create_pull_request", ["create_branch", "push_files"]),
+    ],
+)
+def test_a_failure_leaves_no_pull_request(gateway, tool, writes):
+    gateway.failing_tool = tool
+    with pytest.raises(SystemExit, match="Failed: GitHub is down"):
+        cli.main()
+    assert gateway.writes == writes
+    assert gateway.pulls == []
+
+    # The next run starts clean.
+    gateway.failing_tool = None
+    gateway.answers = [{"paths": []}, PLAN, NEW_README]
+    cli.main()
+    assert len(gateway.pulls) == 1
+
+
+def test_a_missing_label_is_only_a_warning(gateway, capsys):
+    gateway.failing_tool = "issue_write"
+    cli.main()
+    output = capsys.readouterr().out
+    assert "Pull request opened" in output
+    assert "Warning: the label 'agent-authored' was not added: GitHub is down" in output
+
+
+def test_does_not_overwrite_a_file_changed_during_the_run(gateway):
+    def somebody_pushes():
+        gateway.commits["c1"] = {**FILES, "README.md": "# Changed"}
+        gateway.branches["main"] = "c1"
+
+    gateway.before_answer[3] = somebody_pushes
+    with pytest.raises(SystemExit, match="README.md changed during the run"):
+        cli.main()
+    assert gateway.writes == []
+
+
+def test_does_not_overwrite_a_pull_request_changed_during_the_run(gateway):
+    cli.main()
+    gateway.writes.clear()
+    [pull] = gateway.pulls
+    gateway.answers = [{"paths": []}, PLAN, {"files": [{"path": "README.md", "content": "# Other"}]}]
+    gateway.before_answer[6] = lambda: push_files(gateway, pull["branch"], [], "x")
+    with pytest.raises(SystemExit, match="the pull request changed during the run"):
+        cli.main()
+    assert gateway.writes == []

@@ -5,6 +5,7 @@ prompt. This file is itself a blocked path. The rules narrow what reaches a pull
 the review by a person and the ruleset on `main` are what protect the repository.
 """
 
+import re
 import unicodedata
 from collections.abc import Collection
 from pathlib import PurePosixPath
@@ -82,15 +83,29 @@ def check_contents(contents: dict[str, str]) -> None:
     total = 0
     for path, content in contents.items():
         # They could hide part of the change from the person who reviews it.
-        if hidden := {character for character in content if _is_hidden(character)}:
-            codes = ", ".join(sorted(f"U+{ord(character):04X}" for character in hidden))
-            raise AgentError(f"{path} has control characters: {codes}")
+        _check_hidden(path, content)
         size = len(content.encode())
         if size > MAX_FILE_BYTES:
             raise AgentError(f"{path} has {size} bytes, and the limit is {MAX_FILE_BYTES}")
         total += size
     if total > MAX_TOTAL_BYTES:
         raise AgentError(f"the change has {total} bytes, and the limit is {MAX_TOTAL_BYTES}")
+
+
+def check_text(*texts: str) -> None:
+    """Check the text of the pull request, which GitHub reads for commands."""
+    for text in texts:
+        _check_hidden("the plan", text)
+        if re.search(r"(?<!`)@\w", text):
+            raise AgentError("the plan mentions a user. Write names with @ inside backticks")
+        if re.search(r"\b(close[sd]?|fix(es|ed)?|resolve[sd]?)\b:?\s+\S*(#|/issues/)\d", text, re.IGNORECASE):
+            raise AgentError("the plan closes an issue. The pull request already does it")
+
+
+def _check_hidden(name: str, text: str) -> None:
+    if hidden := {character for character in text if _is_hidden(character)}:
+        codes = ", ".join(sorted(f"U+{ord(character):04X}" for character in hidden))
+        raise AgentError(f"{name} has control characters: {codes}")
 
 
 def _is_hidden(character: str) -> bool:

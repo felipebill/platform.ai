@@ -19,6 +19,8 @@ EXPECTED_TOOLS = {
     "create_branch",
     "push_files",
     "create_pull_request",
+    "update_pull_request",
+    "issue_write",
 }
 
 

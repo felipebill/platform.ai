@@ -1,0 +1,10 @@
+# LiteLLM configuration. Secrets are read from the environment, never written here.
+
+# Models arrive with issue #4.
+model_list: []
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  database_url: os.environ/DATABASE_URL
+  # Clients connect directly, with no reverse proxy in front.
+  trusted_proxy_ranges: []

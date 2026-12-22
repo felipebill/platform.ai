@@ -1,0 +1,58 @@
+name: platform-ai
+
+# Images are pinned by digest: the tag is only there for people to read.
+# Before changing the LiteLLM version, follow "Upgrading LiteLLM" in README.md.
+services:
+  litellm:
+    image: ghcr.io/berriai/litellm:v1.114.2@sha256:bbd6a42197374609fba9da8ca2e4a48d96cae2c60662d94ecd4627fe3481bec3
+    command: ["--config", "/app/config.yaml", "--port", "4000"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:4000:4000"
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set it in gateway/.env}
+      LITELLM_SALT_KEY: ${LITELLM_SALT_KEY:?set it in gateway/.env}
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      # Readiness also checks the database connection.
+      test:
+        - CMD
+        - python3
+        - -c
+        - |
+          import json, urllib.request
+          body = json.load(urllib.request.urlopen("http://127.0.0.1:4000/health/readiness", timeout=5))
+          raise SystemExit(body.get("db") != "connected")
+      interval: 10s
+      timeout: 10s
+      retries: 6
+      # The first start creates the database tables.
+      start_period: 180s
+
+  # Reachable only by the gateway: no port is published.
+  postgres:
+    image: postgres:18.7-alpine3.24@sha256:35e905948140421ac0f2eb620a4c387d3d9de12d20e6654f14917dbd2851e0df
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set it in gateway/.env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in gateway/.env}
+      POSTGRES_DB: ${POSTGRES_DB:?set it in gateway/.env}
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  postgres-data:

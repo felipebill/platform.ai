@@ -2,7 +2,7 @@
 
 POC of an AI agent platform whose end goal is to **build itself**: you write an issue, an agent implements it through the platform, and you review the pull request.
 
-> **Status:** early stage. The gateway runs locally and reaches OpenAI; it has no tools yet.
+> **Status:** early stage. The gateway runs locally and reaches OpenAI and GitHub; there are no agents yet.
 
 ## How it will work
 

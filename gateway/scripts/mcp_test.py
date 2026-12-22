@@ -1,0 +1,68 @@
+"""Check the GitHub tools through the gateway. Nothing is written to GitHub.
+
+The master key is only used to create, and then delete, a key without permission.
+"""
+
+import argparse
+
+from _gateway import DEFAULT_BASE_URL, ROOT, McpClient, McpError, call, load_env, require
+
+AGENT_ENV = ROOT / "agents" / ".env"
+GATEWAY_ENV = ROOT / "gateway" / ".env"
+EXPECTED_TOOLS = {"issue_read", "get_file_contents"}
+
+
+def check(name: str, passed: bool, detail: object) -> None:
+    print(f"[{'ok' if passed else 'FAILED'}] {name}: {detail}", flush=True)
+    if not passed:
+        raise SystemExit(1)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repo", default="felipebill/platform.ai", help="default: %(default)s")
+    parser.add_argument("--issue", type=int, default=5, help="issue to read (default: %(default)s)")
+    args = parser.parse_args()
+    owner, _, repo = args.repo.partition("/")
+
+    env = load_env(AGENT_ENV)
+    base_url = env.get("LITELLM_BASE_URL", DEFAULT_BASE_URL)
+
+    github = McpClient(base_url, "github", require(env, "LITELLM_API_KEY", AGENT_ENV))
+    # The gateway prefixes each tool with the name of its server.
+    tools = {name.removeprefix("github-"): name for name in github.list_tools()}
+    check("only the expected tools are offered", set(tools) == EXPECTED_TOOLS, ", ".join(sorted(tools)))
+
+    issue = github.call_tool(
+        tools["issue_read"],
+        {"method": "get", "owner": owner, "repo": repo, "issue_number": args.issue},
+    )
+    check(f"issue #{args.issue} is readable", '"title"' in issue, issue[:100] + "...")
+
+    try:
+        github.call_tool("github-create_branch", {"owner": owner, "repo": repo, "branch": "not-allowed"})
+        check("other tools are refused", False, "the gateway accepted create_branch")
+    except McpError as error:
+        check("other tools are refused", True, str(error)[:100])
+
+    master_key = require(load_env(GATEWAY_ENV), "LITELLM_MASTER_KEY", GATEWAY_ENV)
+    status, created = call(base_url, "/key/generate", master_key, {"models": ["default"], "duration": "5m"})
+    if status != 200:
+        raise SystemExit(f"Could not create the key without permission (HTTP {status}): {created}")
+    try:
+        try:
+            visible = McpClient(base_url, "github", created["key"]).list_tools()
+            check("a key without permission sees no tools", not visible, visible or "none")
+        except McpError as error:
+            check("a key without permission is refused", True, str(error)[:100])
+    finally:
+        call(base_url, "/key/delete", master_key, {"keys": [created["key"]]})
+
+    print("\nThe GitHub tools work.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except McpError as error:
+        raise SystemExit(f"[FAILED] {error}") from error

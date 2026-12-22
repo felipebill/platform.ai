@@ -20,15 +20,21 @@ You need Docker with Compose. Run the commands in this folder; on Windows, use G
 
    Running it again is safe: it never changes a value that is already set.
 
-2. Open `.env` and set `OPENAI_API_KEY` to a key from the [OpenAI dashboard](https://platform.openai.com/api-keys), from a project with a spending limit. `GITHUB_MCP_TOKEN` can stay empty for now.
+2. Open `.env` and set `OPENAI_API_KEY` to a key from the [OpenAI dashboard](https://platform.openai.com/api-keys), from a project with a spending limit.
 
-3. Start the services and wait until they are healthy. The first run downloads a few gigabytes.
+3. Create a [fine-grained GitHub token](https://github.com/settings/personal-access-tokens/new) and set it as `GITHUB_MCP_TOKEN`:
+
+   - Repository access: this repository only
+   - Permissions: Contents and Pull requests (read and write), Issues (read-only)
+   - Expiration: 30 days
+
+4. Start the services and wait until they are healthy. The first run downloads a few gigabytes.
 
    ```bash
    docker compose up -d --wait
    ```
 
-4. Check the gateway. The answer should include `"db":"connected"`.
+5. Check the gateway. The answer should include `"db":"connected"`.
 
    ```bash
    curl http://127.0.0.1:4000/health/readiness
@@ -38,9 +44,9 @@ The admin UI is at <http://127.0.0.1:4000/ui>, with user `admin` and the master 
 
 ## Create a virtual key and test it
 
-Clients never use the OpenAI key. They get a virtual key that only reaches the `default` model alias and stops working after US$ 5 of total spend. The scripts need Python 3.10 or later and no packages.
+Clients never use the OpenAI key. They get a virtual key that only reaches the `default` model alias and the GitHub tools, and stops working after US$ 5 of total spend. The scripts need Python 3.10 or later and no packages.
 
-1. Create the key. It is shown only once:
+1. Create the key. It is shown only once. Running the script again updates the permissions of the existing key:
 
    ```bash
    python scripts/create_key.py
@@ -57,6 +63,25 @@ Clients never use the OpenAI key. They get a virtual key that only reaches the `
 It checks that the model answers, that the spend is recorded on the key, and that an invalid key and a model outside the key's list are refused. The spend also appears in the admin UI, but it can take a minute.
 
 To change the model behind `default`, edit `config.yaml` and run `docker compose restart litellm`.
+
+## GitHub tools
+
+The gateway connects to GitHub's [remote MCP server](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md) with the token in `GITHUB_MCP_TOKEN`. Clients reach it at `http://127.0.0.1:4000/github/mcp` with their virtual key and never see the token.
+
+| Tool | Use |
+|---|---|
+| `issue_read` | Read an issue |
+| `get_file_contents` | Read files and folders |
+
+Test it with the command below. It writes nothing to GitHub:
+
+```bash
+python scripts/mcp_test.py
+```
+
+It checks that only these tools are offered, that an issue can be read, and that other tools and keys without permission are refused.
+
+When the token expires, create a new one, replace it in `.env` and run `docker compose up -d --wait`.
 
 ## Everyday commands
 

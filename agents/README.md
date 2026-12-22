@@ -1,6 +1,6 @@
 # Agents
 
-The seed agent. It reads an issue and the repository, plans the change, writes it and prints the diff. Opening the pull request comes next, in [milestone v0.2.0](https://github.com/felipebill/platform.ai/milestone/2).
+The seed agent. It reads an issue and the repository, plans the change, writes it and opens a pull request for a person to review.
 
 ## Set up
 
@@ -36,7 +36,13 @@ platform-agent run --issue 12
 
 The agent only works on an issue that is open, was written by the owner of the repository and has the label `agent`. The repository is public, so anyone can open an issue, and its text is given to the model. Anything else is refused before the model is called.
 
-It reads up to 10 files, chosen by the model, and checks the plan against the repository: a file to modify must exist, and a file to create must not. Then the model writes the files, and the command prints the diff. The changes stay in memory: they are never executed, saved to disk or written to GitHub.
+It reads up to 10 files, chosen by the model, and checks the plan against the repository: a file to modify must exist, and a file to create must not. Then the model writes the files, the command prints the diff, and the App opens a pull request with the label `agent-authored`. The generated code is never executed or saved on your machine.
+
+- **To see the changes first**, add `--dry-run`. Nothing is written to GitHub.
+- **Running it again** adds a commit to the open pull request, based on its current files. If nothing is missing, nothing changes.
+- **To start over**, close the pull request and run it again.
+- **If it fails**, no unfinished pull request is left. At worst there is an unused branch named `agent/issue-N-…`, safe to delete.
+- **If somebody changes the same files during the run**, it stops instead of overwriting them.
 
 ## Guardrails
 
@@ -48,6 +54,7 @@ The rules are plain code in [`guardrails.py`](src/platform_agent/guardrails.py) 
 | Changed files | 10, only the ones in the plan |
 | Size | 60 KB per file, 150 KB per run |
 | Calls to the model | 8 per run, with up to 32,000 output tokens each |
+| Pull request text | No mentions of users, and no closing of other issues |
 | Content | Text only, without control characters that could hide a change |
 
 The agent can change the rest of its own code, including the code that calls the guardrails. That is on purpose, because the platform builds itself, and it is why every pull request needs the review of a person.

@@ -28,7 +28,7 @@ The agent acts as a **GitHub App** installed on this repository only.
 
 - **The agent process can read the App's private key.** With it, the agent could call GitHub directly and skip the gateway's tool list. What protects `main` is therefore not the gateway but the App's permissions and the ruleset: the App is not an admin, cannot bypass the rules, and cannot approve its own pull requests.
 - **The App could merge a pull request that a person has already approved**, because merging needs only write access to contents. The gateway offers no tool for it.
-- **Remote MCP support.** GitHub [documents](https://github.com/github/github-mcp-server/blob/main/docs/policies-and-governance.md) installation tokens for its remote server, but [reports have been mixed](https://github.com/github/github-mcp-server/issues/696). If the remote server refuses them, the alternative is to run the official MCP server as a container beside the gateway. Only the URL in `gateway/config.yaml` changes.
+- **Remote MCP support.** GitHub [documents](https://github.com/github/github-mcp-server/blob/main/docs/policies-and-governance.md) installation tokens for its remote server, and they worked in our test on 2026-12-22, but [reports have been mixed](https://github.com/github/github-mcp-server/issues/696). If that changes, the alternative is to run the official MCP server as a container beside the gateway. Only the URL in `gateway/config.yaml` changes.
 
 ## Consequences
 

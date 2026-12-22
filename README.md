@@ -32,6 +32,16 @@ Every model and GitHub call goes through a single LLM gateway, so agents never h
 
 You need Docker with Compose. [`gateway/README.md`](gateway/README.md) explains how to start the gateway from scratch.
 
+## How to use the agent
+
+Follow the setup instructions in [`agents/README.md`](agents/README.md). With the gateway running and the virtual environment active, run:
+
+```bash
+platform-agent run --issue N
+```
+
+Replace `N` with the issue number. The agent accepts only open issues written by the repository owner and labeled `agent`.
+
 ## Repository layout
 
 | Path | Contents |

@@ -15,6 +15,7 @@ Every model and GitHub call goes through a single LLM gateway, so agents never h
 | Layer | Responsibility | Technology |
 |---|---|---|
 | Agent definitions | Prompt, model and allowed tools of each agent | YAML (planned) |
+| Triggers | Turn an event from GitHub or another source into a task | Kafka, Redis (planned) |
 | Orchestration | Order of steps, state, errors and human approval | LangGraph (planned) |
 | Gateway | Access to models and tools, with keys, budgets and cost tracking | LiteLLM |
 
@@ -24,9 +25,12 @@ Every model and GitHub call goes through a single LLM gateway, so agents never h
 |---|---|---|
 | [v0.1.0](https://github.com/felipebill/platform.ai/milestone/1) | Gateway with OpenAI and GitHub MCP | Human, with Claude Code |
 | [v0.2.0](https://github.com/felipebill/platform.ai/milestone/2) | Seed agent: reads an issue and opens a PR | Human, with Claude Code |
-| v0.3.0 | Agent definitions in YAML | The agent |
-| v0.4.0 | Orchestration with LangGraph | The agent, with human help |
-| v0.5.0 | RAG over the repository itself | The platform |
+| [v0.3.0](https://github.com/felipebill/platform.ai/milestone/3) | Agents in YAML, with a loop and answers to the review | The agent, with human help |
+| [v0.4.0](https://github.com/felipebill/platform.ai/milestone/4) | Agents that work together, with LangGraph and checkpoints | The agent, with human help |
+| [v0.5.0](https://github.com/felipebill/platform.ai/milestone/5) | Runs started by events, with Kafka and parallel workers | The agent, with human help |
+| [v0.6.0](https://github.com/felipebill/platform.ai/milestone/6) | RAG over the repository itself | The platform |
+
+[`docs/roadmap.md`](docs/roadmap.md) describes each version.
 
 ## Getting started
 
@@ -48,6 +52,7 @@ Replace `N` with the issue number. The agent accepts only open issues written by
 |---|---|
 | [`gateway/`](gateway/) | LLM gateway configuration |
 | [`agents/`](agents/) | Agent code and definitions |
+| [`docs/roadmap.md`](docs/roadmap.md) | What each version delivers |
 | [`docs/adr/`](docs/adr/) | Architecture decision records |
 
 ## Conventions

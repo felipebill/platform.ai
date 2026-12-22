@@ -3,13 +3,8 @@
 import json
 from dataclasses import dataclass
 
+from .errors import AgentError
 from .mcp import McpClient
-
-AGENT_LABEL = "agent"
-
-
-class IssueRefused(Exception):
-    """The agent must not work on this issue."""
 
 
 @dataclass(frozen=True)
@@ -20,6 +15,9 @@ class Issue:
     state: str
     author: str
     labels: frozenset[str]
+
+    def as_prompt(self) -> str:
+        return f"<issue number='{self.number}'>\n# {self.title}\n\n{self.body}\n</issue>"
 
 
 class Repository:
@@ -45,22 +43,8 @@ class Repository:
         """Path and size of every file on the default branch."""
         tree = json.loads(self._call("get_repository_tree", recursive=True))
         if tree.get("truncated"):
-            raise IssueRefused("the repository has too many files to list")
+            raise AgentError("the repository has too many files to list")
         return {item["path"]: item.get("size", 0) for item in tree["tree"] if item["type"] == "blob"}
 
     def read(self, path: str) -> str:
         return self._call("get_file_contents", path=path)
-
-
-def check_allowed(issue: Issue, owner: str) -> None:
-    """Refuse anything the owner of the repository did not write and approve.
-
-    The repository is public: anyone can open an issue, and its text is given to
-    the model. Only people with write access can add a label.
-    """
-    if issue.author.lower() != owner.lower():
-        raise IssueRefused(f"issue #{issue.number} was opened by {issue.author}, not by {owner}")
-    if AGENT_LABEL not in issue.labels:
-        raise IssueRefused(f"issue #{issue.number} does not have the label '{AGENT_LABEL}'")
-    if issue.state.lower() != "open":
-        raise IssueRefused(f"issue #{issue.number} is {issue.state}")

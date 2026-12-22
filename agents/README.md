@@ -1,6 +1,6 @@
 # Agents
 
-The seed agent. It reads an issue and the repository, and prints a plan of the files it would change. Writing the changes and opening the pull request come next, in [milestone v0.2.0](https://github.com/felipebill/platform.ai/milestone/2).
+The seed agent. It reads an issue and the repository, plans the change, writes it and prints the diff. Opening the pull request comes next, in [milestone v0.2.0](https://github.com/felipebill/platform.ai/milestone/2).
 
 ## Set up
 
@@ -36,7 +36,21 @@ platform-agent run --issue 12
 
 The agent only works on an issue that is open, was written by the owner of the repository and has the label `agent`. The repository is public, so anyone can open an issue, and its text is given to the model. Anything else is refused before the model is called.
 
-It reads up to 10 files, chosen by the model, and checks the plan against the repository: a file to modify must exist, and a file to create must not. Nothing is written to GitHub.
+It reads up to 10 files, chosen by the model, and checks the plan against the repository: a file to modify must exist, and a file to create must not. Then the model writes the files, and the command prints the diff. The changes stay in memory: they are never executed, saved to disk or written to GitHub.
+
+## Guardrails
+
+The rules are plain code in [`guardrails.py`](src/platform_agent/guardrails.py) that checks the plan and the files written by the model. The model gets up to 3 attempts to give a valid answer, and then the run stops.
+
+| Rule | Limit |
+|---|---|
+| Blocked paths | `.git`, `.github/`, `.env*`, `gateway/`, the guardrails and their tests, and the App's authentication |
+| Changed files | 10, only the ones in the plan |
+| Size | 60 KB per file, 150 KB per run |
+| Calls to the model | 8 per run, with up to 32,000 output tokens each |
+| Content | Text only, without control characters that could hide a change |
+
+The agent can change the rest of its own code, including the code that calls the guardrails. That is on purpose, because the platform builds itself, and it is why every pull request needs the review of a person.
 
 ## Develop
 

@@ -4,8 +4,10 @@ import json
 import urllib.error
 import urllib.request
 
+from .errors import AgentError
 
-class McpError(Exception):
+
+class McpError(AgentError):
     """The MCP server, or the gateway in front of it, refused a request."""
 
 

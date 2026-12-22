@@ -2,7 +2,7 @@
 
 POC of an AI agent platform whose end goal is to **build itself**: you write an issue, an agent implements it through the platform, and you review the pull request.
 
-> **Status:** early stage. The gateway runs locally, and the seed agent can read an issue and plan the change. It does not write code yet.
+> **Status:** early stage. The gateway runs locally, and the seed agent can read an issue, plan the change and write it. It does not open pull requests yet.
 
 ## How it will work
 

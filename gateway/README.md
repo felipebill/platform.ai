@@ -72,14 +72,28 @@ The gateway connects to GitHub's [remote MCP server](https://github.com/github/g
 |---|---|
 | `issue_read` | Read an issue |
 | `get_file_contents` | Read files and folders |
+| `list_pull_requests` | Find open pull requests |
+| `create_branch` | Create a branch |
+| `push_files` | Commit files to a branch |
+| `create_pull_request` | Open a pull request |
 
-Test it with the command below. It writes nothing to GitHub:
+There is no tool to merge, and the ruleset on `main` refuses direct commits, so a person always has the last word.
+
+Test the connection with the command below. It writes nothing to GitHub:
 
 ```bash
 python scripts/mcp_test.py
 ```
 
 It checks that only these tools are offered, that an issue can be read, and that other tools and keys without permission are refused.
+
+To test the whole write path, open a test pull request:
+
+```bash
+python scripts/pr_test.py
+```
+
+It creates the branch `test/gateway-pr`, commits one file and opens a pull request, using only the virtual key. Running it again reuses what already exists. Close the pull request without merging and delete the branch when you are done.
 
 When the token expires, create a new one, replace it in `.env` and run `docker compose up -d --wait`.
 

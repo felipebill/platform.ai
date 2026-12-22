@@ -9,7 +9,14 @@ from _gateway import DEFAULT_BASE_URL, ROOT, McpClient, McpError, call, load_env
 
 AGENT_ENV = ROOT / "agents" / ".env"
 GATEWAY_ENV = ROOT / "gateway" / ".env"
-EXPECTED_TOOLS = {"issue_read", "get_file_contents"}
+EXPECTED_TOOLS = {
+    "issue_read",
+    "get_file_contents",
+    "list_pull_requests",
+    "create_branch",
+    "push_files",
+    "create_pull_request",
+}
 
 
 def check(name: str, passed: bool, detail: object) -> None:
@@ -40,8 +47,9 @@ def main() -> None:
     check(f"issue #{args.issue} is readable", '"title"' in issue, issue[:100] + "...")
 
     try:
-        github.call_tool("github-create_branch", {"owner": owner, "repo": repo, "branch": "not-allowed"})
-        check("other tools are refused", False, "the gateway accepted create_branch")
+        # Pull request 0 does not exist, so nothing happens even if this gets through.
+        github.call_tool("github-merge_pull_request", {"owner": owner, "repo": repo, "pullNumber": 0})
+        check("other tools are refused", False, "the gateway accepted merge_pull_request")
     except McpError as error:
         check("other tools are refused", True, str(error)[:100])
 

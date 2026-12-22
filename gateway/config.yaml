@@ -7,6 +7,21 @@ model_list:
       model: openai/gpt-6.2-sol
       api_key: os.environ/OPENAI_API_KEY
 
+mcp_servers:
+  # Only keys that were granted this server can see it: see scripts/create_key.py.
+  github:
+    url: https://api.githubcopilot.com/mcp/
+    transport: http
+    auth_type: bearer_token
+    auth_value: os.environ/GITHUB_MCP_TOKEN
+    # Asks GitHub to offer only these tools. Keep both lists equal.
+    static_headers:
+      X-MCP-Tools: issue_read,get_file_contents
+    # Makes the gateway refuse anything else, whatever GitHub offers.
+    allowed_tools:
+      - issue_read
+      - get_file_contents
+
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
   database_url: os.environ/DATABASE_URL

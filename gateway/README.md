@@ -6,22 +6,21 @@ The LiteLLM gateway, the single entry point to models and tools, with a Postgres
 
 You need Docker with Compose. Run the commands in this folder; on Windows, use Git Bash.
 
-1. Create the `.env` file:
+1. Create the `.env` file and fill in the blank secrets with random values:
 
    ```bash
-   cp .env.example .env
+   [ -f .env ] || cp .env.example .env
+   sed -i -e 's/\r$//' \
+     -e "s/^LITELLM_MASTER_KEY=$/&sk-$(openssl rand -hex 24)/" \
+     -e "s/^LITELLM_SALT_KEY=$/&sk-$(openssl rand -hex 24)/" \
+     -e "s/^POSTGRES_PASSWORD=$/&$(openssl rand -hex 24)/" \
+     -e 's/^POSTGRES_USER=$/&litellm/' \
+     -e 's/^POSTGRES_DB=$/&litellm/' .env
    ```
 
-2. Fill in these variables. `GITHUB_MCP_TOKEN` can stay empty for now.
+   Running it again is safe: it never changes a value that is already set.
 
-   | Variable | Value |
-   |---|---|
-   | `OPENAI_API_KEY` | A key from the [OpenAI dashboard](https://platform.openai.com/api-keys), from a project with a spending limit |
-   | `LITELLM_MASTER_KEY` | `sk-` followed by the output of `openssl rand -hex 24` |
-   | `LITELLM_SALT_KEY` | `sk-` followed by the output of another `openssl rand -hex 24` |
-   | `POSTGRES_USER` | `litellm` |
-   | `POSTGRES_PASSWORD` | The output of `openssl rand -hex 24` |
-   | `POSTGRES_DB` | `litellm` |
+2. Open `.env` and set `OPENAI_API_KEY` to a key from the [OpenAI dashboard](https://platform.openai.com/api-keys), from a project with a spending limit. `GITHUB_MCP_TOKEN` can stay empty for now.
 
 3. Start the services and wait until they are healthy. The first run downloads a few gigabytes.
 

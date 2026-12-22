@@ -22,19 +22,13 @@ You need Docker with Compose. Run the commands in this folder; on Windows, use G
 
 2. Open `.env` and set `OPENAI_API_KEY` to a key from the [OpenAI dashboard](https://platform.openai.com/api-keys), from a project with a spending limit.
 
-3. Create a [fine-grained GitHub token](https://github.com/settings/personal-access-tokens/new) and set it as `GITHUB_MCP_TOKEN`:
-
-   - Repository access: this repository only
-   - Permissions: Contents and Pull requests (read and write), Issues (read-only)
-   - Expiration: 30 days
-
-4. Start the services and wait until they are healthy. The first run downloads a few gigabytes.
+3. Start the services and wait until they are healthy. The first run downloads a few gigabytes.
 
    ```bash
    docker compose up -d --wait
    ```
 
-5. Check the gateway. The answer should include `"db":"connected"`.
+4. Check the gateway. The answer should include `"db":"connected"`.
 
    ```bash
    curl http://127.0.0.1:4000/health/readiness
@@ -44,7 +38,7 @@ The admin UI is at <http://127.0.0.1:4000/ui>, with user `admin` and the master 
 
 ## Create a virtual key and test it
 
-Clients never use the OpenAI key. They get a virtual key that only reaches the `default` model alias and the GitHub tools, and stops working after US$ 5 of total spend. The scripts need Python 3.10 or later and no packages.
+Clients never use the OpenAI key. They get a virtual key that only reaches the `default` model alias and the GitHub tools, and stops working after US$ 5 of total spend. These two scripts need Python 3.10 or later and no packages.
 
 1. Create the key. It is shown only once. Running the script again updates the permissions of the existing key:
 
@@ -66,7 +60,7 @@ To change the model behind `default`, edit `config.yaml` and run `docker compose
 
 ## GitHub tools
 
-The gateway connects to GitHub's [remote MCP server](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md) with the token in `GITHUB_MCP_TOKEN`. Clients reach it at `http://127.0.0.1:4000/github/mcp` with their virtual key and never see the token.
+The gateway connects to GitHub's [remote MCP server](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md) and holds no GitHub credential. Clients reach it at `http://127.0.0.1:4000/github/mcp` with two headers: their virtual key, and a short-lived token of the agent's GitHub App. See [ADR 0002](../docs/adr/0002-agent-identity-with-a-github-app.md) for why.
 
 | Tool | Use |
 |---|---|
@@ -79,13 +73,13 @@ The gateway connects to GitHub's [remote MCP server](https://github.com/github/g
 
 There is no tool to merge, and the ruleset on `main` refuses direct commits, so a person always has the last word.
 
-Test the connection with the command below. It writes nothing to GitHub:
+First [set up the GitHub App and the Python environment](../agents/README.md). Then test the connection. The command writes nothing to GitHub:
 
 ```bash
 python scripts/mcp_test.py
 ```
 
-It checks that only these tools are offered, that an issue can be read, and that other tools and keys without permission are refused.
+It checks that only these tools are offered, that an issue can be read, and that other tools, invalid tokens and keys without permission are refused.
 
 To test the whole write path, open a test pull request:
 
@@ -93,9 +87,7 @@ To test the whole write path, open a test pull request:
 python scripts/pr_test.py
 ```
 
-It creates the branch `test/gateway-pr`, commits one file and opens a pull request, using only the virtual key. Running it again reuses what already exists. Close the pull request without merging and delete the branch when you are done.
-
-When the token expires, create a new one, replace it in `.env` and run `docker compose up -d --wait`.
+It creates the branch `test/gateway-pr`, commits one file and opens a pull request, and checks that its author is the App. Running it again reuses what already exists. Close the pull request without merging and delete the branch when you are done.
 
 ## Everyday commands
 

@@ -45,6 +45,7 @@ You need Docker with Compose. [`gateway/README.md`](gateway/README.md) explains 
 - Everything in the repository is written in English.
 - One pull request per issue, linked with `Closes #N`.
 - `main` only changes through a pull request, with review and green CI (lint, secret scanning and gateway checks).
+- The agent works as its own GitHub App, never under a person's name.
 - Commits follow [Conventional Commits](https://www.conventionalcommits.org/).
 - Secrets live only in untracked `.env` files. Each `.env.example` lists the variables, without values.
 

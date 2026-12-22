@@ -6,6 +6,7 @@ The master key is only used to create, and then delete, a key without permission
 import argparse
 
 from _gateway import DEFAULT_BASE_URL, ROOT, McpClient, McpError, call, load_env, require
+from platform_agent.github_app import GitHubAppError, installation_token
 
 AGENT_ENV = ROOT / "agents" / ".env"
 GATEWAY_ENV = ROOT / "gateway" / ".env"
@@ -35,7 +36,10 @@ def main() -> None:
     env = load_env(AGENT_ENV)
     base_url = env.get("LITELLM_BASE_URL", DEFAULT_BASE_URL)
 
-    github = McpClient(base_url, "github", require(env, "LITELLM_API_KEY", AGENT_ENV))
+    key = require(env, "LITELLM_API_KEY", AGENT_ENV)
+    token = installation_token(env, args.repo)
+    print("[ok] the GitHub App issued a token")
+    github = McpClient(base_url, "github", key, token)
     # The gateway prefixes each tool with the name of its server.
     tools = {name.removeprefix("github-"): name for name in github.list_tools()}
     check("only the expected tools are offered", set(tools) == EXPECTED_TOOLS, ", ".join(sorted(tools)))
@@ -53,13 +57,19 @@ def main() -> None:
     except McpError as error:
         check("other tools are refused", True, str(error)[:100])
 
+    try:
+        McpClient(base_url, "github", key, "invalid").list_tools()
+        check("an invalid GitHub token is refused", False, "the tools were listed")
+    except McpError as error:
+        check("an invalid GitHub token is refused", True, str(error)[:100])
+
     master_key = require(load_env(GATEWAY_ENV), "LITELLM_MASTER_KEY", GATEWAY_ENV)
     status, created = call(base_url, "/key/generate", master_key, {"models": ["default"], "duration": "5m"})
     if status != 200:
         raise SystemExit(f"Could not create the key without permission (HTTP {status}): {created}")
     try:
         try:
-            visible = McpClient(base_url, "github", created["key"]).list_tools()
+            visible = McpClient(base_url, "github", created["key"], token).list_tools()
             check("a key without permission sees no tools", not visible, visible or "none")
         except McpError as error:
             check("a key without permission is refused", True, str(error)[:100])
@@ -72,5 +82,5 @@ def main() -> None:
 if __name__ == "__main__":
     try:
         main()
-    except McpError as error:
+    except (GitHubAppError, McpError) as error:
         raise SystemExit(f"[FAILED] {error}") from error

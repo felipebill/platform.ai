@@ -30,6 +30,11 @@ jobs:
         with:
           globs: "**/*.md"
 
+      - name: Lint Python
+        run: |
+          pipx run ruff==0.17.8 check --output-format=github .
+          pipx run ruff==0.17.8 format --check .
+
       - name: Lint workflows
         env:
           VERSION: 1.7.12
@@ -61,6 +66,22 @@ jobs:
           echo "${SHA256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum --check
           tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
           "$RUNNER_TEMP/gitleaks" git --redact --verbose .
+
+  agents:
+    name: agents
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run the tests
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet --editable "agents[dev]"
+          cd agents
+          "$RUNNER_TEMP/venv/bin/pytest"
 
   gateway:
     name: gateway

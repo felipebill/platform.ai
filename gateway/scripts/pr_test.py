@@ -1,4 +1,4 @@
-"""Open a test pull request through the gateway, using only the virtual key.
+"""Open a test pull request through the gateway, as the agent's GitHub App.
 
 Running it again reuses the branch, the commit and the pull request.
 """
@@ -7,6 +7,7 @@ import argparse
 import json
 
 from _gateway import DEFAULT_BASE_URL, ROOT, McpClient, McpError, load_env, require
+from platform_agent.github_app import GitHubAppError, installation_token
 
 ENV_FILE = ROOT / "agents" / ".env"
 BRANCH = "test/gateway-pr"
@@ -30,7 +31,8 @@ def main() -> None:
 
     env = load_env(ENV_FILE)
     base_url = env.get("LITELLM_BASE_URL", DEFAULT_BASE_URL)
-    client = McpClient(base_url, "github", require(env, "LITELLM_API_KEY", ENV_FILE))
+    key = require(env, "LITELLM_API_KEY", ENV_FILE)
+    client = McpClient(base_url, "github", key, installation_token(env, args.repo))
 
     def github(tool: str, **arguments: object) -> str:
         return client.call_tool(f"github-{tool}", {"owner": owner, "repo": repo, **arguments})
@@ -54,14 +56,21 @@ def main() -> None:
         )
         print(f"[ok] file committed: {FILE_PATH}")
 
-    open_prs = json.loads(github("list_pull_requests", head=f"{owner}:{BRANCH}", state="open"))
-    if open_prs:
-        print(f"[ok] pull request already open: {open_prs[0]['html_url']}")
-    else:
-        created = json.loads(
-            github("create_pull_request", head=BRANCH, base="main", title=PR_TITLE, body=PR_BODY)
-        )
-        print(f"[ok] pull request opened: {created.get('html_url') or created.get('url')}")
+    def open_pull_requests() -> list[dict]:
+        return json.loads(github("list_pull_requests", head=f"{owner}:{BRANCH}", state="open"))
+
+    pull_requests = open_pull_requests()
+    result = "already open"
+    if not pull_requests:
+        github("create_pull_request", head=BRANCH, base="main", title=PR_TITLE, body=PR_BODY)
+        pull_requests = open_pull_requests()
+        result = "opened"
+    print(f"[ok] pull request {result}: {pull_requests[0]['html_url']}")
+
+    author = pull_requests[0]["user"]["login"]
+    if not author.endswith("[bot]"):
+        raise SystemExit(f"[FAILED] the author should be the GitHub App, not {author}")
+    print(f"[ok] the author is the GitHub App: {author}")
 
     print("\nThe write path works. Close the pull request without merging.")
 
@@ -75,5 +84,5 @@ def list_root(github) -> set[str]:
 if __name__ == "__main__":
     try:
         main()
-    except McpError as error:
+    except (GitHubAppError, McpError) as error:
         raise SystemExit(f"[FAILED] {error}") from error

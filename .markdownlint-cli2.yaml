@@ -1,0 +1,5 @@
+config:
+  # Prose is not wrapped at a fixed width.
+  MD013: false
+  # Table column alignment is a matter of style.
+  MD060: false

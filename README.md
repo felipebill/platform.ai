@@ -6,7 +6,7 @@ POC of an AI agent platform whose end goal is to **build itself**: you write an 
 
 ## How it will work
 
-```
+```text
 issue -> agent reads it (MCP) -> generates code (LLM) -> opens a PR -> human review -> merge
 ```
 
@@ -22,8 +22,8 @@ Every model and GitHub call goes through a single LLM gateway, so agents never h
 
 | Version | Delivery | Built by |
 |---|---|---|
-| [v0.1.0](https://github.com/felipebill/platform.ai/milestone/1) | Gateway with OpenAI and GitHub MCP | Human |
-| [v0.2.0](https://github.com/felipebill/platform.ai/milestone/2) | Seed agent: reads an issue and opens a PR | Human |
+| [v0.1.0](https://github.com/felipebill/platform.ai/milestone/1) | Gateway with OpenAI and GitHub MCP | Human, with Claude Code |
+| [v0.2.0](https://github.com/felipebill/platform.ai/milestone/2) | Seed agent: reads an issue and opens a PR | Human, with Claude Code |
 | v0.3.0 | Agent definitions in YAML | The agent |
 | v0.4.0 | Orchestration with LangGraph | The agent, with human help |
 | v0.5.0 | RAG over the repository itself | The platform |
@@ -40,6 +40,7 @@ Every model and GitHub call goes through a single LLM gateway, so agents never h
 
 - Everything in the repository is written in English.
 - One pull request per issue, linked with `Closes #N`.
+- `main` only changes through a pull request, with review and green CI (lint and secret scanning).
 - Commits follow [Conventional Commits](https://www.conventionalcommits.org/).
 - Secrets live only in untracked `.env` files. Each `.env.example` lists the variables, without values.
 

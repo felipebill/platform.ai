@@ -61,3 +61,35 @@ jobs:
           echo "${SHA256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum --check
           tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
           "$RUNNER_TEMP/gitleaks" git --redact --verbose .
+
+  gateway:
+    name: gateway
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate the Compose file
+        working-directory: gateway
+        run: |
+          # Compose refuses empty variables, so fill the example with dummy values.
+          sed -E 's/^([A-Z_]+)=$/\1=dummy/' .env.example > .env
+          docker compose config --quiet
+
+      - name: Verify the LiteLLM image signature
+        working-directory: gateway
+        env:
+          VERSION: 3.1.7
+          SHA256: 51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/cosign" \
+            "https://github.com/sigstore/cosign/releases/download/v${VERSION}/cosign-linux-amd64"
+          echo "${SHA256}  $RUNNER_TEMP/cosign" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/cosign"
+          image="$(docker compose config --images | grep '^ghcr.io/berriai/litellm:')"
+          "$RUNNER_TEMP/cosign" verify \
+            --certificate-identity "https://github.com/BerriAI/project-releaser/.github/workflows/release.yml@refs/heads/main" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$image" > /dev/null

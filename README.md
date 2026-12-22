@@ -2,7 +2,7 @@
 
 POC of an AI agent platform whose end goal is to **build itself**: you write an issue, an agent implements it through the platform, and you review the pull request.
 
-> **Status:** early stage. The repository structure is in place; there is no application code yet.
+> **Status:** early stage. The gateway runs locally; it has no models or tools yet.
 
 ## How it will work
 
@@ -16,7 +16,7 @@ Every model and GitHub call goes through a single LLM gateway, so agents never h
 |---|---|---|
 | Agent definitions | Prompt, model and allowed tools of each agent | YAML (planned) |
 | Orchestration | Order of steps, state, errors and human approval | LangGraph (planned) |
-| Gateway | Access to models and tools, with keys, budgets and cost tracking | LiteLLM (planned for v0.1.0) |
+| Gateway | Access to models and tools, with keys, budgets and cost tracking | LiteLLM |
 
 ## Roadmap
 
@@ -27,6 +27,10 @@ Every model and GitHub call goes through a single LLM gateway, so agents never h
 | v0.3.0 | Agent definitions in YAML | The agent |
 | v0.4.0 | Orchestration with LangGraph | The agent, with human help |
 | v0.5.0 | RAG over the repository itself | The platform |
+
+## Getting started
+
+You need Docker with Compose. [`gateway/README.md`](gateway/README.md) explains how to start the gateway from scratch.
 
 ## Repository layout
 
@@ -40,7 +44,7 @@ Every model and GitHub call goes through a single LLM gateway, so agents never h
 
 - Everything in the repository is written in English.
 - One pull request per issue, linked with `Closes #N`.
-- `main` only changes through a pull request, with review and green CI (lint and secret scanning).
+- `main` only changes through a pull request, with review and green CI (lint, secret scanning and gateway checks).
 - Commits follow [Conventional Commits](https://www.conventionalcommits.org/).
 - Secrets live only in untracked `.env` files. Each `.env.example` lists the variables, without values.
 

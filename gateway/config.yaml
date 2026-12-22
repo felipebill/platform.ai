@@ -12,8 +12,9 @@ mcp_servers:
   github:
     url: https://api.githubcopilot.com/mcp/
     transport: http
-    auth_type: bearer_token
-    auth_value: os.environ/GITHUB_MCP_TOKEN
+    # No credential here on purpose. Each agent sends its own short-lived token in
+    # the x-mcp-github-authorization header; without it GitHub refuses the call.
+    auth_type: none
     # Asks GitHub to offer only these tools. Keep both lists equal.
     static_headers:
       X-MCP-Tools: issue_read,get_file_contents,list_pull_requests,create_branch,push_files,create_pull_request

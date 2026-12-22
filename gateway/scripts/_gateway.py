@@ -55,10 +55,12 @@ class McpError(Exception):
 class McpClient:
     """Minimal MCP client (Streamable HTTP) for one server behind the gateway."""
 
-    def __init__(self, base_url: str, server: str, key: str) -> None:
+    def __init__(self, base_url: str, server: str, key: str, server_token: str) -> None:
         self.url = f"{base_url.rstrip('/')}/{server}/mcp"
         self.headers = {
             "Authorization": f"Bearer {key}",
+            # Passed on to the MCP server by the gateway.
+            f"x-mcp-{server}-authorization": f"Bearer {server_token}",
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
         }

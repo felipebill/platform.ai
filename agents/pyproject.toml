@@ -1,0 +1,20 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "platform-agent"
+version = "0.2.0.dev0"
+description = "Seed agent of platform.ai: turns an issue into a pull request."
+requires-python = ">=3.10"
+license = "MIT"
+dependencies = ["pyjwt[crypto]>=2.10,<3"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<10", "ruff>=0.14,<1"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/platform_agent"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

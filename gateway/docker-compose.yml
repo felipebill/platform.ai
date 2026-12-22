@@ -16,7 +16,6 @@ services:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set it in gateway/.env}
       LITELLM_SALT_KEY: ${LITELLM_SALT_KEY:?set it in gateway/.env}
       OPENAI_API_KEY: ${OPENAI_API_KEY:?set it in gateway/.env}
-      GITHUB_MCP_TOKEN: ${GITHUB_MCP_TOKEN:?set it in gateway/.env}
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
     volumes:
       - ./config.yaml:/app/config.yaml:ro

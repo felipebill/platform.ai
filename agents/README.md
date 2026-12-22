@@ -1,6 +1,6 @@
 # Agents
 
-Agent code. So far it only contains the agent's GitHub identity; the seed agent, which turns an issue into a pull request, is being built in [milestone v0.2.0](https://github.com/felipebill/platform.ai/milestone/2).
+The seed agent. It reads an issue and the repository, and prints a plan of the files it would change. Writing the changes and opening the pull request come next, in [milestone v0.2.0](https://github.com/felipebill/platform.ai/milestone/2).
 
 ## Set up
 
@@ -25,6 +25,18 @@ Start the [gateway](../gateway/README.md) first and create the virtual key. On W
    ```
 
 5. Check everything with the [GitHub tools tests](../gateway/README.md#github-tools).
+
+## Run
+
+With the gateway running and the virtual environment active:
+
+```bash
+platform-agent run --issue 12
+```
+
+The agent only works on an issue that is open, was written by the owner of the repository and has the label `agent`. The repository is public, so anyone can open an issue, and its text is given to the model. Anything else is refused before the model is called.
+
+It reads up to 10 files, chosen by the model, and checks the plan against the repository: a file to modify must exist, and a file to create must not. Nothing is written to GitHub.
 
 ## Develop
 

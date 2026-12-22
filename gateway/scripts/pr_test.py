@@ -6,8 +6,9 @@ Running it again reuses the branch, the commit and the pull request.
 import argparse
 import json
 
-from _gateway import DEFAULT_BASE_URL, ROOT, McpClient, McpError, load_env, require
+from _gateway import DEFAULT_BASE_URL, ROOT, load_env, require
 from platform_agent.github_app import GitHubAppError, installation_token
+from platform_agent.mcp import McpClient, McpError
 
 ENV_FILE = ROOT / "agents" / ".env"
 BRANCH = "test/gateway-pr"

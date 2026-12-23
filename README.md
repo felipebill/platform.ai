@@ -68,6 +68,41 @@ flowchart TB
 | Workers | Take tasks from the queue and run the agents, several in parallel | v0.5.0 |
 | Redis | Lock that keeps two workers away from the same issue | v0.5.0 |
 
+### Current agent graph
+
+This diagram shows the workflow that runs today. It has no separate review loop or human approval pause yet.
+
+After changing the workflow, run `platform-agent graph` in the agent's virtual environment and replace the Mermaid text between the markers below. The command needs no gateway or credentials, and the tests check that the diagram is up to date.
+
+<!-- BEGIN AGENT GRAPH -->
+
+```mermaid
+flowchart TD
+    __end__([End])
+    __start__([Start])
+    check["check"]:::code
+    code["code"]:::model
+    publish["publish"]:::code
+    read["read"]:::code
+    __start__ --> read
+    check -.->|dry run or no changes| __end__
+    check -.->|ready to publish| publish
+    code --> check
+    publish --> __end__
+    read --> code
+
+    subgraph legend [Legend]
+        legend_model["LLM"]:::model
+        legend_code["Deterministic"]:::code
+        legend_person["Human approval"]:::person
+    end
+    classDef model fill:#dbeafe,stroke:#2563eb,color:#111827
+    classDef code fill:#dcfce7,stroke:#15803d,color:#111827
+    classDef person fill:#fef3c7,stroke:#b45309,color:#111827
+```
+
+<!-- END AGENT GRAPH -->
+
 ### From an issue to a merge
 
 The complete flow, as planned for v0.5.0. Today you start the agent with a command, and it goes from reading the issue to opening the pull request without the queue, the lock and the checkpoints.

@@ -50,12 +50,7 @@ The command checks the answer against the repository. A file to modify must exis
 
 ### The steps of a run
 
-```mermaid
-flowchart LR
-    read[read] --> code([code]) --> check[check]
-    check -->|something to publish| publish[publish]
-    check -.->|nothing missing, or dry run| finish((end))
-```
+See the [current agent graph](../README.md#current-agent-graph), or run `platform-agent graph` to print the Mermaid source locally.
 
 | Step | What it does |
 |---|---|

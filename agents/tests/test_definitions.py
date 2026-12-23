@@ -1,7 +1,10 @@
 """Read agent definitions without calling the gateway."""
 
+from pathlib import Path
+
 import pytest
 import yaml
+from platform_agent import guardrails
 from platform_agent.definitions import load_agent, load_named_agent
 from platform_agent.errors import AgentError
 from platform_agent.guardrails import MAX_COST, MAX_MODEL_CALLS
@@ -43,6 +46,18 @@ def test_loads_definition_and_prompt(definition):
 def test_selects_a_definition_by_filename(definition):
     write_definition(definition, DEFINITION)
     assert load_named_agent(definition.parent, "coder") == load_agent(definition)
+
+
+def test_reviewer_has_only_read_tools_and_lower_limits():
+    definitions = Path(__file__).resolve().parents[1] / "definitions"
+    reviewer = load_named_agent(definitions, "reviewer")
+    coder = load_named_agent(definitions, "coder")
+
+    assert reviewer.name == "reviewer"
+    assert reviewer.tools == ("get_repository_tree", "get_file_contents")
+    assert reviewer.limits["max_changes"] == 0
+    for name, limit in reviewer.limits.items():
+        assert limit < coder.limits.get(name, getattr(guardrails, name.upper()))
 
 
 def test_unknown_agent_lists_the_available_definitions(definition):

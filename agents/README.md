@@ -94,6 +94,12 @@ To run it on a documentation issue, replace `N` with the issue number:
 platform-agent run --issue N --agent docs-writer
 ```
 
+### Reviewer
+
+[`reviewer`](definitions/reviewer.yaml) uses only read tools and runs with lower limits than `coder`. Its [prompt](definitions/reviewer.md) checks proposed changes against the issue's acceptance criteria and the root README conventions. It returns an approval decision and a list of problems with a file and reason for each.
+
+The reviewer is not wired into `platform-agent run` or the orchestration graph. Its verdict does not replace human review.
+
 ## Guardrails
 
 The rules are plain code in [`guardrails.py`](src/platform_agent/guardrails.py) that checks everything the model answers. The model gets up to 3 attempts to give a valid answer, and then the run stops.

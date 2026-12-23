@@ -44,7 +44,25 @@ The command checks the answer against the repository. A file to modify must exis
 - **To ask for a correction**, review the pull request on GitHub and run it again. The agent adds a commit to the open pull request, based on its current files. If nothing is missing, nothing changes.
 - **To start over**, close the pull request and run it again.
 - **If it fails**, no unfinished pull request is left. At worst there is an unused branch named `agent/issue-N-…`, safe to delete.
-- **If somebody changes the same files during the run**, it stops instead of overwriting them.
+- **If somebody changes the same files during the run**, it stops instead of overwriting them. The same happens if the text of the issue changes, or if it is closed or loses the label `agent`.
+
+### The steps of a run
+
+```mermaid
+flowchart LR
+    read[read] --> code([code]) --> check[check]
+    check -->|something to publish| publish[publish]
+    check -.->|nothing missing, or dry run| finish((end))
+```
+
+| Step | What it does |
+|---|---|
+| `read` | Reads the issue and its open pull request, and refuses what the owner did not approve |
+| `code` | The agent writes the change |
+| `check` | Applies the guardrails to the change. It is the only way to `publish` |
+| `publish` | Checks that the issue and the files are still the same, then writes to GitHub |
+
+Only `code` uses a model. The steps are in [`steps.py`](src/platform_agent/steps.py), and their order is a LangGraph graph in [`graph.py`](src/platform_agent/graph.py). See [ADR 0004](../docs/adr/0004-orchestration-with-langgraph.md).
 
 ### What the agent reads from a review
 
@@ -96,7 +114,7 @@ platform-agent run --issue N --agent docs-writer
 
 ## Guardrails
 
-The rules are plain code in [`guardrails.py`](src/platform_agent/guardrails.py) that checks everything the model answers. The model gets up to 3 attempts to give a valid answer, and then the run stops.
+The rules are plain code in [`guardrails.py`](src/platform_agent/guardrails.py) that checks everything the model answers. The model gets up to 3 attempts to give a valid answer, and then the run stops. After the agent finishes, a separate step checks the final change again, so an agent cannot skip the rules.
 
 | Rule | Limit |
 |---|---|

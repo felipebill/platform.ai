@@ -1,7 +1,7 @@
 """The tools an agent can use. All of them only read."""
 
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 from .github import File, Repository
 from .guardrails import MAX_FILE_BYTES, MAX_READ_BYTES
@@ -13,9 +13,18 @@ class ReadTools:
     A problem is returned as text, so the model can choose something else.
     """
 
-    def __init__(self, repository: Repository, files: dict[str, File]) -> None:
+    def __init__(
+        self,
+        repository: Repository,
+        files: dict[str, File],
+        *,
+        limits: Mapping[str, int | float] | None = None,
+    ) -> None:
         self.repository = repository
         self.files = files
+        limits = limits or {}
+        self.max_file_bytes = limits.get("max_file_bytes", MAX_FILE_BYTES)
+        self.max_read_bytes = limits.get("max_read_bytes", MAX_READ_BYTES)
         self.contents: dict[str, str] = {}
         # Tools requested together run in parallel, and the MCP client is not made for it.
         self.lock = threading.Lock()
@@ -33,9 +42,10 @@ class ReadTools:
             if path not in self.contents:
                 if path not in self.files:
                     return f"Error: {path} does not exist"
-                if self.files[path].size > MAX_FILE_BYTES:
+                size = self.files[path].size
+                if size > self.max_file_bytes:
                     return f"Error: {path} is too large to read"
-                if self.files[path].size + sum(self.files[p].size for p in self.contents) > MAX_READ_BYTES:
+                if size + sum(self.files[p].size for p in self.contents) > self.max_read_bytes:
                     return "Error: the limit of content per run was reached. Answer with what you have read"
                 print(f"  reading {path}", flush=True)
                 self.contents[path] = self.repository.read(path)

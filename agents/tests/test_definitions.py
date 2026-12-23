@@ -2,7 +2,7 @@
 
 import pytest
 import yaml
-from platform_agent.definitions import load_agent
+from platform_agent.definitions import load_agent, load_named_agent
 from platform_agent.errors import AgentError
 from platform_agent.guardrails import MAX_COST, MAX_MODEL_CALLS
 from platform_agent.runtime import Agent
@@ -38,6 +38,26 @@ def test_loads_definition_and_prompt(definition):
         tools=("get_file_contents", "get_repository_tree"),
         limits={"max_model_calls": MAX_MODEL_CALLS},
     )
+
+
+def test_selects_a_definition_by_filename(definition):
+    write_definition(definition, DEFINITION)
+    assert load_named_agent(definition.parent, "coder") == load_agent(definition)
+
+
+def test_unknown_agent_lists_the_available_definitions(definition):
+    write_definition(definition, DEFINITION)
+    write_definition(definition.with_name("another.yaml"), {**DEFINITION, "name": "another"})
+    with pytest.raises(AgentError, match="unknown agent 'missing'; available agents: another, coder"):
+        load_named_agent(definition.parent, "missing")
+
+
+@pytest.mark.parametrize("text", ["", " \n\t"])
+def test_rejects_blank_prompt_and_names_the_file(definition, text):
+    write_definition(definition, DEFINITION)
+    definition.with_name("coder.md").write_text(text, encoding="utf-8")
+    with pytest.raises(AgentError, match=r"prompt: 'coder\.md' is empty"):
+        load_agent(definition)
 
 
 def test_a_definition_can_lower_limits(definition):

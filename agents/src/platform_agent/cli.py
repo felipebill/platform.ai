@@ -11,7 +11,15 @@ from .definitions import load_named_agent
 from .errors import AgentError, Refused
 from .github import Repository
 from .github_app import COMMENT_PERMISSIONS, installation_token
-from .graph import BaseCheckpointSaver, new_run_id, next_step, open_checkpoints, run_graph, saved_state
+from .graph import (
+    BaseCheckpointSaver,
+    mermaid,
+    new_run_id,
+    next_step,
+    open_checkpoints,
+    run_graph,
+    saved_state,
+)
 from .mcp import McpClient
 from .reporting import failure_comment
 from .runtime import Gateway
@@ -34,12 +42,17 @@ def main() -> None:
     run_parser.add_argument("--dry-run", action="store_true", help="write nothing to GitHub")
     continue_parser = commands.add_parser("continue", help="continue a run that stopped with an error")
     continue_parser.add_argument("run", help="id of the run, printed when it started")
+    commands.add_parser("graph", help="print the workflow as Mermaid")
     args = parser.parse_args()
 
-    # Windows consoles may not use UTF-8, and the model may answer with any character.
-    sys.stdout.reconfigure(errors="replace")
-    env = {**dotenv_values(ENV_FILE), **os.environ}
     try:
+        if args.command == "graph":
+            print(mermaid())
+            return
+
+        # Windows consoles may not use UTF-8, and the model may answer with any character.
+        sys.stdout.reconfigure(errors="replace")
+        env = {**dotenv_values(ENV_FILE), **os.environ}
         if args.command == "continue":
             continue_run(env, args.run)
         else:

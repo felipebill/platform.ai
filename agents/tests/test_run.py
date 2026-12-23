@@ -283,7 +283,9 @@ def test_invalid_plan_title(title, message):
     ],
 )
 def test_plan_that_does_not_match_the_repository(path, action, message):
-    plan = Plan(title="chore: update a file", summary="x", changes=[Change(path=path, action=action, reason="x")])
+    plan = Plan(
+        title="chore: update a file", summary="x", changes=[Change(path=path, action=action, reason="x")]
+    )
     with pytest.raises(AgentError, match=message):
         check_plan(plan, {path: 10 for path in FILES})
 

@@ -29,13 +29,14 @@ README = {
     "path": "README.md",
     "action": "modify",
     "reason": "Add how to run.",
-    "content": "# Demo\n\nRun `python src/app.py`.\n",
+    "content": "",
+    "edits": [{"old": "# Demo", "new": "# Demo\n\nRun `python src/app.py`.\n"}],
 }
 PROPOSAL = {"title": "docs: explain how to run", "summary": "Add a section.", "changes": [README]}
 TWO_NEW_FILES = {
     **PROPOSAL,
     "changes": [
-        {"path": path, "action": "create", "reason": "Add a note.", "content": "x"}
+        {"path": path, "action": "create", "reason": "Add a note.", "content": "x", "edits": []}
         for path in ("a.md", "b.md")
     ],
 }
@@ -316,7 +317,7 @@ def test_answer_in_the_wrong_format_is_rejected(gateway):
 
 
 def test_the_model_can_fix_a_rejected_answer(gateway, capsys):
-    change = {**README, "path": ".github/workflows/ci.yml", "content": "on: push"}
+    change = {**README, "path": ".github/workflows/ci.yml"}
     gateway.answers.insert(1, {**PROPOSAL, "changes": [change]})
     cli.main()
     assert "blocked path: .github/workflows/ci.yml" in gateway.prompts[2]
@@ -439,7 +440,8 @@ def test_traces_are_never_sent(gateway, monkeypatch):
 def test_generated_code_is_neither_executed_nor_saved(gateway, monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     code = "from pathlib import Path\nPath('executed').touch()\n"
-    change = {"path": "src/app.py", "action": "modify", "reason": "x", "content": code}
+    edits = [{"old": FILES["src/app.py"], "new": code}]
+    change = {"path": "src/app.py", "action": "modify", "reason": "x", "content": "", "edits": edits}
     gateway.answers = [read("src/app.py"), {**PROPOSAL, "changes": [change]}]
     cli.main()
     assert list(tmp_path.iterdir()) == []
@@ -496,7 +498,7 @@ def test_proposal_that_does_not_match_the_repository(path, action, message):
     ("changes", "message"),
     [
         ([], "no files"),
-        ([{**README, "content": FILES["README.md"] + "\n"}], "has no change"),
+        ([{**README, "edits": [{"old": "# Demo", "new": "# Demo"}]}], "has no change"),
         ([README, README], "twice"),
     ],
 )
@@ -505,6 +507,64 @@ def test_proposal_without_a_clear_change(changes, message):
         check_proposal(
             Proposal(**{**PROPOSAL, "changes": changes}), FILES, {"README.md": FILES["README.md"] + "\n"}
         )
+
+
+TEXT = "one\n\ttwo  \nthree\ntwo\n"
+
+
+def after(*edits, action="modify", content="", before=TEXT):
+    edits = [{"old": old, "new": new} for old, new in edits]
+    change = {"path": "a.md", "action": action, "reason": "x", "content": content, "edits": edits}
+    return Proposal(**{**PROPOSAL, "changes": [change]}).contents({"a.md": before})["a.md"]
+
+
+@pytest.mark.parametrize(
+    ("edits", "expected"),
+    [
+        ([("three", "3")], "one\n\ttwo  \n3\ntwo\n"),
+        ([("one\n", "")], "\ttwo  \nthree\ntwo\n"),
+        # In any order, and next to each other.
+        ([("three\n", "3\n"), ("one\n", "1\n"), ("\ttwo  \n", "2\n")], "1\n2\n3\ntwo\n"),
+        # The new text of an edit is not searched by the next one.
+        ([("one", "three"), ("three", "3")], "three\n\ttwo  \n3\ntwo\n"),
+        # Special characters of regular expressions are only text.
+        ([("one", r"\\1 \g<0> $1")], "\\\\1 \\g<0> $1\n\ttwo  \nthree\ntwo\n"),
+        ([("three\ntwo\n", "end")], "one\n\ttwo  \nend\n"),
+    ],
+)
+def test_edits_change_only_what_they_name(edits, expected):
+    assert after(*edits) == expected
+
+
+def test_edits_do_not_add_a_line_break_that_was_not_there():
+    assert after(("one", "1"), before="one\ntwo") == "1\ntwo"
+
+
+@pytest.mark.parametrize(
+    ("edits", "options", "message"),
+    [
+        ([("two", "2")], {}, "edit 1 appears more than once"),
+        ([("aa", "b")], {"before": "aaa"}, "edit 1 appears more than once"),
+        ([("one", "1"), ("four", "4")], {}, "edit 2 is not in the file"),
+        ([("one two", "1")], {}, "edit 1 is not in the file"),
+        ([("", "1")], {}, "edit 1 is not in the file"),
+        ([("one\n\ttwo", "1"), ("two  \nthree", "2")], {}, "two edits change the same text"),
+        ([], {}, "Send only edits"),
+        ([("one", "1")], {"content": TEXT}, "Send only edits"),
+        ([("one", "1")], {"action": "create"}, "without edits"),
+    ],
+)
+def test_edits_in_doubt_change_nothing(edits, options, message):
+    with pytest.raises(AgentError, match=f"a.md.*{message}"):
+        after(*edits, **options)
+
+
+def test_the_model_can_fix_an_edit(gateway):
+    wrong = {**README, "edits": [{"old": "# demo", "new": "# Other"}]}
+    gateway.answers.insert(1, {**PROPOSAL, "changes": [wrong]})
+    cli.main()
+    assert "README.md: the old text of edit 1 is not in the file" in gateway.prompts[2]
+    assert gateway.writes.count("push_files") == 1
 
 
 def test_dry_run_writes_nothing(gateway, monkeypatch, capsys):
@@ -518,7 +578,7 @@ def test_running_again_updates_the_same_pull_request(gateway, capsys):
     cli.main()
     gateway.pulls[0]["labels"].append("docs")
     gateway.writes.clear()
-    change = {"path": "docs.md", "action": "create", "reason": "x", "content": "Docs"}
+    change = {"path": "docs.md", "action": "create", "reason": "x", "content": "Docs", "edits": []}
     gateway.answers = [
         read("README.md"),
         {"title": "docs: add docs", "summary": "Add the docs.", "changes": [change]},
@@ -581,7 +641,10 @@ def test_answers_the_review_of_the_owner(gateway, capsys):
         {**current, "body": ""},
     ]
     gateway.writes.clear()
-    gateway.answers = [read("README.md"), {**PROPOSAL, "changes": [{**README, "content": "# Short"}]}]
+    gateway.answers = [
+        read("README.md"),
+        {**PROPOSAL, "changes": [{**README, "edits": [{"old": "# Demo", "new": "# Short"}]}]},
+    ]
     cli.main()
 
     prompt = gateway.requests[2]["messages"][1]["content"]
@@ -667,7 +730,7 @@ def test_does_not_overwrite_a_pull_request_changed_during_the_run(gateway):
     [pull] = gateway.pulls
     gateway.answers = [
         read("README.md"),
-        {**PROPOSAL, "changes": [{**README, "content": "# Other"}]},
+        {**PROPOSAL, "changes": [{**README, "edits": [{"old": "# Demo", "new": "# Other"}]}]},
     ]
     gateway.before_answer[4] = lambda: push_files(gateway, pull["branch"], [], "x")
     with pytest.raises(SystemExit, match="the pull request changed during the run"):

@@ -36,7 +36,9 @@ platform-agent run --issue 12
 
 The agent only works on an issue that is open, was written by the owner of the repository and has the label `agent`. The repository is public, so anyone can open an issue, and its text is given to the model. Anything else is refused before the model is called.
 
-The agent runs in a loop: the model asks for the files it needs, as many times as it needs, and answers with the complete change. It only has tools that read. The command checks the answer against the repository: a file to modify must exist and must have been read, and a file to create must not exist. Then it prints the diff, and the App opens a pull request with the label `agent-authored`. The generated code is never executed or saved on your machine.
+The agent runs in a loop: the model asks for the files it needs, as many times as it needs, and answers with the change. It only has tools that read. A new file comes complete. For a file that exists, the model sends only the texts to replace, and the command applies them, so it cannot alter another line by accident.
+
+The command checks the answer against the repository. A file to modify must exist and must have been read, each text to replace must appear exactly once in it, and a file to create must not exist. Then it prints the diff, and the App opens a pull request with the label `agent-authored`. The generated code is never executed or saved on your machine.
 
 - **To see the changes first**, add `--dry-run`. Nothing is written to GitHub.
 - **To ask for a correction**, review the pull request on GitHub and run it again. The agent adds a commit to the open pull request, based on its current files. If nothing is missing, nothing changes.

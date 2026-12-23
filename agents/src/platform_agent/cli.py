@@ -96,14 +96,17 @@ def run(
     if not proposal.changes:
         print("Nothing is missing. The pull request was not changed.")
         return
+    after = proposal.contents(tools.contents)
     for change in proposal.changes:
         print(f"  {change.action:<6}  {change.path}\n          {change.reason}")
-    print(f"\n{diff(tools.contents, proposal.contents())}\n")
+    print(f"\n{diff(tools.contents, after)}\n")
     if dry_run:
         print("Dry run: nothing was written to GitHub.")
         return
 
-    published = publish(repository, issue, proposal, usage, seen=seen, current=pull_request, review=review)
+    published = publish(
+        repository, issue, proposal, after, usage, seen=seen, current=pull_request, review=review
+    )
     print(f"Pull request {'updated' if pull_request else 'opened'}: {published.url}")
     if LABEL not in published.labels:
         try:

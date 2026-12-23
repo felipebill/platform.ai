@@ -130,9 +130,10 @@ sequenceDiagram
 | [v0.3.0](https://github.com/felipebill/platform.ai/milestone/3) | Agents in YAML, with a loop and answers to the review | The agent, with human help |
 | [v0.4.0](https://github.com/felipebill/platform.ai/milestone/4) | Agents that work together, with LangGraph and checkpoints | The agent, with human help |
 | [v0.5.0](https://github.com/felipebill/platform.ai/milestone/5) | Runs started by events, with Kafka, Redis and parallel workers | The agent, with human help |
-| [v0.6.0](https://github.com/felipebill/platform.ai/milestone/6) | RAG over the repository itself | The agent, with human help |
-| [v0.7.0](https://github.com/felipebill/platform.ai/milestone/7) | A local page to follow the runs in the graph and approve steps | The agent, with human help |
-| [v0.8.0](https://github.com/felipebill/platform.ai/milestone/8) | Agents, results and queue in the UI | The agent, with human help |
+| [v0.6.0](https://github.com/felipebill/platform.ai/milestone/9) | Experiments that compare agents, prompts and flows on the same tasks | The agent, with human help |
+| [v0.7.0](https://github.com/felipebill/platform.ai/milestone/6) | RAG over the repository itself | The agent, with human help |
+| [v0.8.0](https://github.com/felipebill/platform.ai/milestone/7) | A local page to follow the runs in the graph and approve steps | The agent, with human help |
+| [v0.9.0](https://github.com/felipebill/platform.ai/milestone/8) | Agents, results and queue in the UI | The agent, with human help |
 
 ## Getting started
 

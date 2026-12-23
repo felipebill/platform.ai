@@ -13,10 +13,11 @@ from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import RetryPolicy
 from langsmith import tracing_context
 from psycopg.rows import dict_row
 
-from .errors import AgentError
+from .errors import AgentError, ServiceError, TemporaryError
 from .steps import RunState, Steps, has_something_to_publish
 
 # Who does the work of a step.
@@ -24,11 +25,25 @@ MODEL = {"kind": "model"}
 CODE = {"kind": "code"}
 
 
+def _should_retry(error: Exception) -> bool:
+    if not isinstance(error, TemporaryError):
+        return False
+    print(f"Temporary failure: {error}", flush=True)
+    return True
+
+
+# Waits 5, 15 and 45 seconds. Together they pass the one minute of most limits of requests.
+RETRY = RetryPolicy(
+    initial_interval=5, backoff_factor=3, max_attempts=4, jitter=False, retry_on=_should_retry
+)
+
+
 def build(steps: Steps, checkpoints: BaseCheckpointSaver | None = None) -> CompiledStateGraph:
     graph = StateGraph(RunState)
-    graph.add_node("read", steps.read, metadata=CODE)
-    graph.add_node("code", steps.code, metadata=MODEL)
+    graph.add_node("read", steps.read, metadata=CODE, retry_policy=RETRY)
+    graph.add_node("code", steps.code, metadata=MODEL, retry_policy=RETRY)
     graph.add_node("check", steps.check, metadata=CODE)
+    # Not tried again: it may have written something before the failure.
     graph.add_node("publish", steps.publish, metadata=CODE)
 
     graph.add_edge(START, "read")
@@ -52,7 +67,7 @@ def open_checkpoints(database_url: str) -> Iterator[BaseCheckpointSaver]:
             checkpoints.setup()
             yield checkpoints
     except psycopg.Error as error:
-        raise AgentError(f"cannot save the run in the database: {error}") from error
+        raise ServiceError(f"cannot save the run in the database: {error}") from error
 
 
 def new_run_id(number: int) -> str:

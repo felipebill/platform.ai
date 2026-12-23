@@ -14,6 +14,7 @@ from platform_agent import cli
 from platform_agent.errors import AgentError
 from platform_agent.graph import open_checkpoints
 from platform_agent.runtime import Usage
+from platform_agent.spending import open_model_calls
 from test_run import PROPOSAL, gateway, read  # noqa: F401 - a fixture
 
 DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
@@ -32,6 +33,7 @@ def saved(request, gateway, monkeypatch):  # noqa: F811
         pytest.skip("TEST_DATABASE_URL is not set")
     monkeypatch.setenv("PLATFORM_DATABASE_URL", DATABASE_URL)
     monkeypatch.setattr(cli, "open_checkpoints", open_checkpoints)
+    monkeypatch.setattr(cli, "open_model_calls", open_model_calls)
 
     def everything():
         with psycopg.connect(DATABASE_URL) as connection:

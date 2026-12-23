@@ -50,7 +50,9 @@ class StepsWithoutAgent(Steps):
     """An agent that answers anything, without checking it."""
 
     def __init__(self, repository, proposal):
-        super().__init__(repository, Agent("coder", "Prompt", ()), Gateway("http://unused", "sk-virtual"))
+        super().__init__(
+            repository, Agent("coder", "Prompt", ()), Gateway("http://unused", "sk-virtual"), None
+        )
         self.proposal = proposal
 
     def code(self, state):

@@ -14,7 +14,11 @@ from .errors import AgentError, Refused
 
 AGENT_LABEL = "agent"
 
-# Limits per run.
+# Limits of a run with all its attempts, also after `platform-agent continue`.
+MAX_RUN_COST = 2.00  # US$
+MAX_RUN_MODEL_CALLS = 40
+
+# Limits each time an agent works.
 MAX_MODEL_CALLS = 20
 MAX_TOOL_CALLS = 40
 MAX_COST = 1.00  # US$

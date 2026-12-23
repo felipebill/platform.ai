@@ -17,7 +17,7 @@ mcp_servers:
     auth_type: none
     # Asks GitHub to offer only these tools. Keep both lists equal.
     static_headers:
-      X-MCP-Tools: issue_read,get_file_contents,get_repository_tree,list_pull_requests,pull_request_read,create_branch,push_files,create_pull_request,update_pull_request,issue_write
+      X-MCP-Tools: issue_read,get_file_contents,get_repository_tree,list_pull_requests,pull_request_read,create_branch,push_files,create_pull_request,update_pull_request,issue_write,add_issue_comment
     # Makes the gateway refuse anything else, whatever GitHub offers.
     allowed_tools:
       - issue_read
@@ -31,8 +31,10 @@ mcp_servers:
       - push_files
       - create_pull_request
       - update_pull_request
-      # Adds the label to the pull request. The token cannot write to issues.
+      # Adds the label to the pull request. The token of a run cannot write to issues.
       - issue_write
+      # Explains on the issue why a run failed, with another token that can do only that.
+      - add_issue_comment
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY

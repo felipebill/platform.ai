@@ -12,7 +12,7 @@ import yaml
 from langchain_core.tracers.langchain import wait_for_all_tracers
 from langgraph.checkpoint.memory import InMemorySaver
 from langsmith.utils import get_env_var
-from platform_agent import cli, tools
+from platform_agent import cli, graph, runtime, tools
 from platform_agent.coder import Proposal, check_proposal, check_title
 from platform_agent.errors import AgentError
 from platform_agent.formatting import PythonFormatter
@@ -53,6 +53,20 @@ def read(*paths):
     return {"tools": [("get_file_contents", {"path": path}) for path in paths]}
 
 
+class FakeModelCalls:
+    """The table of the calls, in memory."""
+
+    def __init__(self):
+        self.rows = []
+
+    def add(self, *row):
+        self.rows.append(row)
+
+    def total(self, run_id):
+        costs = [cost or 0 for run, *_, cost in self.rows if run == run_id]
+        return len(costs), sum(costs)
+
+
 class FakeGateway(ThreadingHTTPServer):
     def __init__(self):
         super().__init__(("127.0.0.1", 0), Handler)
@@ -72,6 +86,10 @@ class FakeGateway(ThreadingHTTPServer):
         self.threads = []
         self.writes = []
         self.failing_tool = None
+        self.tool_errors = ["GitHub is down"]
+        # Answers of the model with an HTTP error, given before the ones in `answers`.
+        self.model_errors = []
+        self.comments = []
         self.before_answer = {}
 
     def list_pulls(self):
@@ -102,8 +120,11 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/v1/chat/completions":
             headers = {
                 "x-litellm-model-name": "openai/real-model",
-                "x-litellm-response-cost": self.server.cost,
+                **({"x-litellm-response-cost": self.server.cost} if self.server.cost else {}),
             }
+            if self.server.model_errors:
+                status, message = self.server.model_errors.pop(0)
+                return self.reply({"error": message}, status=status)
             return self.reply(self.chat(body), headers)
         assert self.path == "/github/mcp"
         self.server.headers_seen.append(self.headers["x-mcp-github-authorization"])
@@ -152,7 +173,13 @@ class Handler(BaseHTTPRequestHandler):
         assert (arguments["owner"], arguments["repo"]) == ("me", "app")
         github = self.server
         if name == f"github-{github.failing_tool}":
-            return {**text("GitHub is down"), "isError": True}
+            # The last error stays, and None means that it works again.
+            error = github.tool_errors.pop(0) if len(github.tool_errors) > 1 else github.tool_errors[0]
+            if error:
+                return {**text(error), "isError": True}
+        if name == "github-add_issue_comment":
+            github.comments.append((self.server.headers_seen[-1], arguments["body"]))
+            return text("{}")
         if name in WRITES:
             github.writes.append(name.removeprefix("github-"))
             return text(json.dumps(WRITES[name](github, **arguments) or {}))
@@ -185,8 +212,8 @@ class Handler(BaseHTTPRequestHandler):
             "pageInfo": {"hasNextPage": end < len(self.server.threads), "endCursor": str(end)},
         }
 
-    def reply(self, body, headers=None):
-        self.send_response(200)
+    def reply(self, body, headers=None, status=200):
+        self.send_response(status)
         for name, value in (headers or {}).items():
             self.send_header(name, value)
         self.send_header("Content-Type", "application/json")
@@ -238,9 +265,18 @@ def gateway(monkeypatch, tmp_path):
     server = FakeGateway()
     threading.Thread(target=server.serve_forever, daemon=True).start()
     monkeypatch.setattr(cli, "ENV_FILE", tmp_path / ".env")
-    monkeypatch.setattr(cli, "installation_token", lambda env, repo: "ghs_test")
+    monkeypatch.setattr(
+        cli,
+        "installation_token",
+        lambda env, repo, permissions=None: "ghs_comment" if permissions else "ghs_test",
+    )
     monkeypatch.setenv("PLATFORM_DATABASE_URL", "unused")
     server.checkpoints = InMemorySaver()
+    server.model_calls = FakeModelCalls()
+    monkeypatch.setattr(cli, "open_model_calls", lambda url: nullcontext(server.model_calls))
+    # The same retries, without waiting.
+    monkeypatch.setattr(graph, "RETRY", graph.RETRY._replace(initial_interval=0))
+    monkeypatch.setattr(runtime, "CALL_RETRIES", 0)
     monkeypatch.setattr(cli, "open_checkpoints", lambda url: nullcontext(server.checkpoints))
     monkeypatch.setenv("LITELLM_BASE_URL", f"http://127.0.0.1:{server.server_port}")
     monkeypatch.setenv("LITELLM_API_KEY", "sk-virtual")

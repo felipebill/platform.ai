@@ -9,7 +9,7 @@ Start the [gateway](../gateway/README.md) first and create the virtual key. On W
 1. [Create a GitHub App](https://github.com/settings/apps/new) in your account:
 
    - Webhook: turn off **Active**
-   - Repository permissions: Contents and Pull requests (read and write), Issues (read-only)
+   - Repository permissions: Contents and Pull requests (read and write), Issues (read and write)
    - Where can it be installed: only on this account
 
 2. In the App's settings, generate a **private key** and keep the `.pem` file outside the repository. Then open **Install App** and install it on this repository only.
@@ -76,12 +76,23 @@ platform-agent continue 12-1f3a9c07
 
 The id is in the first line that `run` prints. The finished steps do not run again, so their model calls are not paid again.
 
-- **If the agent was the one that stopped**, it starts again from its beginning, with its limits counted from zero. Its conversation is not saved.
+- **If the agent was the one that stopped**, it starts again from its beginning, because its conversation is not saved. What it already spent still counts for the [limit of the run](#guardrails).
 - **If the issue or the files changed since then**, nothing is written. Use `run` to start again.
 - **If it stopped while writing to GitHub**, what was already written is not used again. If the pull request was already opened or updated, the run stops, and nothing is written twice.
 - **A refusal is not worth continuing.** The same step would refuse it again.
 
 What is saved is the issue, the review, the files that the agent read, its answer and its cost. Tokens and keys are never saved, and continuing a run creates a new token.
+
+### When something fails
+
+| Failure | What happens |
+|---|---|
+| Temporary: no connection, too many requests (HTTP 429) or a server error (5xx) | The call is tried again, and then the step, after 5, 15 and 45 seconds |
+| Final: a guardrail, a budget that ended, a key or token that was refused | The run stops at once |
+
+The step `publish` is never tried again by itself, because it may have written something before the failure.
+
+When a run stops, the App comments the reason on the issue. The issue is public, so an error of another service appears there without its text, which stays in your terminal. A dry run and a refused issue get no comment. Only this comment writes to issues, with a token of its own: the one of the run can only read them.
 
 ### What the agent reads from a review
 
@@ -148,7 +159,8 @@ The rules are plain code in [`guardrails.py`](src/platform_agent/guardrails.py) 
 | Changed files | 10 |
 | Size | 60 KB per file and 150 KB per run to write, 300 KB per run to read |
 | Calls | 20 to the model, with up to 32,000 output tokens each, and 40 to tools |
-| Cost | No new call to the model after US$ 1.00 per run |
+| Cost | No new call to the model after US$ 1.00 each time an agent works |
+| Whole run | US$ 2.00 and 40 calls to the model, with all the attempts, also after `continue` |
 | Pull request text | No mentions of users, and no closing of other issues |
 | Content | Text only, without control characters that could hide a change |
 

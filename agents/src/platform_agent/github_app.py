@@ -9,18 +9,25 @@ from pathlib import Path
 
 import jwt
 
-from .errors import AgentError
+from .errors import ServiceError
 
 GITHUB_API = "https://api.github.com"
 # Asked for on every token, so extra permissions given to the App are not passed on.
 PERMISSIONS = {"contents": "write", "pull_requests": "write", "issues": "read"}
+# For a token that can only explain on the issue why a run failed.
+COMMENT_PERMISSIONS = {"issues": "write"}
 
 
-class GitHubAppError(AgentError):
+class GitHubAppError(ServiceError):
     """The App is misconfigured, or GitHub refused to issue a token."""
 
 
-def installation_token(env: Mapping[str, str], repo: str, api: str = GITHUB_API) -> str:
+def installation_token(
+    env: Mapping[str, str],
+    repo: str,
+    api: str = GITHUB_API,
+    permissions: Mapping[str, str] = PERMISSIONS,
+) -> str:
     """Return a token for `repo` ("owner/name") only, issued to the App."""
     app_id = _setting(env, "GITHUB_APP_ID")
     key_path = Path(_setting(env, "GITHUB_APP_PRIVATE_KEY_PATH")).expanduser()
@@ -37,7 +44,7 @@ def installation_token(env: Mapping[str, str], repo: str, api: str = GITHUB_API)
         raise GitHubAppError(f"{key_path} is not a valid private key: {error}") from error
 
     installation = _request(f"{api}/repos/{repo}/installation", app_jwt)
-    body = {"repositories": [repo.partition("/")[2]], "permissions": PERMISSIONS}
+    body = {"repositories": [repo.partition("/")[2]], "permissions": dict(permissions)}
     return _request(f"{api}/app/installations/{installation['id']}/access_tokens", app_jwt, body)["token"]
 
 

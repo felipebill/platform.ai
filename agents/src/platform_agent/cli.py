@@ -6,15 +6,16 @@ import sys
 from pathlib import Path
 
 from dotenv import dotenv_values
-from openai import OpenAIError
 
 from .definitions import load_named_agent
 from .errors import AgentError, Refused
 from .github import Repository
-from .github_app import installation_token
-from .graph import new_run_id, next_step, open_checkpoints, run_graph, saved_state
+from .github_app import COMMENT_PERMISSIONS, installation_token
+from .graph import BaseCheckpointSaver, new_run_id, next_step, open_checkpoints, run_graph, saved_state
 from .mcp import McpClient
+from .reporting import failure_comment
 from .runtime import Gateway
+from .spending import RunBudget, open_model_calls
 from .steps import RunState, Steps
 
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
@@ -45,7 +46,7 @@ def main() -> None:
             run(env, args.repo, args.issue, dry_run=args.dry_run, agent_name=args.agent)
     except Refused as error:
         raise SystemExit(f"Refused: {error}") from error
-    except (AgentError, OpenAIError) as error:
+    except AgentError as error:
         raise SystemExit(f"Failed: {error}") from error
 
 
@@ -55,32 +56,79 @@ def run(
     state: RunState = {"repo": repo, "agent": agent_name, "number": number, "dry_run": dry_run}
     # First, because a wrong name must not need a database.
     load_named_agent(DEFINITIONS_DIR, agent_name)
-    with open_checkpoints(_require(env, "PLATFORM_DATABASE_URL")) as checkpoints:
-        steps = _steps(env, state)
+    database_url = _require(env, "PLATFORM_DATABASE_URL")
+    with open_checkpoints(database_url) as checkpoints, open_model_calls(database_url) as calls:
         run_id = new_run_id(number)
+        steps = _steps(env, state, RunBudget(calls, run_id))
         print(f"Run {run_id}. If it stops: platform-agent continue {run_id}", flush=True)
-        run_graph(steps, checkpoints, run_id, state)
+        _run_and_explain(env, steps, checkpoints, run_id, state)
 
 
 def continue_run(env: dict[str, str | None], run_id: str) -> None:
-    with open_checkpoints(_require(env, "PLATFORM_DATABASE_URL")) as checkpoints:
-        steps = _steps(env, saved_state(checkpoints, run_id))
+    database_url = _require(env, "PLATFORM_DATABASE_URL")
+    with open_checkpoints(database_url) as checkpoints, open_model_calls(database_url) as calls:
+        steps = _steps(env, saved_state(checkpoints, run_id), RunBudget(calls, run_id))
         step = next_step(steps, checkpoints, run_id)
         if step is None:
             print(f"Run {run_id} already finished.")
             return
         print(f"Continuing run {run_id} from the step '{step}'", flush=True)
-        run_graph(steps, checkpoints, run_id)
+        _run_and_explain(env, steps, checkpoints, run_id)
 
 
-def _steps(env: dict[str, str | None], state: RunState) -> Steps:
+def _run_and_explain(
+    env: dict[str, str | None],
+    steps: Steps,
+    checkpoints: BaseCheckpointSaver,
+    run_id: str,
+    state: RunState | None = None,
+) -> None:
+    try:
+        run_graph(steps, checkpoints, run_id, state)
+    except Refused:
+        # The owner did not approve this issue, or took the approval back. Nothing is written there.
+        raise
+    except AgentError as error:
+        try:
+            _comment_failure(env, steps, checkpoints, run_id, error)
+        except AgentError as problem:
+            print(f"Warning: the reason was not commented on the issue: {problem}")
+        raise
+
+
+def _comment_failure(
+    env: dict[str, str | None],
+    steps: Steps,
+    checkpoints: BaseCheckpointSaver,
+    run_id: str,
+    error: AgentError,
+) -> None:
+    state = saved_state(checkpoints, run_id)
+    # Before the first step ends, nobody checked who wrote the issue.
+    if state["dry_run"] or "issue" not in state:
+        return
+    step = next_step(steps, checkpoints, run_id) or "publish"
+    text = failure_comment(error, run_id=run_id, step=step, calls=steps.budget.calls, cost=steps.budget.cost)
+    # The token of the run cannot write to issues, and this one can do nothing else.
+    token = installation_token(env, state["repo"], permissions=COMMENT_PERMISSIONS)
+    _repository(env, state["repo"], token).comment(state["number"], text)
+    print(f"The reason was commented on issue #{state['number']}.")
+
+
+def _steps(env: dict[str, str | None], state: RunState, budget: RunBudget) -> Steps:
     """What a run needs and is never saved, so it is created again to continue."""
     agent = load_named_agent(DEFINITIONS_DIR, state["agent"])
-    key = _require(env, "LITELLM_API_KEY")
-    base_url = (env.get("LITELLM_BASE_URL") or DEFAULT_BASE_URL).rstrip("/")
+    gateway = Gateway(_base_url(env), _require(env, "LITELLM_API_KEY"))
     repo = state["repo"]
-    repository = Repository(McpClient(base_url, "github", key, installation_token(env, repo)), repo)
-    return Steps(repository, agent, Gateway(base_url, key))
+    return Steps(_repository(env, repo, installation_token(env, repo)), agent, gateway, budget)
+
+
+def _repository(env: dict[str, str | None], repo: str, token: str) -> Repository:
+    return Repository(McpClient(_base_url(env), "github", _require(env, "LITELLM_API_KEY"), token), repo)
+
+
+def _base_url(env: dict[str, str | None]) -> str:
+    return (env.get("LITELLM_BASE_URL") or DEFAULT_BASE_URL).rstrip("/")
 
 
 def _require(env: dict[str, str | None], name: str) -> str:

@@ -15,6 +15,7 @@ from .github import Comment, File, Issue, PullRequest, Repository
 from .guardrails import check_issue
 from .publisher import LABEL, branch_prefix, publish
 from .runtime import Agent, Gateway, Usage, run_agent
+from .spending import RunBudget
 from .tools import ReadTools
 
 
@@ -43,10 +44,11 @@ class RunState(TypedDict, total=False):
 class Steps:
     """What the steps need and must not be saved."""
 
-    def __init__(self, repository: Repository, agent: Agent, gateway: Gateway) -> None:
+    def __init__(self, repository: Repository, agent: Agent, gateway: Gateway, budget: RunBudget) -> None:
         self.repository = repository
         self.agent = agent
         self.gateway = gateway
+        self.budget = budget
 
     def read(self, state: RunState) -> RunState:
         """Read the issue and its open pull request, and refuse what the owner did not approve."""
@@ -89,6 +91,7 @@ class Steps:
             answer=Proposal,
             check=lambda answer: self._apply_guardrails(answer, state, tools.contents, formatter),
             gateway=self.gateway,
+            budget=self.budget,
         )
         print(f"\n{proposal.title}\n\n{proposal.summary}\n")
         print(

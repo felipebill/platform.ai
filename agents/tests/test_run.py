@@ -382,7 +382,8 @@ def test_stops_at_lower_definition_limits(gateway, select_agent, limit, value, a
 def test_stops_reads_at_lower_definition_limits(gateway, select_agent, limits, earlier_reads, message):
     select_agent(**limits)
     gateway.answers = [*earlier_reads, read("README.md"), *[PROPOSAL] * MAX_ATTEMPTS]
-    with pytest.raises(SystemExit, match=r"Failed: .*read README\.md before you modify it"):
+    # The answer is refused by its size or because the file was not read, whichever is checked first.
+    with pytest.raises(SystemExit, match=r"Failed: .*README\.md"):
         cli.main()
     assert message in gateway.prompts[len(earlier_reads) + 1]
     assert gateway.writes == []

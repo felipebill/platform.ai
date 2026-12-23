@@ -74,10 +74,13 @@ def run(
     seen = repository.files()
 
     is_update = pull_request is not None
+    review = repository.review(pull_request, seen) if pull_request else []
+    for comment in review:
+        print(f"  review of {comment.place}", flush=True)
     tools = ReadTools(repository, seen, limits=agent.limits)
     proposal, usage = run_agent(
         agent,
-        task_for(issue, is_update=is_update, limits=agent.limits),
+        task_for(issue, is_update=is_update, review=review, limits=agent.limits),
         tools=tools.by_name(),
         answer=Proposal,
         check=lambda answer: check_proposal(
@@ -100,7 +103,7 @@ def run(
         print("Dry run: nothing was written to GitHub.")
         return
 
-    published = publish(repository, issue, proposal, usage, seen=seen, current=pull_request)
+    published = publish(repository, issue, proposal, usage, seen=seen, current=pull_request, review=review)
     print(f"Pull request {'updated' if pull_request else 'opened'}: {published.url}")
     if LABEL not in published.labels:
         try:

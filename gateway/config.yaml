@@ -17,13 +17,14 @@ mcp_servers:
     auth_type: none
     # Asks GitHub to offer only these tools. Keep both lists equal.
     static_headers:
-      X-MCP-Tools: issue_read,get_file_contents,get_repository_tree,list_pull_requests,create_branch,push_files,create_pull_request,update_pull_request,issue_write
+      X-MCP-Tools: issue_read,get_file_contents,get_repository_tree,list_pull_requests,pull_request_read,create_branch,push_files,create_pull_request,update_pull_request,issue_write
     # Makes the gateway refuse anything else, whatever GitHub offers.
     allowed_tools:
       - issue_read
       - get_file_contents
       - get_repository_tree
       - list_pull_requests
+      - pull_request_read
       # These write to the repository. The ruleset on main and the scope of the
       # token limit what they can do. There is no tool to merge.
       - create_branch

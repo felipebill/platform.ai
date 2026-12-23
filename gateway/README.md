@@ -56,7 +56,7 @@ Clients never use the OpenAI key. They get a virtual key that only reaches the `
 
 It checks that the model answers, that the spend is recorded on the key, and that an invalid key and a model outside the key's list are refused. The spend also appears in the admin UI, but it can take a minute.
 
-To change the model behind `default`, edit `config.yaml` and run `docker compose restart litellm`.
+To change the model behind `default`, edit `config.yaml` and run `docker compose up -d --wait --force-recreate litellm`.
 
 ## GitHub tools
 
@@ -68,6 +68,7 @@ The gateway connects to GitHub's [remote MCP server](https://github.com/github/g
 | `get_file_contents` | Read files and folders |
 | `get_repository_tree` | List all the files |
 | `list_pull_requests` | Find open pull requests |
+| `pull_request_read` | Read the review of a pull request |
 | `create_branch` | Create a branch |
 | `push_files` | Commit files to a branch |
 | `create_pull_request` | Open a pull request |

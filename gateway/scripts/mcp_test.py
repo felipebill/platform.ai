@@ -16,6 +16,7 @@ EXPECTED_TOOLS = {
     "get_file_contents",
     "get_repository_tree",
     "list_pull_requests",
+    "pull_request_read",
     "create_branch",
     "push_files",
     "create_pull_request",

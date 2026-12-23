@@ -1,10 +1,11 @@
 """Turn the changes into a pull request, or update the one that is already open."""
 
 import time
+from collections.abc import Sequence
 
 from .coder import Proposal
 from .errors import AgentError
-from .github import File, Issue, PullRequest, Repository
+from .github import Comment, File, Issue, PullRequest, Repository
 from .runtime import Usage
 
 BASE_BRANCH = "main"
@@ -23,6 +24,7 @@ def publish(
     *,
     seen: dict[str, File],
     current: PullRequest | None,
+    review: Sequence[Comment] = (),
 ) -> PullRequest:
     """Publish the changes. `seen` and `current` are what the run was based on.
 
@@ -35,8 +37,9 @@ def publish(
 
     if current:
         repository.commit_files(current.branch, message, after)
+        text = f"{current.body}\n\n## Update\n\n{describe(proposal, usage, review)}"
         try:
-            repository.update_body(current, f"{current.body}\n\n## Update\n\n{describe(proposal, usage)}")
+            repository.update_body(current, text)
         except AgentError as error:
             raise AgentError(f"the commit is in {current.url}, but its text is outdated: {error}") from error
         return current
@@ -64,11 +67,14 @@ def check_nothing_moved(
         raise AgentError(f"{', '.join(moved)} changed during the run. Nothing was written, so run it again")
 
 
-def describe(proposal: Proposal, usage: Usage) -> str:
+def describe(proposal: Proposal, usage: Usage, review: Sequence[Comment] = ()) -> str:
     changes = "\n".join(f"- `{change.path}`: {change.reason}" for change in proposal.changes)
     author = f" `{usage.agent}`" if usage.agent else ""
+    # Links instead of the text, which could mention a user or close an issue.
+    answered = "\n".join(f"- [{comment.place}]({comment.url})" for comment in review)
+    answered = f"### Review comments given to the agent\n\n{answered}\n\n" if review else ""
     return (
-        f"{proposal.summary}\n\n### Files\n\n{changes}\n\n### Run\n\n"
+        f"{proposal.summary}\n\n{answered}### Files\n\n{changes}\n\n### Run\n\n"
         "| Model | Calls | Tokens | Cost |\n|---|---|---|---|\n"
         f"| {usage.model} | {usage.calls} | {usage.tokens:,} | {usage.cost_text} |\n\n"
         f"Written by the platform.ai agent{author}. A person has to review it."

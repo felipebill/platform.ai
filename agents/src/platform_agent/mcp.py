@@ -1,5 +1,6 @@
 """Minimal MCP client for the servers behind the gateway."""
 
+import http.client
 import json
 import urllib.error
 import urllib.request
@@ -72,8 +73,11 @@ class McpClient:
                 is_stream = "text/event-stream" in response.headers.get("Content-Type", "")
         except urllib.error.HTTPError as error:
             raise McpError(f"HTTP {error.code}: {error.read().decode(errors='replace')}") from error
-        except urllib.error.URLError as error:
-            raise McpError(f"Cannot reach the gateway at {self.url}: {error.reason}") from error
+        except (OSError, http.client.HTTPException) as error:
+            # Docker opens the port before the gateway is ready, and then drops the connection.
+            raise McpError(
+                f"Cannot reach the gateway at {self.url}. Is it still starting? {error}"
+            ) from error
         if is_stream:
             lines = [line[5:] for line in text.splitlines() if line.startswith("data:")]
             return [json.loads(line) for line in lines if line.strip()]

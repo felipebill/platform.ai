@@ -39,10 +39,18 @@ The agent only works on an issue that is open, was written by the owner of the r
 The agent runs in a loop: the model asks for the files it needs, as many times as it needs, and answers with the complete change. It only has tools that read. The command checks the answer against the repository: a file to modify must exist and must have been read, and a file to create must not exist. Then it prints the diff, and the App opens a pull request with the label `agent-authored`. The generated code is never executed or saved on your machine.
 
 - **To see the changes first**, add `--dry-run`. Nothing is written to GitHub.
-- **Running it again** adds a commit to the open pull request, based on its current files. If nothing is missing, nothing changes.
+- **To ask for a correction**, review the pull request on GitHub and run it again. The agent adds a commit to the open pull request, based on its current files. If nothing is missing, nothing changes.
 - **To start over**, close the pull request and run it again.
 - **If it fails**, no unfinished pull request is left. At worst there is an unused branch named `agent/issue-N-…`, safe to delete.
 - **If somebody changes the same files during the run**, it stops instead of overwriting them.
+
+### What the agent reads from a review
+
+- **Comments on the code**, until you resolve the conversation. Resolve it when you are happy with the answer, or the agent sees it again in the next run.
+- **The text of the review itself**, until the next commit in the pull request.
+- **Only what the owner of the repository wrote.** Anyone can comment on a public pull request, so the other comments never reach the model.
+
+The comments in the **Conversation** tab are not read. The text of the pull request links to each comment that the agent received.
 
 ## Agent definitions
 

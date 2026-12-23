@@ -61,7 +61,7 @@ flowchart TB
 | GitHub App | Gives the agent its own identity, with short-lived tokens | Works |
 | LiteLLM | Single entry point to models and tools, with keys, budgets and cost tracking | Works |
 | OpenAI | Models, reached only by the gateway | Works |
-| Agents | Plan and write the change. Our own code checks and publishes it | Works, YAML definitions in v0.3.0 |
+| Agents | Plan and write the change. Our own code checks and publishes it | Works. LangChain loop and YAML definitions in v0.3.0 |
 | Postgres | Keys and spend of the gateway. Later, checkpoints and the record of finished tasks | Works for the gateway |
 | LangGraph | Order of the steps, state, retries and human approval | v0.4.0 |
 | Kafka | Holds the tasks until a worker is free | v0.5.0 |

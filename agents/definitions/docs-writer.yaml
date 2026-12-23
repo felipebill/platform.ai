@@ -2,7 +2,7 @@ name: docs-writer
 description: Improves repository documentation
 model: default
 prompt: docs-writer.md
-tools: [get_file_contents]
+tools: [get_repository_tree, get_file_contents]
 limits:
   max_attempts: 2
   max_model_calls: 8

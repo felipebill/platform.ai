@@ -84,15 +84,13 @@ The `limits` mapping can be empty (`limits: {}`). Each omitted limit keeps its d
 
 ### Documentation writer
 
-[`docs-writer`](definitions/docs-writer.yaml) uses only `get_file_contents` and runs with lower limits than `coder`. Its [prompt](definitions/docs-writer.md) limits proposals to Markdown documentation. That scope is a prompt instruction, not a path guardrail, so check the changed files before merging.
+[`docs-writer`](definitions/docs-writer.yaml) uses `get_repository_tree` to find documents and check relative link targets, and `get_file_contents` to read files. It runs with lower limits than `coder`. Its [prompt](definitions/docs-writer.md) limits proposals to Markdown documentation. That scope is a prompt instruction, not a path guardrail, so check the changed files before merging.
 
-To verify it, use an open, owner-authored documentation issue labeled `agent` with no existing agent pull request. Replace `N` with the issue number:
+To run it on a documentation issue, replace `N` with the issue number:
 
 ```bash
 platform-agent run --issue N --agent docs-writer
 ```
-
-Check that the command reports `Pull request opened`, that the pull request names `docs-writer`, and that all changed files are documentation. When publishing v0.3.0, link each agent-delivered pull request in the release notes and record the reported cost from its **Run** table. Include the costs in any **Update** sections, and keep `unknown` if the gateway did not report a cost.
 
 ## Guardrails
 

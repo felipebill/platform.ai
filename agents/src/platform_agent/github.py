@@ -1,9 +1,12 @@
 """What the agent reads from and writes to GitHub, always through the gateway."""
 
 import json
+from collections.abc import Collection
 from dataclasses import dataclass
+from typing import Any
 
 from .errors import AgentError
+from .guardrails import is_from_owner
 from .mcp import McpClient
 
 
@@ -34,6 +37,31 @@ class PullRequest:
     branch: str
     commit: str
     labels: frozenset[str]
+
+
+@dataclass(frozen=True)
+class Comment:
+    """What the owner wrote in a review. Without a path, it is about the whole pull request."""
+
+    text: str
+    url: str
+    path: str = ""
+    lines: tuple[int, int] | None = None
+    # The text of the lines, because the model does not see their numbers.
+    code: str = ""
+
+    @property
+    def place(self) -> str:
+        if not self.path:
+            return "the whole pull request"
+        if not self.lines:
+            return self.path
+        first, last = self.lines
+        return f"{self.path}, line {last}" if first == last else f"{self.path}, lines {first} to {last}"
+
+    def as_prompt(self) -> str:
+        code = f"<code>{self.code}</code>\n" if self.code else ""
+        return f"<comment about='{self.place}'>\n{code}{self.text}\n</comment>"
 
 
 class Repository:
@@ -90,6 +118,52 @@ class Repository:
                     )
             page += 1
         return None
+
+    def review(self, pull_request: PullRequest, files: Collection[str]) -> list[Comment]:
+        """What the owner asked for and is still open. Anyone can comment, so the rest is left out."""
+        return [*self._review_texts(pull_request), *self._review_threads(pull_request, files)]
+
+    def _review_texts(self, pull_request: PullRequest) -> list[Comment]:
+        """The text of the reviews of the current commit. It cannot be resolved, so a new commit ends it."""
+        found = []
+        page = 1
+        while reviews := self._read_pull_request(pull_request, "get_reviews", page=page):
+            for review in reviews:
+                author = (review.get("user") or {}).get("login")
+                is_current = review.get("commit_id") == pull_request.commit and review["state"] != "DISMISSED"
+                if is_current and review.get("body") and is_from_owner(author, self.owner):
+                    found.append(Comment(review["body"], review["html_url"]))
+            page += 1
+        return found
+
+    def _review_threads(self, pull_request: PullRequest, files: Collection[str]) -> list[Comment]:
+        """The comments on the code, without the conversations that were resolved."""
+        found = []
+        cursor: dict[str, str] = {}
+        while True:
+            reply = self._read_pull_request(pull_request, "get_review_comments", **cursor)
+            for thread in reply["review_threads"]:
+                if thread["is_resolved"]:
+                    continue
+                for comment in thread["comments"]:
+                    if comment.get("body") and is_from_owner(comment.get("author"), self.owner):
+                        path, last = comment["path"], comment.get("line")
+                        # GitHub gives no line when a later commit changed it.
+                        lines = (comment.get("start_line") or last, last) if last else None
+                        code = self._lines(path, *lines) if lines and path in files else ""
+                        found.append(Comment(comment["body"], comment["html_url"], path, lines, code))
+            if not reply["pageInfo"]["hasNextPage"]:
+                return found
+            cursor = {"after": reply["pageInfo"]["endCursor"]}
+
+    def _read_pull_request(self, pull_request: PullRequest, method: str, **arguments: object) -> Any:
+        number = pull_request.number
+        return json.loads(
+            self._call("pull_request_read", method=method, pullNumber=number, perPage=100, **arguments)
+        )
+
+    def _lines(self, path: str, first: int, last: int) -> str:
+        return "\n".join(self.read(path).splitlines()[first - 1 : last])
 
     def create_branch(self, branch: str) -> None:
         self._call("create_branch", branch=branch)

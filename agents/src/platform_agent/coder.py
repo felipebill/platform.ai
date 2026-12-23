@@ -2,14 +2,14 @@
 
 import difflib
 import re
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import Literal
 
 from pydantic import Field
 
 from .errors import AgentError
-from .github import Issue
+from .github import Comment, Issue
 from .guardrails import MAX_CHANGES, check_contents, check_text
 from .runtime import Answer
 
@@ -35,9 +35,19 @@ class Proposal(Answer):
         return {change.path: change.content.rstrip("\n") + "\n" for change in self.changes}
 
 
-def task_for(issue: Issue, *, is_update: bool, limits: Mapping[str, int | float] | None = None) -> str:
+def task_for(
+    issue: Issue,
+    *,
+    is_update: bool,
+    review: Sequence[Comment] = (),
+    limits: Mapping[str, int | float] | None = None,
+) -> str:
     max_changes = (limits or {}).get("max_changes", MAX_CHANGES)
-    return f"max_changes: {max_changes}\nis_update: {str(is_update).lower()}\n\n{issue.as_prompt()}"
+    task = f"max_changes: {max_changes}\nis_update: {str(is_update).lower()}\n\n{issue.as_prompt()}"
+    if review:
+        comments = "\n".join(comment.as_prompt() for comment in review)
+        task += f"\n\n<review>\n{comments}\n</review>"
+    return task
 
 
 def check_proposal(

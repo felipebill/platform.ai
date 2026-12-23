@@ -45,12 +45,17 @@ def check_issue(*, number: int, author: str, labels: Collection[str], state: str
     The repository is public: anyone can open an issue, and its text is given to the
     model. Only people with write access can add a label.
     """
-    if author.lower() != owner.lower():
+    if not is_from_owner(author, owner):
         raise Refused(f"issue #{number} was opened by {author}, not by {owner}")
     if AGENT_LABEL not in labels:
         raise Refused(f"issue #{number} does not have the label '{AGENT_LABEL}'")
     if state.lower() != "open":
         raise Refused(f"issue #{number} is {state}")
+
+
+def is_from_owner(author: str | None, owner: str) -> bool:
+    """Whether a text can reach the model. GitHub gives no author when the account was deleted."""
+    return (author or "").lower() == owner.lower()
 
 
 def check_tools(names: Collection[str]) -> None:

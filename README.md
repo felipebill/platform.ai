@@ -100,7 +100,7 @@ sequenceDiagram
         LangGraph->>LiteLLM: Ask the model
         LiteLLM->>OpenAI: Prompt, with the real key
         OpenAI-->>LiteLLM: Answer
-        LiteLLM-->>Postgres: Record the cost
+        LiteLLM->>Postgres: Record the cost
         LiteLLM-->>LangGraph: Answer
         LangGraph->>LiteLLM: Read files with MCP tools
         LiteLLM->>GitHub: Read, with the token of the App

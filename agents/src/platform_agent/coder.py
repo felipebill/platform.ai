@@ -3,6 +3,7 @@
 import difflib
 import re
 from collections.abc import Collection, Mapping, Sequence
+from itertools import pairwise
 from pathlib import PurePosixPath
 from typing import Literal
 
@@ -10,15 +11,27 @@ from pydantic import Field
 
 from .errors import AgentError
 from .github import Comment, Issue
-from .guardrails import MAX_CHANGES, check_contents, check_text
+from .guardrails import MAX_CHANGES, check_contents, check_paths, check_text
 from .runtime import Answer
+
+
+class Edit(Answer):
+    old: str = Field(
+        description="Text to replace, copied exactly from the current file, with its spaces and line breaks. "
+        "It must appear only once in the file, so include lines around it when needed"
+    )
+    new: str = Field(description="Text that takes its place. Empty to delete it")
 
 
 class Change(Answer):
     path: str = Field(description="Path from the root of the repository")
     action: Literal["create", "modify"]
     reason: str = Field(description="What changes in this file, in one sentence")
-    content: str = Field(description="The complete new content of the file, not a fragment or a diff")
+    content: str = Field(description="To create a file: its complete content. To modify one: empty")
+    edits: list[Edit] = Field(
+        description="To modify a file: only the parts that change, each as small as possible. "
+        "All of them refer to the file as it is now. To create one: empty"
+    )
 
 
 class Proposal(Answer):
@@ -31,8 +44,44 @@ class Proposal(Answer):
     summary: str = Field(description="What was changed and why, in two or three sentences")
     changes: list[Change]
 
-    def contents(self) -> dict[str, str]:
-        return {change.path: change.content.rstrip("\n") + "\n" for change in self.changes}
+    def contents(self, read: Mapping[str, str]) -> dict[str, str]:
+        """The complete files after the change. `read` has the files as the agent saw them."""
+        return {change.path: _content_after(change, read) for change in self.changes}
+
+
+def _content_after(change: Change, read: Mapping[str, str]) -> str:
+    if change.action == "create":
+        if change.edits:
+            raise AgentError(f"{change.path} is a new file. Send its content, without edits")
+        return change.content.rstrip("\n") + "\n"
+    if change.content or not change.edits:
+        raise AgentError(f"{change.path} already exists. Send only edits, without content")
+    return _apply(change.edits, change.path, read[change.path])
+
+
+def _apply(edits: Sequence[Edit], path: str, before: str) -> str:
+    """Replace each text where it is in the original file. In doubt, nothing is replaced."""
+    problems = []
+    places = []
+    for number, edit in enumerate(edits, 1):
+        start = before.find(edit.old)
+        if not edit.old or start < 0:
+            problems.append(f"the old text of edit {number} is not in the file")
+        elif before.find(edit.old, start + 1) >= 0:
+            problems.append(f"the old text of edit {number} appears more than once, so include more lines")
+        else:
+            places.append((start, start + len(edit.old), edit.new))
+    places.sort()
+    if any(end > start for (_, end, _), (start, _, _) in pairwise(places)):
+        problems.append("two edits change the same text, so join them")
+    if problems:
+        raise AgentError(f"{path}: {'; '.join(problems)}")
+
+    after = before
+    for start, end, new in reversed(places):
+        after = after[:start] + new + after[end:]
+    # An edit of the last line often forgets the line break after it.
+    return after + "\n" if before.endswith("\n") and not after.endswith("\n") else after
 
 
 def task_for(
@@ -63,12 +112,7 @@ def check_proposal(
         return
     check_text(proposal.title, proposal.summary, *(change.reason for change in proposal.changes))
     check_title(proposal.title)
-    after = proposal.contents()
-    if len(after) != len(proposal.changes):
-        raise AgentError("the same file appears twice")
-    check_contents(after)
-    if limits:
-        _check_write_limits(after, limits)
+    check_paths([change.path for change in proposal.changes])
     # A new file must not take the place of a directory, or of a file with another case.
     taken = {str(item).lower() for path in existing for item in (path, *PurePosixPath(path).parents)}
     for change in proposal.changes:
@@ -77,11 +121,14 @@ def check_proposal(
             raise AgentError(f"cannot {change.action} {change.path}: it {state}")
         if change.action == "create" and change.path.lower() in taken:
             raise AgentError(f"cannot create {change.path}: the name is taken")
-        # The whole file is replaced, so what the model has not seen would be lost.
         if change.action == "modify" and change.path not in read:
             raise AgentError(f"read {change.path} before you modify it")
-        if after[change.path] == read.get(change.path):
-            raise AgentError(f"{change.path} has no change")
+    after = proposal.contents(read)
+    check_contents(after)
+    if limits:
+        _check_write_limits(after, limits)
+    if unchanged := [path for path in after if after[path] == read.get(path)]:
+        raise AgentError(f"{', '.join(unchanged)} has no change")
 
 
 def _check_write_limits(contents: dict[str, str], limits: Mapping[str, int | float]) -> None:

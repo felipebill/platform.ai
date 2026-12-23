@@ -20,18 +20,18 @@ def publish(
     repository: Repository,
     issue: Issue,
     proposal: Proposal,
+    after: dict[str, str],
     usage: Usage,
     *,
     seen: dict[str, File],
     current: PullRequest | None,
     review: Sequence[Comment] = (),
 ) -> PullRequest:
-    """Publish the changes. `seen` and `current` are what the run was based on.
+    """Publish the files in `after`. `seen` and `current` are what the run was based on.
 
     The pull request comes last, so a failure on the way never leaves one half finished. At
     worst it leaves a branch nobody uses, because each new pull request gets its own.
     """
-    after = proposal.contents()
     check_nothing_moved(repository, issue, after, seen, current)
     message = f"{proposal.title}\n\nRefs #{issue.number}"
 

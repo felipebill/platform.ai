@@ -10,6 +10,7 @@ from typing import Literal
 from pydantic import Field
 
 from .errors import AgentError
+from .formatting import PythonFormatter
 from .github import Comment, Issue
 from .guardrails import MAX_CHANGES, check_contents, check_paths, check_text
 from .runtime import Answer
@@ -44,9 +45,12 @@ class Proposal(Answer):
     summary: str = Field(description="What was changed and why, in two or three sentences")
     changes: list[Change]
 
-    def contents(self, read: Mapping[str, str]) -> dict[str, str]:
+    def contents(self, read: Mapping[str, str], formatter: PythonFormatter) -> dict[str, str]:
         """The complete files after the change. `read` has the files as the agent saw them."""
-        return {change.path: _content_after(change, read) for change in self.changes}
+        return {
+            change.path: formatter.format(change.path, _content_after(change, read), read.get(change.path))
+            for change in self.changes
+        }
 
 
 def _content_after(change: Change, read: Mapping[str, str]) -> str:
@@ -103,6 +107,7 @@ def check_proposal(
     proposal: Proposal,
     existing: Collection[str],
     read: dict[str, str],
+    formatter: PythonFormatter,
     *,
     may_be_empty: bool = False,
     limits: Mapping[str, int | float] | None = None,
@@ -123,7 +128,7 @@ def check_proposal(
             raise AgentError(f"cannot create {change.path}: the name is taken")
         if change.action == "modify" and change.path not in read:
             raise AgentError(f"read {change.path} before you modify it")
-    after = proposal.contents(read)
+    after = proposal.contents(read, formatter)
     check_contents(after)
     if limits:
         _check_write_limits(after, limits)

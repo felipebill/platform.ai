@@ -1,0 +1,15 @@
+name: reviewer
+description: Reviews proposed changes against the issue and repository conventions
+model: default
+prompt: reviewer.md
+tools: [get_repository_tree, get_file_contents]
+limits:
+  max_attempts: 2
+  max_model_calls: 8
+  max_tool_calls: 12
+  max_cost: 0.25
+  max_output_tokens: 12000
+  max_changes: 0
+  max_file_bytes: 45000
+  max_total_bytes: 0
+  max_read_bytes: 150000

@@ -76,6 +76,16 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Start Postgres and create the database of the agents
+        working-directory: gateway
+        run: |
+          # Compose refuses empty variables, so fill the example with dummy values.
+          sed -E 's/^([A-Z_]+)=$/\1=dummy/' .env.example > .env
+          docker compose up --detach --wait --quiet-pull postgres
+          url="$(python3 scripts/create_database.py | sed -n 's/^PLATFORM_DATABASE_URL=//p')"
+          echo "::add-mask::$url"
+          echo "TEST_DATABASE_URL=$url" >> "$GITHUB_ENV"
+
       - name: Run the tests
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"

@@ -5,6 +5,7 @@ This is the only module that knows LangChain (ADR 0003). The rest of the code ca
 """
 
 import threading
+import warnings
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TypeVar
@@ -99,6 +100,8 @@ def run_agent(
         system_prompt=agent.prompt,
         response_format=ProviderStrategy(answer, strict=True),
         middleware=[_Limits(usage, agent.limits)],
+        # The run saves the answer. The limits count in memory, so the agent cannot stop halfway (ADR 0004).
+        checkpointer=False,
     )
 
     messages: list = [{"role": "user", "content": task}]
@@ -107,8 +110,12 @@ def run_agent(
         state: dict = {}
         try:
             # LangSmith would send prompts and code to another service.
-            with tracing_context(enabled=False):
-                for state in graph.stream({"messages": messages}, stream_mode="values"):
+            with tracing_context(enabled=False), warnings.catch_warnings():
+                # Without its own value, it takes "sync" from the graph of the run, and LangGraph 1.3.6
+                # then fails because there is no checkpoint to wait for. The warning says only that.
+                warnings.filterwarnings("ignore", message="`durability` has no effect")
+                stream = graph.stream({"messages": messages}, stream_mode="values", durability="exit")
+                for state in stream:
                     messages = state["messages"]
         except StructuredOutputValidationError as error:
             messages = [*messages, error.ai_message]

@@ -37,10 +37,13 @@ services:
       # The first start creates the database tables.
       start_period: 180s
 
-  # Reachable only by the gateway: no port is published.
+  # The agents save their runs here, in a database of their own (scripts/create_database.py).
   postgres:
     image: postgres:18.7-alpine3.24@sha256:35e905948140421ac0f2eb620a4c387d3d9de12d20e6654f14917dbd2851e0df
     restart: unless-stopped
+    ports:
+      # Not 5432, which a Postgres installed on the machine would already use.
+      - "127.0.0.1:5433:5432"
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?set it in gateway/.env}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in gateway/.env}

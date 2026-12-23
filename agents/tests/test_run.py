@@ -4,11 +4,13 @@ import json
 import socket
 import sys
 import threading
+from contextlib import nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 import yaml
 from langchain_core.tracers.langchain import wait_for_all_tracers
+from langgraph.checkpoint.memory import InMemorySaver
 from langsmith.utils import get_env_var
 from platform_agent import cli, tools
 from platform_agent.coder import Proposal, check_proposal, check_title
@@ -237,6 +239,9 @@ def gateway(monkeypatch, tmp_path):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     monkeypatch.setattr(cli, "ENV_FILE", tmp_path / ".env")
     monkeypatch.setattr(cli, "installation_token", lambda env, repo: "ghs_test")
+    monkeypatch.setenv("PLATFORM_DATABASE_URL", "unused")
+    server.checkpoints = InMemorySaver()
+    monkeypatch.setattr(cli, "open_checkpoints", lambda url: nullcontext(server.checkpoints))
     monkeypatch.setenv("LITELLM_BASE_URL", f"http://127.0.0.1:{server.server_port}")
     monkeypatch.setenv("LITELLM_API_KEY", "sk-virtual")
     monkeypatch.setattr("sys.argv", ["platform-agent", "run", "--issue", "12", "--repo", "me/app"])

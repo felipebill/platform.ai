@@ -1,7 +1,7 @@
 """The steps of a run (ADR 0004). Each one is plain Python and can be tested without a graph.
 
 A step receives the state and returns what it adds. The state has only text, numbers, lists
-and dictionaries, because it will be saved. Tokens and keys stay in `Steps`, never in the state.
+and dictionaries, because it is saved after each step. Tokens and keys stay in `Steps`, never in the state.
 """
 
 import json
@@ -20,6 +20,8 @@ from .tools import ReadTools
 
 class RunState(TypedDict, total=False):
     # From the command line.
+    repo: str
+    agent: str
     number: int
     dry_run: bool
     # From `read`.

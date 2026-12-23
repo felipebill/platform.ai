@@ -6,6 +6,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+import yaml
 from langchain_core.tracers.langchain import wait_for_all_tracers
 from langsmith.utils import get_env_var
 from platform_agent import cli, tools
@@ -29,6 +30,14 @@ README = {
     "content": "# Demo\n\nRun `python src/app.py`.\n",
 }
 PROPOSAL = {"title": "docs: explain how to run", "summary": "Add a section.", "changes": [README]}
+TWO_NEW_FILES = {
+    **PROPOSAL,
+    "changes": [
+        {"path": path, "action": "create", "reason": "Add a note.", "content": "x"}
+        for path in ("a.md", "b.md")
+    ],
+}
+TEST_PROMPT = "# Test coder\n\nRead before writing.\n"
 
 
 def read(*paths):
@@ -41,6 +50,7 @@ class FakeGateway(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), Handler)
         self.issue = dict(ISSUE)
         self.answers = [read("README.md"), PROPOSAL]
+        self.requests = []
         self.prompts = []
         self.tools_offered = set()
         self.traces = 0
@@ -94,6 +104,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply({"jsonrpc": "2.0", "id": body.get("id"), "result": result})
 
     def chat(self, body):
+        self.server.requests.append(body)
         self.server.prompts.append(body["messages"][-1]["content"])
         self.server.before_answer.pop(len(self.server.prompts), lambda: None)()
         self.server.tools_offered |= {tool["function"]["name"] for tool in body["tools"]}
@@ -211,6 +222,26 @@ def gateway(monkeypatch, tmp_path):
     server.shutdown()
 
 
+@pytest.fixture
+def select_agent(gateway, monkeypatch, tmp_path):
+    monkeypatch.setattr(cli, "DEFINITIONS_DIR", tmp_path)
+    monkeypatch.setattr("sys.argv", [*sys.argv, "--agent", "limited"])
+    (tmp_path / "limited.md").write_text(TEST_PROMPT, encoding="utf-8")
+
+    def write_definition(**limits):
+        definition = {
+            "name": "test-coder",
+            "description": "Implements an issue in the test repository",
+            "model": "test-model",
+            "prompt": "limited.md",
+            "tools": ["get_file_contents"],
+            "limits": limits,
+        }
+        (tmp_path / "limited.yaml").write_text(yaml.safe_dump(definition), encoding="utf-8")
+
+    return write_definition
+
+
 def test_opens_a_pull_request(gateway, capsys):
     cli.main()
     output = capsys.readouterr().out
@@ -223,12 +254,24 @@ def test_opens_a_pull_request(gateway, capsys):
     assert pull["labels"] == ["agent-authored"]
     assert pull["body"].startswith("Closes #12.\n\nAdd a section.")
     assert "| openai/real-model | 2 | 200 | US$ 0.0050 |" in pull["body"]
+    assert "Written by the platform.ai agent `coder`." in pull["body"]
     assert "python src/app.py" in gateway.commits[gateway.branches[pull["branch"]]]["README.md"]
     assert gateway.commits[gateway.branches["main"]] == FILES
     assert gateway.tools_offered == {"get_repository_tree", "get_file_contents"}
     # The content of the chosen file reaches the model, and only with the App's token.
     assert "<file path='README.md'>\n# Demo" in gateway.prompts[1]
     assert set(gateway.headers_seen) == {"Bearer ghs_test"}
+
+
+def test_uses_the_selected_agent(gateway, select_agent):
+    select_agent(max_output_tokens=128)
+    cli.main()
+    first = gateway.requests[0]
+    assert first["model"] == "test-model"
+    assert first["messages"][0] == {"role": "system", "content": TEST_PROMPT}
+    assert all(request["max_completion_tokens"] == 128 for request in gateway.requests)
+    assert gateway.tools_offered == {"get_file_contents"}
+    assert "Written by the platform.ai agent `test-coder`." in gateway.pulls[0]["body"]
 
 
 @pytest.mark.parametrize(
@@ -303,6 +346,45 @@ def test_stops_at_the_limits_without_writing(gateway, answer, cost, message):
     gateway.cost = cost
     with pytest.raises(SystemExit, match=f"Failed: .*{message}"):
         cli.main()
+    assert gateway.writes == []
+
+
+@pytest.mark.parametrize(
+    ("limit", "value", "answer", "calls", "message"),
+    [
+        ("max_attempts", 1, PROPOSAL, 1, "no valid answer in 1 attempts"),
+        ("max_model_calls", 1, read("README.md"), 1, "limit of 1 calls to the model"),
+        ("max_tool_calls", 1, read("README.md"), 2, "limit of 1 calls to tools"),
+        ("max_cost", 0.01, read("README.md"), 1, r"limit of US\$ 0\.01"),
+        ("max_output_tokens", 0, PROPOSAL, 0, "limit of 0 output tokens per model call"),
+        ("max_changes", 1, TWO_NEW_FILES, MAX_ATTEMPTS, "2 files are changed, and the limit is 1"),
+        ("max_file_bytes", 1, TWO_NEW_FILES, MAX_ATTEMPTS, r"a\.md has 2 bytes, and the limit is 1"),
+        ("max_total_bytes", 3, TWO_NEW_FILES, MAX_ATTEMPTS, "the change has 4 bytes, and the limit is 3"),
+    ],
+)
+def test_stops_at_lower_definition_limits(gateway, select_agent, limit, value, answer, calls, message):
+    select_agent(**{limit: value})
+    gateway.cost = "0.01"
+    gateway.answers = [answer] * (calls + 1)
+    with pytest.raises(SystemExit, match=f"Failed: .*{message}"):
+        cli.main()
+    assert len(gateway.prompts) == calls
+    assert gateway.writes == []
+
+
+@pytest.mark.parametrize(
+    ("limits", "earlier_reads", "message"),
+    [
+        ({"max_file_bytes": 5}, [], "README.md is too large to read"),
+        ({"max_read_bytes": 12}, [read("src/app.py")], "limit of content per run"),
+    ],
+)
+def test_stops_reads_at_lower_definition_limits(gateway, select_agent, limits, earlier_reads, message):
+    select_agent(**limits)
+    gateway.answers = [*earlier_reads, read("README.md"), *[PROPOSAL] * MAX_ATTEMPTS]
+    with pytest.raises(SystemExit, match=r"Failed: .*read README\.md before you modify it"):
+        cli.main()
+    assert message in gateway.prompts[len(earlier_reads) + 1]
     assert gateway.writes == []
 
 

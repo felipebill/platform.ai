@@ -37,16 +37,7 @@ class Proposal(Answer):
 
 def task_for(issue: Issue, *, is_update: bool, limits: Mapping[str, int | float] | None = None) -> str:
     max_changes = (limits or {}).get("max_changes", MAX_CHANGES)
-    task = (
-        f"{issue.as_prompt()}\n\nImplement this issue. Change {max_changes} files at most, and keep the "
-        "parts you do not need to change exactly as they are."
-    )
-    if is_update:
-        task += (
-            "\n\nAn open pull request already works on this issue, and the repository you see includes its "
-            "changes. Change only what is still missing, and return no changes if nothing is."
-        )
-    return task
+    return f"max_changes: {max_changes}\nis_update: {str(is_update).lower()}\n\n{issue.as_prompt()}"
 
 
 def check_proposal(

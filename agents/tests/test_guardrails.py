@@ -1,16 +1,17 @@
 """Try to get around the rules. The agent cannot change this file."""
 
 import pytest
-from platform_agent.errors import AgentError
+from platform_agent.errors import AgentError, Refused
 from platform_agent.guardrails import (
+    ALLOWED_TOOLS,
     MAX_CHANGES,
     MAX_FILE_BYTES,
     MAX_TOTAL_BYTES,
     check_contents,
     check_path,
     check_text,
+    check_tools,
 )
-from platform_agent.writer import Changeset, File, check_changeset
 
 
 @pytest.mark.parametrize(
@@ -90,18 +91,16 @@ def test_contents_outside_the_limits(contents, message):
 
 
 @pytest.mark.parametrize(
-    ("files", "message"),
-    [
-        ({"a.md": "new", "b.md": "x"}, "outside the plan: b.md"),
-        ({"a.md": "old\n"}, "without any change: a.md"),
-        ({"gateway/config.yaml": "x"}, "blocked path"),
-        ({"c.md": "new"}, "missing: a.md"),
-    ],
+    "tool",
+    ["push_files", "create_branch", "create_pull_request", "issue_write", "merge_pull_request", "shell"],
 )
-def test_changeset_that_does_not_follow_the_plan(files, message):
-    changeset = Changeset(files=[File(path=path, content=content) for path, content in files.items()])
-    with pytest.raises(AgentError, match=message):
-        check_changeset(changeset, {"a.md": "old\n", "c.md": ""} if "c.md" in files else {"a.md": "old\n"})
+def test_an_agent_cannot_have_other_tools(tool):
+    with pytest.raises(Refused, match=tool):
+        check_tools(["get_file_contents", tool])
+
+
+def test_the_allowed_tools_only_read():
+    assert ALLOWED_TOOLS == {"get_repository_tree", "get_file_contents"}
 
 
 @pytest.mark.parametrize(

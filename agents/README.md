@@ -1,6 +1,6 @@
 # Agents
 
-The seed agent. It reads an issue and the repository, plans the change, writes it and opens a pull request for a person to review.
+The seed agent. It reads an issue and the repository, writes the change and opens a pull request for a person to review.
 
 ## Set up
 
@@ -36,7 +36,7 @@ platform-agent run --issue 12
 
 The agent only works on an issue that is open, was written by the owner of the repository and has the label `agent`. The repository is public, so anyone can open an issue, and its text is given to the model. Anything else is refused before the model is called.
 
-It reads up to 10 files, chosen by the model, and checks the plan against the repository: a file to modify must exist, and a file to create must not. Then the model writes the files, the command prints the diff, and the App opens a pull request with the label `agent-authored`. The generated code is never executed or saved on your machine.
+The agent runs in a loop: the model asks for the files it needs, as many times as it needs, and answers with the complete change. It only has tools that read. The command checks the answer against the repository: a file to modify must exist and must have been read, and a file to create must not exist. Then it prints the diff, and the App opens a pull request with the label `agent-authored`. The generated code is never executed or saved on your machine.
 
 - **To see the changes first**, add `--dry-run`. Nothing is written to GitHub.
 - **Running it again** adds a commit to the open pull request, based on its current files. If nothing is missing, nothing changes.
@@ -46,16 +46,20 @@ It reads up to 10 files, chosen by the model, and checks the plan against the re
 
 ## Guardrails
 
-The rules are plain code in [`guardrails.py`](src/platform_agent/guardrails.py) that checks the plan and the files written by the model. The model gets up to 3 attempts to give a valid answer, and then the run stops.
+The rules are plain code in [`guardrails.py`](src/platform_agent/guardrails.py) that checks everything the model answers. The model gets up to 3 attempts to give a valid answer, and then the run stops.
 
 | Rule | Limit |
 |---|---|
 | Blocked paths | `.git`, `.github/`, `.env*`, `gateway/`, the guardrails and their tests, and the App's authentication |
-| Changed files | 10, only the ones in the plan |
-| Size | 60 KB per file, 150 KB per run |
-| Calls to the model | 8 per run, with up to 32,000 output tokens each |
+| Tools of the model | List and read files. Nothing that writes |
+| Changed files | 10 |
+| Size | 60 KB per file and 150 KB per run to write, 300 KB per run to read |
+| Calls | 20 to the model, with up to 32,000 output tokens each, and 40 to tools |
+| Cost | No new call to the model after US$ 1.00 per run |
 | Pull request text | No mentions of users, and no closing of other issues |
 | Content | Text only, without control characters that could hide a change |
+
+The loop comes from LangChain, called only by [`runtime.py`](src/platform_agent/runtime.py). See [ADR 0003](../docs/adr/0003-agent-loop-and-definitions.md). LangSmith, which comes with it, is always turned off, because it would send code and prompts to another service.
 
 The agent can change the rest of its own code, including the code that calls the guardrails. That is on purpose, because the platform builds itself, and it is why every pull request needs the review of a person.
 

@@ -6,17 +6,17 @@ import sys
 from pathlib import Path
 
 from dotenv import dotenv_values
-from openai import OpenAI, OpenAIError
+from openai import OpenAIError
 
+from .coder import CODER, Proposal, check_proposal, diff, task_for
 from .errors import AgentError, Refused
 from .github import Repository
 from .github_app import installation_token
 from .guardrails import check_issue
 from .mcp import McpClient
-from .model import Model
-from .planner import make_plan
 from .publisher import LABEL, branch_prefix, publish
-from .writer import diff, write_changes
+from .runtime import Gateway, run_agent
+from .tools import ReadTools
 
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 DEFAULT_REPO = "felipebill/platform.ai"
@@ -67,26 +67,33 @@ def run(env: dict[str, str | None], repo: str, number: int, *, dry_run: bool) ->
         repository.commit = pull_request.commit
     seen = repository.files()
 
-    model = Model(OpenAI(base_url=f"{base_url}/v1", api_key=key, timeout=300))
-    plan, files = make_plan(model, repository, issue, seen, is_update=bool(pull_request))
-    print(f"Files read: {', '.join(files) or 'none'}\n")
-    print(f"Plan: {plan.summary}\n")
-    if not plan.changes:
+    is_update = pull_request is not None
+    tools = ReadTools(repository, seen)
+    proposal, usage = run_agent(
+        CODER,
+        task_for(issue, is_update=is_update),
+        tools=tools.by_name(),
+        answer=Proposal,
+        check=lambda answer: check_proposal(answer, seen, tools.contents, may_be_empty=is_update),
+        gateway=Gateway(base_url, key),
+    )
+    print(f"\n{proposal.title}\n\n{proposal.summary}\n")
+    print(
+        f"Model: {usage.model}. Calls: {usage.calls}, and {usage.tool_calls} to tools. "
+        f"Tokens: {usage.tokens}. Cost: {usage.cost_text}."
+    )
+    if not proposal.changes:
         print("Nothing is missing. The pull request was not changed.")
         return
-    for change in plan.changes:
+    for change in proposal.changes:
         print(f"  {change.action:<6}  {change.path}\n          {change.reason}")
-
-    print("\nWriting the changes...\n", flush=True)
-    before, after = write_changes(model, repository, issue, plan, files)
-    print(diff(before, after))
-    print(f"\nModel: {model.name}. Calls: {model.calls}. Tokens: {model.tokens}. Cost: {model.cost_text}.")
+    print(f"\n{diff(tools.contents, proposal.contents())}\n")
     if dry_run:
         print("Dry run: nothing was written to GitHub.")
         return
 
-    published = publish(repository, issue, plan, after, model, seen=seen, current=pull_request)
-    print(f"\nPull request {'updated' if pull_request else 'opened'}: {published.url}")
+    published = publish(repository, issue, proposal, usage, seen=seen, current=pull_request)
+    print(f"Pull request {'updated' if pull_request else 'opened'}: {published.url}")
     if LABEL not in published.labels:
         try:
             repository.add_label(published, LABEL)

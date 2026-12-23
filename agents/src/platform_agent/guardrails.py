@@ -15,13 +15,18 @@ from .errors import AgentError, Refused
 AGENT_LABEL = "agent"
 
 # Limits per run.
-MAX_MODEL_CALLS = 8
+MAX_MODEL_CALLS = 20
+MAX_TOOL_CALLS = 40
+MAX_COST = 1.00  # US$
 MAX_ATTEMPTS = 3
 MAX_OUTPUT_TOKENS = 32_000
-MAX_FILES_READ = 10
 MAX_CHANGES = 10
 MAX_FILE_BYTES = 60_000
 MAX_TOTAL_BYTES = 150_000
+MAX_READ_BYTES = 300_000
+
+# What an agent may ask for. Every tool here only reads.
+ALLOWED_TOOLS = frozenset({"get_repository_tree", "get_file_contents"})
 
 # Files and directories. Compared without case, because Windows and macOS ignore it.
 BLOCKED_PATHS = (
@@ -46,6 +51,11 @@ def check_issue(*, number: int, author: str, labels: Collection[str], state: str
         raise Refused(f"issue #{number} does not have the label '{AGENT_LABEL}'")
     if state.lower() != "open":
         raise Refused(f"issue #{number} is {state}")
+
+
+def check_tools(names: Collection[str]) -> None:
+    if refused := sorted(set(names) - ALLOWED_TOOLS):
+        raise Refused(f"an agent cannot have these tools: {', '.join(refused)}")
 
 
 def check_path(value: str) -> None:

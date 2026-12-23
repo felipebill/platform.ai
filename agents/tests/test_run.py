@@ -6,10 +6,12 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
-from platform_agent import cli
+from langchain_core.tracers.langchain import wait_for_all_tracers
+from langsmith.utils import get_env_var
+from platform_agent import cli, tools
+from platform_agent.coder import Proposal, check_proposal, check_title
 from platform_agent.errors import AgentError
-from platform_agent.guardrails import MAX_ATTEMPTS
-from platform_agent.planner import Change, Plan, check_plan
+from platform_agent.guardrails import MAX_ATTEMPTS, MAX_MODEL_CALLS, MAX_TOOL_CALLS
 
 FILES = {"README.md": "# Demo", "src/app.py": "print('hi')"}
 ISSUE = {
@@ -20,20 +22,29 @@ ISSUE = {
     "user": {"login": "me"},
     "labels": ["agent"],
 }
-PLAN = {
-    "title": "docs: explain how to run",
-    "summary": "Add a section.",
-    "changes": [{"path": "README.md", "action": "modify", "reason": "Add how to run."}],
+README = {
+    "path": "README.md",
+    "action": "modify",
+    "reason": "Add how to run.",
+    "content": "# Demo\n\nRun `python src/app.py`.\n",
 }
-NEW_README = {"files": [{"path": "README.md", "content": "# Demo\n\nRun `python src/app.py`.\n"}]}
+PROPOSAL = {"title": "docs: explain how to run", "summary": "Add a section.", "changes": [README]}
+
+
+def read(*paths):
+    """An answer of the model that asks for files instead of finishing."""
+    return {"tools": [("get_file_contents", {"path": path}) for path in paths]}
 
 
 class FakeGateway(ThreadingHTTPServer):
     def __init__(self):
         super().__init__(("127.0.0.1", 0), Handler)
         self.issue = dict(ISSUE)
-        self.answers = [{"paths": ["README.md", "made-up.md"]}, PLAN, NEW_README]
+        self.answers = [read("README.md"), PROPOSAL]
         self.prompts = []
+        self.tools_offered = set()
+        self.traces = 0
+        self.cost = "0.0025"
         self.headers_seen = []
         # A small GitHub: files by commit, branches, pull requests and the calls that write.
         self.commits = {"c0": dict(FILES)}
@@ -63,9 +74,16 @@ class Handler(BaseHTTPRequestHandler):
     server: FakeGateway
 
     def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        raw = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if self.path.startswith("/runs"):
+            self.server.traces += 1
+            return self.reply({})
+        body = json.loads(raw)
         if self.path == "/v1/chat/completions":
-            headers = {"x-litellm-model-name": "openai/real-model", "x-litellm-response-cost": "0.0025"}
+            headers = {
+                "x-litellm-model-name": "openai/real-model",
+                "x-litellm-response-cost": self.server.cost,
+            }
             return self.reply(self.chat(body), headers)
         assert self.path == "/github/mcp"
         self.server.headers_seen.append(self.headers["x-mcp-github-authorization"])
@@ -78,13 +96,34 @@ class Handler(BaseHTTPRequestHandler):
     def chat(self, body):
         self.server.prompts.append(body["messages"][-1]["content"])
         self.server.before_answer.pop(len(self.server.prompts), lambda: None)()
-        message = {"role": "assistant", "content": json.dumps(self.server.answers.pop(0))}
+        self.server.tools_offered |= {tool["function"]["name"] for tool in body["tools"]}
+        answer = self.server.answers.pop(0)
+        message = {"role": "assistant", "content": json.dumps(answer)}
+        if "tools" in answer:
+            message = {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {
+                        "id": f"call{len(self.server.prompts)}-{number}",
+                        "type": "function",
+                        "function": {"name": name, "arguments": json.dumps(arguments)},
+                    }
+                    for number, (name, arguments) in enumerate(answer["tools"])
+                ],
+            }
         return {
             "id": "1",
             "object": "chat.completion",
             "created": 1,
             "model": body["model"],
-            "choices": [{"index": 0, "finish_reason": "stop", "message": message}],
+            "choices": [
+                {
+                    "index": 0,
+                    "finish_reason": "tool_calls" if "tools" in answer else "stop",
+                    "message": message,
+                }
+            ],
             "usage": {"prompt_tokens": 90, "completion_tokens": 10, "total_tokens": 100},
         }
 
@@ -175,8 +214,7 @@ def gateway(monkeypatch, tmp_path):
 def test_opens_a_pull_request(gateway, capsys):
     cli.main()
     output = capsys.readouterr().out
-    assert "modify  README.md" in output
-    assert "Files read: README.md\n" in output
+    assert "reading README.md" in output
     assert "+Run `python src/app.py`." in output
     assert "Pull request opened: https://github.com/me/app/pull/50" in output
     assert gateway.writes == ["create_branch", "push_files", "create_pull_request", "issue_write"]
@@ -184,9 +222,10 @@ def test_opens_a_pull_request(gateway, capsys):
     assert pull["title"] == "docs: explain how to run"
     assert pull["labels"] == ["agent-authored"]
     assert pull["body"].startswith("Closes #12.\n\nAdd a section.")
-    assert "| openai/real-model | 3 | 300 | US$ 0.0075 |" in pull["body"]
+    assert "| openai/real-model | 2 | 200 | US$ 0.0050 |" in pull["body"]
     assert "python src/app.py" in gateway.commits[gateway.branches[pull["branch"]]]["README.md"]
     assert gateway.commits[gateway.branches["main"]] == FILES
+    assert gateway.tools_offered == {"get_repository_tree", "get_file_contents"}
     # The content of the chosen file reaches the model, and only with the App's token.
     assert "<file path='README.md'>\n# Demo" in gateway.prompts[1]
     assert set(gateway.headers_seen) == {"Bearer ghs_test"}
@@ -215,28 +254,93 @@ def test_answer_in_the_wrong_format_is_rejected(gateway):
 
 
 def test_the_model_can_fix_a_rejected_answer(gateway, capsys):
-    gateway.answers.insert(2, {"files": [{"path": ".github/workflows/ci.yml", "content": "on: push"}]})
+    change = {**README, "path": ".github/workflows/ci.yml", "content": "on: push"}
+    gateway.answers.insert(1, {**PROPOSAL, "changes": [change]})
     cli.main()
-    assert "blocked path: .github/workflows/ci.yml" in gateway.prompts[3]
+    assert "blocked path: .github/workflows/ci.yml" in gateway.prompts[2]
     assert "ci.yml" not in capsys.readouterr().out
+    # The rejected call is paid for too.
+    assert "| 3 | 300 | US$ 0.0075 |" in gateway.pulls[0]["body"]
+
+
+def test_the_agent_can_go_back_and_read_more(gateway):
+    gateway.answers = [
+        {"tools": [("get_repository_tree", {})]},
+        read("README.md", "made-up.md"),
+        read("src/app.py"),
+        PROPOSAL,
+    ]
+    cli.main()
+    assert gateway.prompts[1] == "README.md\nsrc/app.py"
+    assert gateway.prompts[2] == "Error: made-up.md does not exist"
+    assert "print('hi')" in gateway.prompts[3]
+
+
+def test_a_file_must_be_read_before_it_is_modified(gateway):
+    gateway.answers = [PROPOSAL, read("README.md"), PROPOSAL]
+    cli.main()
+    assert "read README.md before you modify it" in gateway.prompts[1]
+    assert len(gateway.pulls) == 1
+
+
+def test_a_tool_that_is_not_offered_does_nothing(gateway):
+    gateway.answers.insert(0, {"tools": [("push_files", {"branch": "main", "files": []})]})
+    cli.main()
+    assert "push_files" in gateway.prompts[1] and "not a valid tool" in gateway.prompts[1]
+    assert gateway.writes.count("push_files") == 1
+
+
+@pytest.mark.parametrize(
+    ("answer", "cost", "message"),
+    [
+        (read("README.md"), "0.0025", f"limit of {MAX_MODEL_CALLS} calls to the model"),
+        (read(*["README.md"] * 15), "0.0025", f"limit of {MAX_TOOL_CALLS} calls to tools"),
+        (read("README.md"), "0.40", "limit of US"),
+    ],
+)
+def test_stops_at_the_limits_without_writing(gateway, answer, cost, message):
+    gateway.answers = [answer] * (MAX_MODEL_CALLS + 1)
+    gateway.cost = cost
+    with pytest.raises(SystemExit, match=f"Failed: .*{message}"):
+        cli.main()
+    assert gateway.writes == []
+
+
+def test_the_limits_count_all_the_attempts(gateway):
+    gateway.answers = [*[read("README.md")] * (MAX_MODEL_CALLS - 1), {"wrong": 1}, PROPOSAL]
+    with pytest.raises(SystemExit, match="calls to the model"):
+        cli.main()
+    assert len(gateway.prompts) == MAX_MODEL_CALLS
+
+
+def test_stops_reading_at_the_limit_of_content(gateway, monkeypatch):
+    monkeypatch.setattr(tools, "MAX_READ_BYTES", 10)
+    gateway.answers = [read("README.md"), read("src/app.py"), PROPOSAL]
+    cli.main()
+    assert "limit of content per run" in gateway.prompts[2]
+
+
+def test_traces_are_never_sent(gateway, monkeypatch):
+    # As if the person had LangSmith turned on for another project.
+    monkeypatch.setenv("LANGSMITH_TRACING", "true")
+    monkeypatch.setenv("LANGSMITH_API_KEY", "x")
+    monkeypatch.setenv("LANGSMITH_ENDPOINT", f"http://127.0.0.1:{gateway.server_port}")
+    get_env_var.cache_clear()
+    try:
+        cli.main()
+        wait_for_all_tracers()
+    finally:
+        get_env_var.cache_clear()
+    assert gateway.traces == 0
 
 
 def test_generated_code_is_neither_executed_nor_saved(gateway, monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     code = "from pathlib import Path\nPath('executed').touch()\n"
-    gateway.answers = [
-        {"paths": []},
-        {
-            "title": "test: check generated code",
-            "summary": "x",
-            "changes": [{"path": "src/app.py", "action": "modify", "reason": "x"}],
-        },
-        {"files": [{"path": "src/app.py", "content": code}]},
-    ]
+    change = {"path": "src/app.py", "action": "modify", "reason": "x", "content": code}
+    gateway.answers = [read("src/app.py"), {**PROPOSAL, "changes": [change]}]
     cli.main()
     assert list(tmp_path.iterdir()) == []
-    # A file of the plan is read even when the model did not ask for it.
-    assert "print('hi')" in gateway.prompts[2]
 
 
 @pytest.mark.parametrize(
@@ -249,9 +353,8 @@ def test_generated_code_is_neither_executed_nor_saved(gateway, monkeypatch, tmp_
         "docs: " + "x" * 66,
     ],
 )
-def test_valid_plan_title(title):
-    plan = Plan(**{**PLAN, "title": title})
-    check_plan(plan, {"README.md": 10})
+def test_valid_title(title):
+    check_title(title)
 
 
 @pytest.mark.parametrize(
@@ -266,10 +369,9 @@ def test_valid_plan_title(title):
         ("docs: explain\nhow to run", "one line of up to 72 characters"),
     ],
 )
-def test_invalid_plan_title(title, message):
-    plan = Plan(**{**PLAN, "title": title})
+def test_invalid_title(title, message):
     with pytest.raises(AgentError, match=message):
-        check_plan(plan, {"README.md": 10})
+        check_title(title)
 
 
 @pytest.mark.parametrize(
@@ -282,12 +384,25 @@ def test_invalid_plan_title(title, message):
         ("gateway/config.yaml", "modify", "blocked path"),
     ],
 )
-def test_plan_that_does_not_match_the_repository(path, action, message):
-    plan = Plan(
-        title="chore: update a file", summary="x", changes=[Change(path=path, action=action, reason="x")]
-    )
+def test_proposal_that_does_not_match_the_repository(path, action, message):
+    proposal = Proposal(**{**PROPOSAL, "changes": [{**README, "path": path, "action": action}]})
     with pytest.raises(AgentError, match=message):
-        check_plan(plan, {path: 10 for path in FILES})
+        check_proposal(proposal, FILES, FILES)
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ([], "no files"),
+        ([{**README, "content": FILES["README.md"] + "\n"}], "has no change"),
+        ([README, README], "twice"),
+    ],
+)
+def test_proposal_without_a_clear_change(changes, message):
+    with pytest.raises(AgentError, match=message):
+        check_proposal(
+            Proposal(**{**PROPOSAL, "changes": changes}), FILES, {"README.md": FILES["README.md"] + "\n"}
+        )
 
 
 def test_dry_run_writes_nothing(gateway, monkeypatch, capsys):
@@ -301,11 +416,10 @@ def test_running_again_updates_the_same_pull_request(gateway, capsys):
     cli.main()
     gateway.pulls[0]["labels"].append("docs")
     gateway.writes.clear()
-    change = {"path": "docs.md", "action": "create", "reason": "x"}
+    change = {"path": "docs.md", "action": "create", "reason": "x", "content": "Docs"}
     gateway.answers = [
-        {"paths": ["README.md"]},
+        read("README.md"),
         {"title": "docs: add docs", "summary": "Add the docs.", "changes": [change]},
-        {"files": [{"path": "docs.md", "content": "Docs"}]},
     ]
     cli.main()
     assert "Pull request updated: https://github.com/me/app/pull/50" in capsys.readouterr().out
@@ -314,7 +428,7 @@ def test_running_again_updates_the_same_pull_request(gateway, capsys):
     assert "Closes #12." in pull["body"] and "## Update\n\nAdd the docs." in pull["body"]
     assert pull["labels"] == ["agent-authored", "docs"]
     # The model saw the first version of the pull request, and the commit keeps it.
-    assert "python src/app.py" in gateway.prompts[4]
+    assert "python src/app.py" in gateway.prompts[3]
     files = gateway.commits[gateway.branches[pull["branch"]]]
     assert "python src/app.py" in files["README.md"] and files["docs.md"] == "Docs\n"
 
@@ -322,7 +436,7 @@ def test_running_again_updates_the_same_pull_request(gateway, capsys):
 def test_running_again_with_nothing_missing(gateway, capsys):
     cli.main()
     gateway.writes.clear()
-    gateway.answers = [{"paths": []}, {"title": "", "summary": "It is complete.", "changes": []}]
+    gateway.answers = [{"title": "", "summary": "It is complete.", "changes": []}]
     cli.main()
     assert "Nothing is missing" in capsys.readouterr().out
     assert gateway.writes == []
@@ -354,7 +468,7 @@ def test_a_failure_leaves_no_pull_request(gateway, tool, writes):
 
     # The next run starts clean.
     gateway.failing_tool = None
-    gateway.answers = [{"paths": []}, PLAN, NEW_README]
+    gateway.answers = [read("README.md"), PROPOSAL]
     cli.main()
     assert len(gateway.pulls) == 1
 
@@ -372,7 +486,7 @@ def test_does_not_overwrite_a_file_changed_during_the_run(gateway):
         gateway.commits["c1"] = {**FILES, "README.md": "# Changed"}
         gateway.branches["main"] = "c1"
 
-    gateway.before_answer[3] = somebody_pushes
+    gateway.before_answer[2] = somebody_pushes
     with pytest.raises(SystemExit, match="README.md changed during the run"):
         cli.main()
     assert gateway.writes == []
@@ -382,8 +496,11 @@ def test_does_not_overwrite_a_pull_request_changed_during_the_run(gateway):
     cli.main()
     gateway.writes.clear()
     [pull] = gateway.pulls
-    gateway.answers = [{"paths": []}, PLAN, {"files": [{"path": "README.md", "content": "# Other"}]}]
-    gateway.before_answer[6] = lambda: push_files(gateway, pull["branch"], [], "x")
+    gateway.answers = [
+        read("README.md"),
+        {**PROPOSAL, "changes": [{**README, "content": "# Other"}]},
+    ]
+    gateway.before_answer[4] = lambda: push_files(gateway, pull["branch"], [], "x")
     with pytest.raises(SystemExit, match="the pull request changed during the run"):
         cli.main()
     assert gateway.writes == []

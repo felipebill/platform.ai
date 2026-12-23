@@ -4,11 +4,14 @@ build-backend = "hatchling.build"
 
 [project]
 name = "platform-agent"
-version = "0.2.0.dev0"
-description = "Seed agent of platform.ai: turns an issue into a pull request."
+version = "0.3.0.dev0"
+description = "Agents of platform.ai: turn an issue into a pull request."
 requires-python = ">=3.10"
 license = "MIT"
 dependencies = [
+    "langchain==1.7.1",
+    "langchain-openai==1.8.11",
+    "langsmith==0.18.2",
     "openai>=2,<4",
     "pydantic>=2.10,<3",
     "pyjwt[crypto]>=2.10,<3",

@@ -78,7 +78,7 @@ Checkpoints are saved before the next step starts (`durability="sync"`), in the 
 
 - **A step that writes can run twice**, when the process stops after the write and before the checkpoint. LangGraph cannot avoid it. `publish` and `ask` have to check what is already done.
 - **Old approvals.** A run can continue days later, when the issue or the files changed. That is why `publish` checks both again.
-- **Checkpoints have code and the text of issues.** They stay in our Postgres, in a database that the gateway cannot read.
+- **Checkpoints have code and the text of issues.** They stay in our Postgres, in a separate database. Its user cannot read the data of LiteLLM, but the user of LiteLLM is the administrator and can read both.
 - **Changes to the graph** can make a paused run impossible to continue. In that case it starts again. We do not migrate checkpoints.
 - **More permission for the App.** Commenting on issues needs `Issues: write`, and today it can only read them ([ADR 0002](0002-agent-identity-with-a-github-app.md)). It is only needed for the pause and for the comment about a failure.
 

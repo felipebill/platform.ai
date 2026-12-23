@@ -58,6 +58,26 @@ It checks that the model answers, that the spend is recorded on the key, and tha
 
 To change the model behind `default`, edit `config.yaml` and run `docker compose up -d --wait --force-recreate litellm`.
 
+## Create the database of the agents
+
+The agents save each step of a run, to continue it after a failure. They use the same Postgres, with a database and a user of their own. That user cannot read the data of LiteLLM.
+
+1. Apply the current settings. Postgres is published on `127.0.0.1:5433`, so other machines cannot reach it:
+
+   ```bash
+   docker compose up -d --wait
+   ```
+
+2. Create the database. The password is shown only once. Running the script again keeps it, and `--new-password` replaces it:
+
+   ```bash
+   python scripts/create_database.py
+   ```
+
+3. Paste the line in `../agents/.env`.
+
+The opposite is not true: the user of LiteLLM is the administrator of this Postgres, so it can read both databases.
+
 ## GitHub tools
 
 The gateway connects to GitHub's [remote MCP server](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md) and holds no GitHub credential. Clients reach it at `http://127.0.0.1:4000/github/mcp` with two headers: their virtual key, and a short-lived token of the agent's GitHub App. See [ADR 0002](../docs/adr/0002-agent-identity-with-a-github-app.md) for why.
@@ -100,7 +120,7 @@ It creates the branch `test/gateway-pr`, commits one file and opens a pull reque
 | `docker compose ps` | Shows the state of the services |
 | `docker compose logs -f litellm` | Follows the gateway logs |
 | `docker compose down` | Stops everything and keeps the data |
-| `docker compose down --volumes` | Stops everything and **deletes the database** |
+| `docker compose down --volumes` | Stops everything and **deletes the databases**, with the keys and the saved runs |
 
 ## Upgrading LiteLLM
 

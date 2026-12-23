@@ -16,7 +16,9 @@ Start the [gateway](../gateway/README.md) first and create the virtual key. On W
 
 3. Copy `.env.example` to `.env`, if you have not done it yet, and fill in the App ID and the path to the private key.
 
-4. Install the package in a virtual environment, from the root of the repository:
+4. Create the database where the runs are saved, as described in the [gateway](../gateway/README.md#create-the-database-of-the-agents), and paste the line it prints in `.env`.
+
+5. Install the package in a virtual environment, from the root of the repository:
 
    ```bash
    python -m venv .venv
@@ -24,7 +26,7 @@ Start the [gateway](../gateway/README.md) first and create the virtual key. On W
    pip install -e "agents[dev]"
    ```
 
-5. Check everything with the [GitHub tools tests](../gateway/README.md#github-tools).
+6. Check everything with the [GitHub tools tests](../gateway/README.md#github-tools).
 
 ## Run
 
@@ -43,7 +45,7 @@ The command checks the answer against the repository. A file to modify must exis
 - **To see the changes first**, add `--dry-run`. Nothing is written to GitHub.
 - **To ask for a correction**, review the pull request on GitHub and run it again. The agent adds a commit to the open pull request, based on its current files. If nothing is missing, nothing changes.
 - **To start over**, close the pull request and run it again.
-- **If it fails**, no unfinished pull request is left. At worst there is an unused branch named `agent/issue-N-…`, safe to delete.
+- **If it fails**, you can [continue it](#continue-a-run). No unfinished pull request is left. At worst there is an unused branch named `agent/issue-N-…`, safe to delete.
 - **If somebody changes the same files during the run**, it stops instead of overwriting them. The same happens if the text of the issue changes, or if it is closed or loses the label `agent`.
 
 ### The steps of a run
@@ -63,6 +65,23 @@ flowchart LR
 | `publish` | Checks that the issue and the files are still the same, then writes to GitHub |
 
 Only `code` uses a model. The steps are in [`steps.py`](src/platform_agent/steps.py), and their order is a LangGraph graph in [`graph.py`](src/platform_agent/graph.py). See [ADR 0004](../docs/adr/0004-orchestration-with-langgraph.md).
+
+### Continue a run
+
+Each step is saved in Postgres when it finishes. A run that stops because of an error, or because the computer was turned off, continues from the step where it stopped:
+
+```bash
+platform-agent continue 12-1f3a9c07
+```
+
+The id is in the first line that `run` prints. The finished steps do not run again, so their model calls are not paid again.
+
+- **If the agent was the one that stopped**, it starts again from its beginning, with its limits counted from zero. Its conversation is not saved.
+- **If the issue or the files changed since then**, nothing is written. Use `run` to start again.
+- **If it stopped while writing to GitHub**, what was already written is not used again. If the pull request was already opened or updated, the run stops, and nothing is written twice.
+- **A refusal is not worth continuing.** The same step would refuse it again.
+
+What is saved is the issue, the review, the files that the agent read, its answer and its cost. Tokens and keys are never saved, and continuing a run creates a new token.
 
 ### What the agent reads from a review
 
@@ -141,5 +160,5 @@ The agent can change the rest of its own code, including the code that calls the
 
 | Command, from `agents/` | What it does |
 |---|---|
-| `pytest` | Runs the tests, without network access |
+| `pytest` | Runs the tests, without network access. The ones that need Postgres are skipped, and run in the CI |
 | `ruff check .. && ruff format ..` | Checks and formats all the Python code |

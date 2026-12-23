@@ -3,6 +3,7 @@
 import json
 
 import pytest
+from langgraph.checkpoint.memory import InMemorySaver
 from platform_agent.errors import AgentError, Refused
 from platform_agent.github import Comment, File, Issue, PullRequest
 from platform_agent.graph import build, run_graph
@@ -57,6 +58,11 @@ class StepsWithoutAgent(Steps):
         return {"proposal": self.proposal, "contents": {}, "usage": usage}
 
 
+def start(steps, dry_run=False):
+    state = {"repo": "me/app", "agent": "coder", "number": 12, "dry_run": dry_run}
+    return run_graph(steps, InMemorySaver(), "12-test", state)
+
+
 @pytest.mark.parametrize(
     ("proposal", "message"),
     [
@@ -71,7 +77,7 @@ class StepsWithoutAgent(Steps):
 def test_the_guardrails_run_even_if_the_agent_did_not_use_them(proposal, message):
     repository = FakeRepository()
     with pytest.raises(AgentError, match=message):
-        run_graph(StepsWithoutAgent(repository, proposal), number=12, dry_run=False)
+        start(StepsWithoutAgent(repository, proposal))
     assert repository.written == []
 
 
@@ -89,7 +95,7 @@ def test_each_step_says_who_does_the_work():
 @pytest.mark.parametrize("pull_request", [None, PULL_REQUEST])
 def test_the_state_has_only_plain_data_and_no_key(pull_request):
     steps = StepsWithoutAgent(FakeRepository(pull_request), change("notes.md"))
-    state = run_graph(steps, number=12, dry_run=True)
+    state = start(steps, dry_run=True)
     saved = json.dumps(state)
     assert json.loads(saved) == state
     assert "sk-virtual" not in saved
@@ -103,14 +109,12 @@ def test_a_refused_issue_stops_at_the_first_step(monkeypatch):
     steps = StepsWithoutAgent(repository, change("notes.md"))
     monkeypatch.setattr(steps, "code", lambda state: pytest.fail("the agent was called"))
     with pytest.raises(Refused, match="was opened by me"):
-        run_graph(steps, number=12, dry_run=False)
+        start(steps)
 
 
 def test_a_step_reads_from_the_pull_request_after_a_restart():
     """Another process has a new repository object, which starts at the default branch."""
-    state = run_graph(
-        StepsWithoutAgent(FakeRepository(PULL_REQUEST), change("notes.md")), number=12, dry_run=True
-    )
+    state = start(StepsWithoutAgent(FakeRepository(PULL_REQUEST), change("notes.md")), dry_run=True)
     repository = FakeRepository(PULL_REQUEST)
     StepsWithoutAgent(repository, {}).publish(state)
     assert repository.commit == PULL_REQUEST.commit

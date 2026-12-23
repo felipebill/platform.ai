@@ -766,3 +766,25 @@ def test_does_not_overwrite_a_pull_request_changed_during_the_run(gateway):
     with pytest.raises(SystemExit, match="the pull request changed during the run"):
         cli.main()
     assert gateway.writes == []
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"labels": []}, "does not have the label 'agent'"),
+        ({"state": "closed"}, "issue #12 is closed"),
+        ({"body": "Do something else."}, "the issue changed during the run"),
+    ],
+)
+def test_the_issue_is_checked_again_before_publishing(gateway, change, message):
+    gateway.before_answer = {2: lambda: gateway.issue.update(change)}
+    with pytest.raises(SystemExit, match=message):
+        cli.main()
+    assert gateway.writes == []
+
+
+def test_an_agent_can_use_all_its_calls_inside_the_graph(gateway):
+    gateway.answers = [read("README.md")] * 19 + [PROPOSAL]
+    cli.main()
+    assert len(gateway.prompts) == 20
+    assert len(gateway.pulls) == 1

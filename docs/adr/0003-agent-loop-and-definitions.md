@@ -17,7 +17,7 @@ Two decisions are needed:
 ### The loop: LangChain `create_agent`
 
 - It reaches the model through the gateway by changing the base URL.
-- It has ready-made [limits for model and tool calls](https://docs.langchain.com/oss/python/langchain/middleware/built-in), and returns a structured answer that we can check.
+- Its [middleware](https://docs.langchain.com/oss/python/langchain/middleware/overview) lets us count calls and cost, and stop the run. The ready-made limits start again at each attempt, so ours count the whole run. It also returns a structured answer that we can check.
 - What it returns is a LangGraph graph, so v0.4.0 can use it as a step without rewriting it.
 
 We tried it with LangChain 1.7.1, our gateway and a fake model. It read two files before answering, returned a validated plan, stopped at the limit when the model never finished, and gave access to the cost and the real model name that the gateway reports.
@@ -73,7 +73,7 @@ limits:
 ## Risks
 
 - **More dependencies.** LangChain brings LangGraph, LangSmith and others into a process that can read the App's private key. Versions are pinned, and updates are reviewed like code.
-- **Traces sent outside.** The LangSmith client is installed with LangChain and sends traces when it is turned on by environment variables. The agent must keep it off, because traces contain code and prompts.
+- **Traces sent outside.** The LangSmith client is installed with LangChain and sends traces when it is turned on by environment variables. We saw it try during the tests of #28. The agent keeps it off, whatever the environment says, because traces contain code and prompts.
 - **Less predictable cost.** Each turn of the loop sends the whole conversation again. The limits on calls stop a loop, and the budget of the virtual key stays as the last barrier.
 - **Changes in the library.** LangChain has changed its API before. The single function limits the damage.
 - **Text read by the agent can try to give it orders.** In a loop it can also influence what is read next. The model has no tool that writes, and the checks and the review by a person come after it.

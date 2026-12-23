@@ -38,7 +38,7 @@ The agent only works on an issue that is open, was written by the owner of the r
 
 The agent runs in a loop: the model asks for the files it needs, as many times as it needs, and answers with the change. It only has tools that read. A new file comes complete. For a file that exists, the model sends only the texts to replace, and the command applies them, so it cannot alter another line by accident.
 
-The command checks the answer against the repository. A file to modify must exist and must have been read, each text to replace must appear exactly once in it, and a file to create must not exist. Then it prints the diff, and the App opens a pull request with the label `agent-authored`. The generated code is never executed or saved on your machine.
+The command checks the answer against the repository. A file to modify must exist and must have been read, each text to replace must appear exactly once in it, and a file to create must not exist. It also formats the Python code with ruff, using the `ruff.toml` of the repository. A file that was not formatted before stays as the agent wrote it, so that no other line changes. Then it prints the diff, and the App opens a pull request with the label `agent-authored`. The generated code is never executed or saved on your machine.
 
 - **To see the changes first**, add `--dry-run`. Nothing is written to GitHub.
 - **To ask for a correction**, review the pull request on GitHub and run it again. The agent adds a commit to the open pull request, based on its current files. If nothing is missing, nothing changes.

@@ -13,6 +13,7 @@ from langsmith.utils import get_env_var
 from platform_agent import cli, tools
 from platform_agent.coder import Proposal, check_proposal, check_title
 from platform_agent.errors import AgentError
+from platform_agent.formatting import PythonFormatter
 from platform_agent.guardrails import MAX_ATTEMPTS, MAX_MODEL_CALLS, MAX_TOOL_CALLS
 from platform_agent.mcp import McpClient
 
@@ -41,6 +42,7 @@ TWO_NEW_FILES = {
     ],
 }
 COMMENT = {"path": "README.md", "author": "me", "html_url": "https://github.com/me/app/pull/50#discussion_r1"}
+FORMATTER = PythonFormatter()
 TEST_PROMPT = "# Test coder\n\nRead before writing.\n"
 
 
@@ -491,7 +493,7 @@ def test_invalid_title(title, message):
 def test_proposal_that_does_not_match_the_repository(path, action, message):
     proposal = Proposal(**{**PROPOSAL, "changes": [{**README, "path": path, "action": action}]})
     with pytest.raises(AgentError, match=message):
-        check_proposal(proposal, FILES, FILES)
+        check_proposal(proposal, FILES, FILES, FORMATTER)
 
 
 @pytest.mark.parametrize(
@@ -505,7 +507,10 @@ def test_proposal_that_does_not_match_the_repository(path, action, message):
 def test_proposal_without_a_clear_change(changes, message):
     with pytest.raises(AgentError, match=message):
         check_proposal(
-            Proposal(**{**PROPOSAL, "changes": changes}), FILES, {"README.md": FILES["README.md"] + "\n"}
+            Proposal(**{**PROPOSAL, "changes": changes}),
+            FILES,
+            {"README.md": FILES["README.md"] + "\n"},
+            FORMATTER,
         )
 
 
@@ -515,7 +520,7 @@ TEXT = "one\n\ttwo  \nthree\ntwo\n"
 def after(*edits, action="modify", content="", before=TEXT):
     edits = [{"old": old, "new": new} for old, new in edits]
     change = {"path": "a.md", "action": action, "reason": "x", "content": content, "edits": edits}
-    return Proposal(**{**PROPOSAL, "changes": [change]}).contents({"a.md": before})["a.md"]
+    return Proposal(**{**PROPOSAL, "changes": [change]}).contents({"a.md": before}, FORMATTER)["a.md"]
 
 
 @pytest.mark.parametrize(
@@ -565,6 +570,31 @@ def test_the_model_can_fix_an_edit(gateway):
     cli.main()
     assert "README.md: the old text of edit 1 is not in the file" in gateway.prompts[2]
     assert gateway.writes.count("push_files") == 1
+
+
+def test_the_python_code_is_formatted_with_the_settings_of_the_repository(gateway):
+    gateway.commits["c0"]["ruff.toml"] = "line-length = 30\n"
+    new = {
+        "path": "src/new.py",
+        "action": "create",
+        "reason": "x",
+        "content": "def f( one,two ):\n  return [one, two, one, two, one]",
+        "edits": [],
+    }
+    broken = {**new, "content": "def f(:\n    pass"}
+    gateway.answers = [{**PROPOSAL, "changes": [broken]}, {**PROPOSAL, "changes": [new]}]
+    cli.main()
+    assert "src/new.py is not valid Python" in gateway.prompts[1]
+    assert "The line is: def f(:" in gateway.prompts[1]
+    files = gateway.commits[gateway.branches[gateway.pulls[0]["branch"]]]
+    assert files["src/new.py"].startswith("def f(one, two):\n    return [\n        one,\n")
+
+
+def test_wrong_ruff_settings_stop_before_the_model(gateway):
+    gateway.commits["c0"]["ruff.toml"] = "line-length = "
+    with pytest.raises(SystemExit, match="ruff does not accept the ruff.toml"):
+        cli.main()
+    assert gateway.prompts == []
 
 
 def test_dry_run_writes_nothing(gateway, monkeypatch, capsys):

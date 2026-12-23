@@ -11,6 +11,7 @@ from openai import OpenAIError
 from .coder import Proposal, check_proposal, diff, task_for
 from .definitions import load_named_agent
 from .errors import AgentError, Refused
+from .formatting import SETTINGS_FILE, PythonFormatter
 from .github import Repository
 from .github_app import installation_token
 from .guardrails import check_issue
@@ -77,6 +78,7 @@ def run(
     review = repository.review(pull_request, seen) if pull_request else []
     for comment in review:
         print(f"  review of {comment.place}", flush=True)
+    formatter = PythonFormatter(repository.read(SETTINGS_FILE) if SETTINGS_FILE in seen else "")
     tools = ReadTools(repository, seen, limits=agent.limits)
     proposal, usage = run_agent(
         agent,
@@ -84,7 +86,7 @@ def run(
         tools=tools.by_name(),
         answer=Proposal,
         check=lambda answer: check_proposal(
-            answer, seen, tools.contents, may_be_empty=is_update, limits=agent.limits
+            answer, seen, tools.contents, formatter, may_be_empty=is_update, limits=agent.limits
         ),
         gateway=Gateway(base_url, key),
     )
@@ -96,7 +98,7 @@ def run(
     if not proposal.changes:
         print("Nothing is missing. The pull request was not changed.")
         return
-    after = proposal.contents(tools.contents)
+    after = proposal.contents(tools.contents, formatter)
     for change in proposal.changes:
         print(f"  {change.action:<6}  {change.path}\n          {change.reason}")
     print(f"\n{diff(tools.contents, after)}\n")

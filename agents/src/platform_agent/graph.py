@@ -22,22 +22,73 @@ from .steps import RunState, Steps, has_something_to_publish
 # Who does the work of a step.
 MODEL = {"kind": "model"}
 CODE = {"kind": "code"}
+PERSON = {"kind": "person"}
+
+STEP_STYLES = {
+    "model": ("LLM", "#dbeafe", "#2563eb"),
+    "code": ("Deterministic", "#dcfce7", "#15803d"),
+    "person": ("Human approval", "#fef3c7", "#b45309"),
+}
 
 
-def build(steps: Steps, checkpoints: BaseCheckpointSaver | None = None) -> CompiledStateGraph:
+def build(steps: Steps | None, checkpoints: BaseCheckpointSaver | None = None) -> CompiledStateGraph:
     graph = StateGraph(RunState)
-    graph.add_node("read", steps.read, metadata=CODE)
-    graph.add_node("code", steps.code, metadata=MODEL)
-    graph.add_node("check", steps.check, metadata=CODE)
-    graph.add_node("publish", steps.publish, metadata=CODE)
+
+    def add_step(name: str, metadata: dict[str, str]) -> None:
+        action = getattr(steps, name) if steps is not None else _diagram_only
+        graph.add_node(name, action, metadata=metadata)
+
+    add_step("read", CODE)
+    add_step("code", MODEL)
+    add_step("check", CODE)
+    add_step("publish", CODE)
 
     graph.add_edge(START, "read")
     graph.add_edge("read", "code")
     graph.add_edge("code", "check")
     # The only way to `publish` is through `check`.
-    graph.add_conditional_edges("check", has_something_to_publish, {True: "publish", False: END})
+    graph.add_conditional_edges(
+        "check", _after_check, {"ready to publish": "publish", "dry run or no changes": END}
+    )
     graph.add_edge("publish", END)
     return graph.compile(checkpointer=checkpoints)
+
+
+def _after_check(state: RunState) -> str:
+    return "ready to publish" if has_something_to_publish(state) else "dry run or no changes"
+
+
+def _diagram_only(state: RunState) -> RunState:
+    raise AgentError("the diagram graph cannot run steps")
+
+
+def mermaid() -> str:
+    """Draw the compiled workflow locally, without creating the services a run needs."""
+    graph = build(None).get_graph()
+    lines = ["flowchart TD"]
+    for name, node in sorted(graph.nodes.items()):
+        if name == START:
+            lines.append(f"    {name}([Start])")
+        elif name == END:
+            lines.append(f"    {name}([End])")
+        else:
+            kind = (node.metadata or {}).get("kind")
+            if kind not in STEP_STYLES:
+                raise AgentError(f"graph step '{name}' must declare a supported type")
+            lines.append(f'    {name}["{name}"]:::{kind}')
+
+    for edge in sorted(graph.edges, key=lambda edge: (edge.source, edge.target, str(edge.data))):
+        arrow = "-.->" if edge.conditional else "-->"
+        label = f"|{edge.data}|" if edge.data is not None else ""
+        lines.append(f"    {edge.source} {arrow}{label} {edge.target}")
+
+    lines.extend(["", "    subgraph legend [Legend]"])
+    for kind, (label, _, _) in STEP_STYLES.items():
+        lines.append(f'        legend_{kind}["{label}"]:::{kind}')
+    lines.append("    end")
+    for kind, (_, fill, stroke) in STEP_STYLES.items():
+        lines.append(f"    classDef {kind} fill:{fill},stroke:{stroke},color:#111827")
+    return "\n".join(lines)
 
 
 @contextmanager

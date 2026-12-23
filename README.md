@@ -100,7 +100,7 @@ sequenceDiagram
         LangGraph->>LiteLLM: Ask the model
         LiteLLM->>OpenAI: Prompt, with the real key
         OpenAI-->>LiteLLM: Answer
-        LiteLLM->>Postgres: Record the cost
+        LiteLLM-->>Postgres: Record the cost
         LiteLLM-->>LangGraph: Answer
         LangGraph->>LiteLLM: Read files with MCP tools
         LiteLLM->>GitHub: Read, with the token of the App
@@ -155,6 +155,7 @@ Replace `N` with the issue number. The agent accepts only open issues written by
 | [`gateway/`](gateway/) | LLM gateway configuration |
 | [`agents/`](agents/) | Agent code and definitions |
 | [`docs/adr/`](docs/adr/) | Architecture decision records |
+| [`docs/deliveries.md`](docs/deliveries.md) | What the agents delivered |
 
 ## Conventions
 

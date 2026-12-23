@@ -24,6 +24,14 @@ _MAX_LIMITS = {
 }
 
 
+def load_named_agent(folder: Path, name: str) -> Agent:
+    definitions = {path.stem: path for path in folder.glob("*.yaml") if path.is_file()}
+    if name not in definitions:
+        available = ", ".join(sorted(definitions)) or "none"
+        raise AgentError(f"unknown agent {name!r}; available agents: {available}")
+    return load_agent(definitions[name])
+
+
 def load_agent(path: str | Path) -> Agent:
     """Read a definition and its prompt, keeping only the specified limit overrides."""
     path = Path(path)
@@ -91,6 +99,9 @@ def _read_prompt(definition: Path, name: str) -> str:
             raise AgentError(f"{definition}: prompt: expected a Markdown file next to the definition")
         if not prompt.is_file():
             raise AgentError(f"{definition}: prompt: {name!r} is missing or is not a file")
-        return prompt.read_text(encoding="utf-8")
+        text = prompt.read_text(encoding="utf-8")
     except (OSError, UnicodeError, RuntimeError) as error:
         raise AgentError(f"{definition}: prompt: cannot read {name!r}: {error}") from error
+    if not text.strip():
+        raise AgentError(f"{definition}: prompt: {name!r} is empty")
+    return text

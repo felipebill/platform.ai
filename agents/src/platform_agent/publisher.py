@@ -66,9 +66,10 @@ def check_nothing_moved(
 
 def describe(proposal: Proposal, usage: Usage) -> str:
     changes = "\n".join(f"- `{change.path}`: {change.reason}" for change in proposal.changes)
+    author = f" `{usage.agent}`" if usage.agent else ""
     return (
         f"{proposal.summary}\n\n### Files\n\n{changes}\n\n### Run\n\n"
         "| Model | Calls | Tokens | Cost |\n|---|---|---|---|\n"
         f"| {usage.model} | {usage.calls} | {usage.tokens:,} | {usage.cost_text} |\n\n"
-        "Written by the platform.ai agent. A person has to review it."
+        f"Written by the platform.ai agent{author}. A person has to review it."
     )

@@ -44,6 +44,36 @@ The agent runs in a loop: the model asks for the files it needs, as many times a
 - **If it fails**, no unfinished pull request is left. At worst there is an unused branch named `agent/issue-N-…`, safe to delete.
 - **If somebody changes the same files during the run**, it stops instead of overwriting them.
 
+## Agent definitions
+
+The command loads [`definitions/coder.yaml`](definitions/coder.yaml) by default. Use `--agent NAME` to select `definitions/NAME.yaml` in the checkout. An unknown name reports the available definitions.
+
+```yaml
+name: coder
+description: Implements an issue
+model: default
+prompt: coder.md
+tools: [get_repository_tree, get_file_contents]
+limits:
+  max_model_calls: 10
+```
+
+All six fields are required. `name` is shown in the pull request, `description` explains what the agent does, and `model` is an alias in the gateway. `prompt` names a non-empty UTF-8 Markdown file next to the YAML file. `tools` can contain only the read tools shown above. Unknown fields are refused.
+
+The `limits` mapping can be empty (`limits: {}`). Each omitted limit keeps its default from [`guardrails.py`](src/platform_agent/guardrails.py). Values are non-negative integers except for `max_cost`, which can also be fractional. No value can exceed the corresponding guardrail default.
+
+| Limit | What it controls |
+|---|---|
+| `max_attempts` | Attempts to produce a valid answer |
+| `max_model_calls` | Model calls across all attempts |
+| `max_tool_calls` | Tool calls across all attempts |
+| `max_cost` | Reported cost in US dollars at which no new model call is made |
+| `max_output_tokens` | Output tokens per model call |
+| `max_changes` | Files in the proposed change |
+| `max_file_bytes` | Bytes per file read or written |
+| `max_total_bytes` | Total bytes in the proposed change |
+| `max_read_bytes` | Total bytes of distinct files read in a run |
+
 ## Guardrails
 
 The rules are plain code in [`guardrails.py`](src/platform_agent/guardrails.py) that checks everything the model answers. The model gets up to 3 attempts to give a valid answer, and then the run stops.

@@ -1,0 +1,6 @@
+name: coder
+description: Implements an issue
+model: default
+prompt: coder.md
+tools: [get_repository_tree, get_file_contents]
+limits: {}

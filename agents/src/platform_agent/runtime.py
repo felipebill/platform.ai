@@ -59,6 +59,7 @@ class Usage:
     tool_calls: int = 0
     tokens: int = 0
     cost: float | None = 0.0
+    agent: str = ""
 
     @property
     def cost_text(self) -> str:
@@ -76,14 +77,20 @@ def run_agent(
 ) -> tuple[AnswerType, Usage]:
     """Return an answer that passes `check`, giving the model a few attempts to fix it."""
     check_tools(agent.tools)
-    usage = Usage(agent.model)
+    max_attempts = int(agent.limits.get("max_attempts", MAX_ATTEMPTS))
+    max_output_tokens = int(agent.limits.get("max_output_tokens", MAX_OUTPUT_TOKENS))
+    if not max_attempts:
+        raise AgentError("the model gave no valid answer in 0 attempts")
+    if not max_output_tokens:
+        raise AgentError("the run reached the limit of 0 output tokens per model call")
+    usage = Usage(agent.model, agent=agent.name)
     graph = create_agent(
         ChatOpenAI(
             model=agent.model,
             base_url=f"{gateway.url}/v1",
             api_key=gateway.key,
             use_responses_api=False,
-            max_completion_tokens=MAX_OUTPUT_TOKENS,
+            max_completion_tokens=max_output_tokens,
             timeout=300,
             # The gateway reports the real model and the cost there.
             include_response_headers=True,
@@ -91,12 +98,12 @@ def run_agent(
         tools=[tools[name] for name in agent.tools],
         system_prompt=agent.prompt,
         response_format=ProviderStrategy(answer, strict=True),
-        middleware=[_Limits(usage)],
+        middleware=[_Limits(usage, agent.limits)],
     )
 
     messages: list = [{"role": "user", "content": task}]
     problem = ""
-    for _ in range(MAX_ATTEMPTS):
+    for _ in range(max_attempts):
         state: dict = {}
         try:
             # LangSmith would send prompts and code to another service.
@@ -117,23 +124,26 @@ def run_agent(
                 problem = str(error)
         feedback = f"Rejected: {problem}. Answer again, in full, without this problem."
         messages = [*messages, {"role": "user", "content": feedback}]
-    raise AgentError(f"the model gave no valid answer in {MAX_ATTEMPTS} attempts: {problem}")
+    raise AgentError(f"the model gave no valid answer in {max_attempts} attempts: {problem}")
 
 
 class _Limits(AgentMiddleware):
     """Count the whole run. The limits of LangChain start again at each attempt."""
 
-    def __init__(self, usage: Usage) -> None:
+    def __init__(self, usage: Usage, limits: Mapping[str, int | float]) -> None:
         super().__init__()
         self.usage = usage
+        self.max_model_calls = limits.get("max_model_calls", MAX_MODEL_CALLS)
+        self.max_tool_calls = limits.get("max_tool_calls", MAX_TOOL_CALLS)
+        self.max_cost = limits.get("max_cost", MAX_COST)
         # Tools requested together run in parallel.
         self.lock = threading.Lock()
 
     def wrap_model_call(self, request, handler):
-        if self.usage.calls >= MAX_MODEL_CALLS:
-            raise AgentError(f"the run reached the limit of {MAX_MODEL_CALLS} calls to the model")
-        if self.usage.cost is not None and self.usage.cost >= MAX_COST:
-            raise AgentError(f"the run reached the limit of US$ {MAX_COST:.2f}")
+        if self.usage.calls >= self.max_model_calls:
+            raise AgentError(f"the run reached the limit of {self.max_model_calls} calls to the model")
+        if self.usage.cost is not None and self.usage.cost >= self.max_cost:
+            raise AgentError(f"the run reached the limit of US$ {self.max_cost:.2f}")
         self.usage.calls += 1
         try:
             response = handler(request)
@@ -145,8 +155,8 @@ class _Limits(AgentMiddleware):
 
     def wrap_tool_call(self, request, handler):
         with self.lock:
-            if self.usage.tool_calls >= MAX_TOOL_CALLS:
-                raise AgentError(f"the run reached the limit of {MAX_TOOL_CALLS} calls to tools")
+            if self.usage.tool_calls >= self.max_tool_calls:
+                raise AgentError(f"the run reached the limit of {self.max_tool_calls} calls to tools")
             self.usage.tool_calls += 1
         return handler(request)
 

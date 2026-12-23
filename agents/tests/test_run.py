@@ -21,7 +21,7 @@ ISSUE = {
     "labels": ["agent"],
 }
 PLAN = {
-    "title": "Explain how to run",
+    "title": "docs: explain how to run",
     "summary": "Add a section.",
     "changes": [{"path": "README.md", "action": "modify", "reason": "Add how to run."}],
 }
@@ -181,7 +181,7 @@ def test_opens_a_pull_request(gateway, capsys):
     assert "Pull request opened: https://github.com/me/app/pull/50" in output
     assert gateway.writes == ["create_branch", "push_files", "create_pull_request", "issue_write"]
     [pull] = gateway.pulls
-    assert pull["title"] == "Explain how to run"
+    assert pull["title"] == "docs: explain how to run"
     assert pull["labels"] == ["agent-authored"]
     assert pull["body"].startswith("Closes #12.\n\nAdd a section.")
     assert "| openai/real-model | 3 | 300 | US$ 0.0075 |" in pull["body"]
@@ -227,7 +227,7 @@ def test_generated_code_is_neither_executed_nor_saved(gateway, monkeypatch, tmp_
     gateway.answers = [
         {"paths": []},
         {
-            "title": "x",
+            "title": "test: check generated code",
             "summary": "x",
             "changes": [{"path": "src/app.py", "action": "modify", "reason": "x"}],
         },
@@ -237,6 +237,39 @@ def test_generated_code_is_neither_executed_nor_saved(gateway, monkeypatch, tmp_
     assert list(tmp_path.iterdir()) == []
     # A file of the plan is read even when the model did not ask for it.
     assert "print('hi')" in gateway.prompts[2]
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "docs: explain how to run",
+        "feat(agents)!: read reviews",
+        "fix(agents): handle timeouts",
+        "refactor!: remove the old interface",
+        "docs: " + "x" * 66,
+    ],
+)
+def test_valid_plan_title(title):
+    plan = Plan(**{**PLAN, "title": title})
+    check_plan(plan, {"README.md": 10})
+
+
+@pytest.mark.parametrize(
+    ("title", "message"),
+    [
+        ("Explain how to run", "Conventional Commits"),
+        ("docs:explain", "Conventional Commits"),
+        ("docs: ", "Conventional Commits"),
+        ("style: format code", "Conventional Commits"),
+        ("feat(): read reviews", "Conventional Commits"),
+        ("docs: " + "x" * 67, "one line of up to 72 characters"),
+        ("docs: explain\nhow to run", "one line of up to 72 characters"),
+    ],
+)
+def test_invalid_plan_title(title, message):
+    plan = Plan(**{**PLAN, "title": title})
+    with pytest.raises(AgentError, match=message):
+        check_plan(plan, {"README.md": 10})
 
 
 @pytest.mark.parametrize(
@@ -250,7 +283,9 @@ def test_generated_code_is_neither_executed_nor_saved(gateway, monkeypatch, tmp_
     ],
 )
 def test_plan_that_does_not_match_the_repository(path, action, message):
-    plan = Plan(title="x", summary="x", changes=[Change(path=path, action=action, reason="x")])
+    plan = Plan(
+        title="chore: update a file", summary="x", changes=[Change(path=path, action=action, reason="x")]
+    )
     with pytest.raises(AgentError, match=message):
         check_plan(plan, {path: 10 for path in FILES})
 
@@ -269,7 +304,7 @@ def test_running_again_updates_the_same_pull_request(gateway, capsys):
     change = {"path": "docs.md", "action": "create", "reason": "x"}
     gateway.answers = [
         {"paths": ["README.md"]},
-        {"title": "Add docs", "summary": "Add the docs.", "changes": [change]},
+        {"title": "docs: add docs", "summary": "Add the docs.", "changes": [change]},
         {"files": [{"path": "docs.md", "content": "Docs"}]},
     ]
     cli.main()

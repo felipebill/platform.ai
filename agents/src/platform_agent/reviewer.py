@@ -6,7 +6,9 @@ from .runtime import Answer
 
 
 class Problem(Answer):
-    file: str = Field(description="Repository-relative path, or 'the whole pull request' if not file-specific")
+    file: str = Field(
+        description="Repository-relative path, or 'the whole pull request' if not file-specific"
+    )
     reason: str = Field(description="What is wrong or missing and why it matters")
 
 

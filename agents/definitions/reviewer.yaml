@@ -8,8 +8,8 @@ limits:
   max_model_calls: 8
   max_tool_calls: 12
   max_cost: 0.25
-  max_output_tokens: 4000
+  max_output_tokens: 12000
   max_changes: 0
-  max_file_bytes: 24000
+  max_file_bytes: 45000
   max_total_bytes: 0
-  max_read_bytes: 90000
+  max_read_bytes: 150000

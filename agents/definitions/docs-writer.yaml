@@ -1,0 +1,15 @@
+name: docs-writer
+description: Improves repository documentation
+model: default
+prompt: docs-writer.md
+tools: [get_file_contents]
+limits:
+  max_attempts: 2
+  max_model_calls: 8
+  max_tool_calls: 12
+  max_cost: 0.25
+  max_output_tokens: 12000
+  max_changes: 3
+  max_file_bytes: 24000
+  max_total_bytes: 48000
+  max_read_bytes: 90000

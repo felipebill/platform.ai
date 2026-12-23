@@ -1,6 +1,6 @@
 # Agents
 
-The seed agent. It reads an issue and the repository, writes the change and opens a pull request for a person to review.
+An agent reads an issue and the repository, writes the change and opens a pull request for a person to review.
 
 ## Set up
 
@@ -81,6 +81,18 @@ The `limits` mapping can be empty (`limits: {}`). Each omitted limit keeps its d
 | `max_file_bytes` | Bytes per file read or written |
 | `max_total_bytes` | Total bytes in the proposed change |
 | `max_read_bytes` | Total bytes of distinct files read in a run |
+
+### Documentation writer
+
+[`docs-writer`](definitions/docs-writer.yaml) uses only `get_file_contents` and runs with lower limits than `coder`. Its [prompt](definitions/docs-writer.md) limits proposals to Markdown documentation. That scope is a prompt instruction, not a path guardrail, so check the changed files before merging.
+
+To verify it, use an open, owner-authored documentation issue labeled `agent` with no existing agent pull request. Replace `N` with the issue number:
+
+```bash
+platform-agent run --issue N --agent docs-writer
+```
+
+Check that the command reports `Pull request opened`, that the pull request names `docs-writer`, and that all changed files are documentation. When publishing v0.3.0, link each agent-delivered pull request in the release notes and record the reported cost from its **Run** table. Include the costs in any **Update** sections, and keep `unknown` if the gateway did not report a cost.
 
 ## Guardrails
 

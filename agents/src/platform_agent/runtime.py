@@ -6,7 +6,7 @@ This is the only module that knows LangChain (ADR 0003). The rest of the code ca
 
 import threading
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TypeVar
 
 from langchain.agents import create_agent
@@ -33,6 +33,8 @@ class Agent:
     prompt: str
     tools: tuple[str, ...]
     model: str = "default"
+    description: str = ""
+    limits: Mapping[str, int | float] = field(default_factory=dict, hash=False)
 
 
 @dataclass(frozen=True)

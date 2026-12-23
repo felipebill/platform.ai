@@ -1,6 +1,7 @@
 """Run the command against a fake gateway that speaks MCP and the OpenAI API."""
 
 import json
+import socket
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -13,6 +14,7 @@ from platform_agent import cli, tools
 from platform_agent.coder import Proposal, check_proposal, check_title
 from platform_agent.errors import AgentError
 from platform_agent.guardrails import MAX_ATTEMPTS, MAX_MODEL_CALLS, MAX_TOOL_CALLS
+from platform_agent.mcp import McpClient
 
 FILES = {"README.md": "# Demo", "src/app.py": "print('hi')"}
 ISSUE = {
@@ -540,6 +542,19 @@ def test_running_again_with_nothing_missing(gateway, capsys):
     cli.main()
     assert "Nothing is missing" in capsys.readouterr().out
     assert gateway.writes == []
+
+
+def test_a_gateway_that_is_still_starting_is_explained():
+    with socket.create_server(("127.0.0.1", 0)) as server:
+
+        def drop_the_connection():
+            connection, _ = server.accept()
+            connection.recv(65536)
+            connection.close()
+
+        threading.Thread(target=drop_the_connection, daemon=True).start()
+        with pytest.raises(AgentError, match="Is it still starting"):
+            McpClient(f"http://127.0.0.1:{server.getsockname()[1]}", "github", "key", "token")
 
 
 def thread(*comments, is_resolved=False):

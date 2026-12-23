@@ -1,5 +1,6 @@
 """Turn an issue into a plan: which files to change, and why."""
 
+import re
 from pathlib import PurePosixPath
 from typing import Literal
 
@@ -22,7 +23,12 @@ class Change(Answer):
 
 
 class Plan(Answer):
-    title: str = Field(description="Title of the pull request, in the imperative, up to 72 characters")
+    title: str = Field(
+        description="Conventional Commit title for the commit and pull request, in the imperative, "
+        "on one line of up to 72 characters. Use feat, fix, docs, test, refactor, ci, build, perf, or chore, "
+        "then an optional scope in parentheses and an optional !, followed by a colon, a space, "
+        "and a description. Example: docs: explain how to run"
+    )
     summary: str = Field(description="The approach, in two or three sentences")
     changes: list[Change]
 
@@ -62,8 +68,12 @@ def check_plan(plan: Plan, sizes: dict[str, int], *, may_be_empty: bool = False)
     if may_be_empty and not plan.changes:
         return
     check_text(plan.title, plan.summary, *(change.reason for change in plan.changes))
-    if not plan.title.strip() or len(plan.title) > 72 or "\n" in plan.title:
+    if not plan.title.strip() or len(plan.title) > 72 or plan.title.splitlines() != [plan.title]:
         raise AgentError("the title must be one line of up to 72 characters")
+    if not re.fullmatch(
+        r"(?:feat|fix|docs|test|refactor|ci|build|perf|chore)(?:\([^()]+\))?!?: \s*\S.*", plan.title
+    ):
+        raise AgentError("the title must follow Conventional Commits, for example: docs: explain how to run")
     check_paths([change.path for change in plan.changes])
     # A new file must not take the place of a directory, or of a file with another case.
     taken = {str(item).lower() for path in sizes for item in (path, *PurePosixPath(path).parents)}

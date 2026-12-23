@@ -155,6 +155,7 @@ Replace `N` with the issue number. The agent accepts only open issues written by
 | [`gateway/`](gateway/) | LLM gateway configuration |
 | [`agents/`](agents/) | Agent code and definitions |
 | [`docs/adr/`](docs/adr/) | Architecture decision records |
+| [`docs/deliveries.md`](docs/deliveries.md) | What the agents delivered |
 
 ## Conventions
 

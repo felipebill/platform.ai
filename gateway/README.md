@@ -114,14 +114,39 @@ python scripts/pr_test.py
 
 It creates the branch `test/gateway-pr`, commits one file and opens a pull request, and checks that its author is the App. Running it again reuses what already exists. Close the pull request without merging and delete the branch when you are done.
 
+## Kafka and Redis
+
+v0.5.0 starts the agents with events, and needs two more services. [ADR 0005](../docs/adr/0005-events-with-kafka-redis-and-postgres.md) says why. Nothing uses them yet, and the gateway and `platform-agent run` work without them.
+
+They are in a profile of Compose, so they start only when you ask. You need Docker Compose 2.30 or later, and about 400 MB of memory:
+
+```bash
+docker compose --profile events up -d --wait
+```
+
+| Service | On this machine | In other containers | What it keeps |
+|---|---|---|---|
+| Kafka | `localhost:9092` | `kafka:19092` | Tasks for 30 days, in a volume |
+| Redis | `localhost:6380` | `redis:6379` | Locks, in memory only |
+
+Both are published on `127.0.0.1` only and have no password, so any program on this machine can use them.
+
+The first start creates two topics: `agent.tasks`, with the tasks that wait, and `agent.tasks.failed`. Check them with:
+
+```bash
+docker compose exec kafka ./kafka-topics.sh --bootstrap-server localhost:9092 --describe
+```
+
 ## Everyday commands
+
+These commands ignore Kafka and Redis, unless you write `--profile events` after `docker compose`.
 
 | Command | What it does |
 |---|---|
 | `docker compose ps` | Shows the state of the services |
 | `docker compose logs -f litellm` | Follows the gateway logs |
 | `docker compose down` | Stops everything and keeps the data |
-| `docker compose down --volumes` | Stops everything and **deletes the databases**, with the keys and the saved runs |
+| `docker compose down --volumes` | Stops everything and **deletes the databases**, with the keys and the saved runs. With the profile, it also deletes the tasks in Kafka |
 
 ## Upgrading LiteLLM
 

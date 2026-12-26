@@ -1,0 +1,155 @@
+"""The final record of each request: its state, and which attempt is the current one (ADR 0005).
+
+Kafka can deliver a request twice, and the lock in Redis can be lost. This table cannot, so it
+decides whether a request still has to run and whether a worker can still write.
+"""
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import Literal
+
+import psycopg
+
+from .errors import AgentError, ServiceError
+from .locks import Lock, Locks, TaskLost
+
+# A request in one of these does not run again, unless a person sends it back.
+End = Literal["finished", "waiting for a person", "failed"]
+
+_TABLE = """
+SELECT pg_advisory_xact_lock(47);
+CREATE TABLE IF NOT EXISTS requests (
+    request_id text PRIMARY KEY,
+    task_key text NOT NULL,
+    state text NOT NULL DEFAULT 'waiting'
+        CHECK (state IN ('waiting', 'running', 'finished', 'waiting for a person', 'failed')),
+    attempt integer NOT NULL DEFAULT 0,
+    reason text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS requests_task_key ON requests (task_key);
+"""
+
+# The attempt of another request of the same issue is over too, and that request waits for its turn again.
+_STOP_OTHERS = """
+UPDATE requests SET state = 'waiting', updated_at = now()
+WHERE task_key = %s AND request_id <> %s AND state = 'running'
+"""
+_START = """
+UPDATE requests SET state = 'running', attempt = attempt + 1, updated_at = now()
+WHERE request_id = %s AND state IN ('waiting', 'running')
+RETURNING attempt
+"""
+_END = """
+UPDATE requests SET state = %s, reason = %s, updated_at = now()
+WHERE request_id = %s AND attempt = %s AND state = 'running'
+"""
+
+
+@dataclass(frozen=True)
+class Attempt:
+    request_id: str
+    task_key: str
+    number: int
+
+
+class Requests:
+    def __init__(self, connection: psycopg.Connection) -> None:
+        self.connection = connection
+
+    def add(self, request_id: str, task_key: str) -> bool:
+        """Record a request that waits. Returns whether it is new, because a source can be read twice."""
+        with _explained():
+            added = self.connection.execute(
+                "INSERT INTO requests (request_id, task_key) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+                (request_id, task_key),
+            )
+            return added.rowcount == 1
+
+    def state(self, request_id: str) -> tuple[str, int]:
+        """The state, and the number of the last attempt."""
+        with _explained():
+            query = "SELECT state, attempt FROM requests WHERE request_id = %s"
+            found = self.connection.execute(query, (request_id,)).fetchone()
+        if found is None:
+            raise AgentError(f"the request {request_id} is not recorded")
+        return found
+
+    def start(self, request_id: str, task_key: str) -> Attempt | None:
+        """Start a new attempt, which ends the ones before it. Nothing when the request already ended."""
+        with _explained(), self.connection.transaction():
+            # Two workers without the lock could stop each other at the same time.
+            self.connection.execute("SELECT pg_advisory_xact_lock(47, hashtext(%s))", (task_key,))
+            started = self.connection.execute(_START, (request_id,)).fetchone()
+            if started:
+                self.connection.execute(_STOP_OTHERS, (task_key, request_id))
+        if started is None:
+            # Explains a request that nobody recorded.
+            self.state(request_id)
+            return None
+        return Attempt(request_id, task_key, started[0])
+
+    def check(self, attempt: Attempt) -> None:
+        """Before each write."""
+        if self.state(attempt.request_id) != ("running", attempt.number):
+            raise _lost(attempt)
+
+    def end(self, attempt: Attempt, state: End, reason: str = "") -> None:
+        """Only the current attempt can say how the request ended."""
+        with _explained():
+            ended = self.connection.execute(_END, (state, reason, attempt.request_id, attempt.number))
+        if ended.rowcount == 0:
+            raise _lost(attempt)
+
+
+@dataclass(frozen=True)
+class Claim:
+    """The right to work on a request, while the lock and the attempt are both ours."""
+
+    lock: Lock
+    requests: Requests
+    attempt: Attempt
+
+    def check(self) -> None:
+        # The lock is the last one, because it gives the write its time.
+        self.requests.check(self.attempt)
+        self.lock.check()
+
+    def end(self, state: End, reason: str = "") -> None:
+        self.requests.end(self.attempt, state, reason)
+
+
+@contextmanager
+def claim(locks: Locks, requests: Requests, request_id: str, task_key: str) -> Iterator[Claim | None]:
+    """Lock the task and start an attempt. Gives nothing when the request already ended.
+
+    Without a call to `end`, the request can start again with a new attempt.
+    """
+    with locks.hold(task_key) as lock:
+        attempt = requests.start(request_id, task_key)
+        yield Claim(lock, requests, attempt) if attempt else None
+
+
+@contextmanager
+def open_requests(database_url: str) -> Iterator[Requests]:
+    with _explained():
+        connection = psycopg.connect(database_url, autocommit=True, connect_timeout=10)
+    with connection:
+        with _explained(), connection.transaction():
+            connection.execute(_TABLE)
+        yield Requests(connection)
+
+
+def _lost(attempt: Attempt) -> TaskLost:
+    name = f"attempt {attempt.number} of {attempt.request_id}"
+    return TaskLost(f"{name} is not the current one, so nothing else was written")
+
+
+@contextmanager
+def _explained() -> Iterator[None]:
+    try:
+        yield
+    except psycopg.Error as error:
+        raise ServiceError(f"cannot record the request in the database: {error}") from error

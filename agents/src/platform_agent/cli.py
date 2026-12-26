@@ -5,6 +5,8 @@ import json
 import os
 import re
 import sys
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from dotenv import dotenv_values
@@ -12,7 +14,7 @@ from dotenv import dotenv_values
 from .conversation import Event, EventStore, Recorder, open_conversations
 from .definitions import load_named_agent
 from .errors import AgentError, Refused
-from .github import Repository
+from .github import Repository, task_key
 from .github_app import COMMENT_PERMISSIONS, installation_token
 from .graph import (
     BaseCheckpointSaver,
@@ -23,6 +25,7 @@ from .graph import (
     run_graph,
     saved_state,
 )
+from .locks import TaskLost, open_locks
 from .mcp import McpClient
 from .reporting import failure_comment
 from .runtime import Gateway
@@ -111,8 +114,9 @@ def run(
         open_checkpoints(database_url) as checkpoints,
         open_model_calls(database_url) as calls,
         open_conversations(database_url) as events,
+        _lock(env, state) as before_write,
     ):
-        steps = _steps(env, state, RunBudget(calls, run_id), events)
+        steps = _steps(env, state, RunBudget(calls, run_id), events, before_write)
         print(f"Run {run_id}. If it stops: platform-agent continue {run_id}", flush=True)
         _run_and_explain(env, steps, checkpoints, run_id, state)
 
@@ -127,13 +131,26 @@ def continue_run(env: dict[str, str | None], run_id: str) -> None:
         state = saved_state(checkpoints, run_id)
         if state.get("version") != STATE_VERSION:
             raise AgentError(f"run {run_id} is from another version, which cannot be continued")
-        steps = _steps(env, state, RunBudget(calls, run_id), events)
-        step = next_step(steps, checkpoints, run_id)
-        if step is None:
-            print(f"Run {run_id} already finished.")
-            return
-        print(f"Continuing run {run_id} from the step '{step}'", flush=True)
-        _run_and_explain(env, steps, checkpoints, run_id)
+        with _lock(env, state) as before_write:
+            steps = _steps(env, state, RunBudget(calls, run_id), events, before_write)
+            step = next_step(steps, checkpoints, run_id)
+            if step is None:
+                print(f"Run {run_id} already finished.")
+                return
+            print(f"Continuing run {run_id} from the step '{step}'", flush=True)
+            _run_and_explain(env, steps, checkpoints, run_id)
+
+
+@contextmanager
+def _lock(env: dict[str, str | None], state: RunState) -> Iterator[Callable[[], None] | None]:
+    """Keep other runs away from the issue. Gives the check to do before each write."""
+    url = env.get("PLATFORM_REDIS_URL")
+    # Without Redis there are no workers, and a dry run writes nothing.
+    if not url or state["dry_run"]:
+        yield None
+        return
+    with open_locks(url) as locks, locks.hold(task_key(state["repo"], state["number"])) as lock:
+        yield lock.check
 
 
 def print_conversation(env: dict[str, str | None], run_id: str, *, short: bool = False) -> None:
@@ -202,6 +219,10 @@ def _run_and_explain(
         _record_error(steps, checkpoints, run_id, error)
         # The owner did not approve this issue, or took the approval back. Nothing is written there.
         raise
+    except TaskLost as error:
+        _record_error(steps, checkpoints, run_id, error)
+        # Another run may be working on the issue, and it is the one that writes there.
+        raise
     except AgentError as error:
         _record_error(steps, checkpoints, run_id, error)
         try:
@@ -235,11 +256,17 @@ def _comment_failure(
     # The token of the run cannot write to issues, and this one can do nothing else.
     token = installation_token(env, state["repo"], permissions=COMMENT_PERMISSIONS)
     steps.recorder.hide(token)
-    _repository(env, state["repo"], token).comment(state["number"], text)
+    _repository(env, state["repo"], token, steps.repository.before_write).comment(state["number"], text)
     print(f"The reason was commented on issue #{state['number']}.")
 
 
-def _steps(env: dict[str, str | None], state: RunState, budget: RunBudget, events: EventStore) -> Steps:
+def _steps(
+    env: dict[str, str | None],
+    state: RunState,
+    budget: RunBudget,
+    events: EventStore,
+    before_write: Callable[[], None] | None = None,
+) -> Steps:
     """What a run needs and is never saved, so it is created again to continue."""
     agent = load_named_agent(DEFINITIONS_DIR, state["agent"])
     gateway = Gateway(_base_url(env), _require(env, "LITELLM_API_KEY"))
@@ -250,9 +277,9 @@ def _steps(env: dict[str, str | None], state: RunState, budget: RunBudget, event
     if state["plan_first"] and not state["dry_run"]:
         # Now, because an App without this permission must stop the run before it pays for the plan.
         token = recorder.hide(installation_token(env, repo, permissions=COMMENT_PERMISSIONS))
-        comments = _repository(env, repo, token)
+        comments = _repository(env, repo, token, before_write)
     return Steps(
-        _repository(env, repo, recorder.hide(installation_token(env, repo))),
+        _repository(env, repo, recorder.hide(installation_token(env, repo)), before_write),
         agent,
         gateway,
         budget,
@@ -263,8 +290,11 @@ def _steps(env: dict[str, str | None], state: RunState, budget: RunBudget, event
     )
 
 
-def _repository(env: dict[str, str | None], repo: str, token: str) -> Repository:
-    return Repository(McpClient(_base_url(env), "github", _require(env, "LITELLM_API_KEY"), token), repo)
+def _repository(
+    env: dict[str, str | None], repo: str, token: str, before_write: Callable[[], None] | None
+) -> Repository:
+    client = McpClient(_base_url(env), "github", _require(env, "LITELLM_API_KEY"), token)
+    return Repository(client, repo, before_write)
 
 
 def _base_url(env: dict[str, str | None]) -> str:

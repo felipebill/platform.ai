@@ -55,8 +55,7 @@ def build(steps: Steps | None, checkpoints: BaseCheckpointSaver | None = None) -
     add_step("read", CODE, RETRY)
     add_step("code", MODEL, RETRY)
     add_step("check", CODE)
-    # Not tried again: it may have written something before the failure.
-    add_step("publish", CODE)
+    add_step("publish", CODE, RETRY)
 
     graph.add_edge(START, "read")
     graph.add_edge("read", "code")

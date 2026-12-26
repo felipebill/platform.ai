@@ -85,6 +85,8 @@ class FakeGateway(ThreadingHTTPServer):
         self.reviews = []
         self.threads = []
         self.writes = []
+        # A write that works, but whose answer is lost: the tool and the error.
+        self.interrupt = None
         self.failing_tool = None
         self.tool_errors = ["GitHub is down"]
         # Answers of the model with an HTTP error, given before the ones in `answers`.
@@ -92,9 +94,10 @@ class FakeGateway(ThreadingHTTPServer):
         self.comments = []
         self.before_answer = {}
 
-    def list_pulls(self):
+    def list_pulls(self, state="open", head=None, **_):
         return [
             {
+                "state": "open",
                 **pull,
                 "html_url": f"https://github.com/me/app/pull/{pull['number']}",
                 "head": {
@@ -104,7 +107,7 @@ class FakeGateway(ThreadingHTTPServer):
                 },
             }
             for pull in self.pulls
-            if pull.get("state", "open") == "open"
+            if state in ("all", pull.get("state", "open")) and head in (None, f"me:{pull['branch']}")
         ]
 
 
@@ -181,13 +184,22 @@ class Handler(BaseHTTPRequestHandler):
             github.comments.append((self.server.headers_seen[-1], arguments["body"]))
             return text("{}")
         if name in WRITES:
+            if arguments.get("branch") in github.branches and name == "github-create_branch":
+                error = "POST https://api.github.com/x: 422 Reference already exists []"
+                return {**text(error), "isError": True}
             github.writes.append(name.removeprefix("github-"))
-            return text(json.dumps(WRITES[name](github, **arguments) or {}))
+            result = WRITES[name](github, **arguments)
+            if github.interrupt and name == f"github-{github.interrupt[0]}":
+                error, github.interrupt = github.interrupt[1], None
+                return {**text(error), "isError": True}
+            return text(json.dumps(result or {}))
         if name == "github-list_pull_requests":
-            return text(json.dumps(github.list_pulls() if arguments["page"] == 1 else []))
+            return text(json.dumps(github.list_pulls(**arguments) if arguments["page"] == 1 else []))
         if name == "github-pull_request_read":
             return text(json.dumps(self.review(**arguments)))
-        files = github.commits[arguments.get("tree_sha") or arguments.get("sha") or github.branches["main"]]
+        commit = arguments.get("tree_sha") or arguments.get("sha")
+        branch = arguments.get("ref", "refs/heads/main").removeprefix("refs/heads/")
+        files = github.commits[commit or github.branches[branch]]
         if name == "github-issue_read":
             return text(json.dumps(self.server.issue))
         if name == "github-get_repository_tree":
@@ -197,6 +209,8 @@ class Handler(BaseHTTPRequestHandler):
             ]
             return text(json.dumps({"tree": [*tree, {"path": "src", "type": "tree"}], "truncated": False}))
         assert name == "github-get_file_contents"
+        if arguments["path"] not in files:
+            return {**text("The file does not exist in the repository."), "isError": True}
         file = {"type": "resource", "resource": {"uri": "repo://x", "text": files[arguments["path"]]}}
         return {"content": [*text("successfully downloaded text file")["content"], file]}
 
@@ -317,7 +331,7 @@ def test_opens_a_pull_request(gateway, capsys):
     assert pull["labels"] == ["agent-authored"]
     assert pull["body"].startswith("Closes #12.\n\nAdd a section.")
     assert "| openai/real-model | 2 | 200 | US$ 0.0050 |" in pull["body"]
-    assert "Written by the platform.ai agent `coder`." in pull["body"]
+    assert "Written by the platform.ai agent `coder`, run `12-" in pull["body"]
     assert "python src/app.py" in gateway.commits[gateway.branches[pull["branch"]]]["README.md"]
     assert gateway.commits[gateway.branches["main"]] == FILES
     assert gateway.tools_offered == {"get_repository_tree", "get_file_contents"}
@@ -334,7 +348,7 @@ def test_uses_the_selected_agent(gateway, select_agent):
     assert first["messages"][0] == {"role": "system", "content": TEST_PROMPT}
     assert all(request["max_completion_tokens"] == 128 for request in gateway.requests)
     assert gateway.tools_offered == {"get_file_contents"}
-    assert "Written by the platform.ai agent `test-coder`." in gateway.pulls[0]["body"]
+    assert "Written by the platform.ai agent `test-coder`, run `12-" in gateway.pulls[0]["body"]
 
 
 @pytest.mark.parametrize(

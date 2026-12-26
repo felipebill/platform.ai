@@ -45,7 +45,7 @@ The command checks the answer against the repository. A file to modify must exis
 - **To see the changes first**, add `--dry-run`. Nothing is written to GitHub.
 - **To ask for a correction**, review the pull request on GitHub and run it again. The agent adds a commit to the open pull request, based on its current files. If nothing is missing, nothing changes.
 - **To start over**, close the pull request and run it again.
-- **If it fails**, you can [continue it](#continue-a-run). No unfinished pull request is left. At worst there is an unused branch named `agent/issue-N-…`, safe to delete.
+- **If it fails**, you can [continue it](#continue-a-run). No unfinished pull request is left. At worst there is an unused branch named `agent/issue-N-…`, safe to delete if you do not continue.
 - **If somebody changes the same files during the run**, it stops instead of overwriting them. The same happens if the text of the issue changes, or if it is closed or loses the label `agent`.
 
 ### The steps of a run
@@ -73,7 +73,8 @@ The id is in the first line that `run` prints. The finished steps do not run aga
 
 - **If the agent was the one that stopped**, it starts again from its beginning, because its conversation is not saved. What it already spent still counts for the [limit of the run](#guardrails).
 - **If the issue or the files changed since then**, nothing is written. Use `run` to start again.
-- **If it stopped while writing to GitHub**, what was already written is not used again. If the pull request was already opened or updated, the run stops, and nothing is written twice.
+- **If it stopped while writing to GitHub**, each write is done only if it is missing. The result is one branch, one commit and one pull request.
+- **If its pull request was closed**, the run stops. Use `run` to start over.
 - **A refusal is not worth continuing.** The same step would refuse it again.
 
 What is saved is the issue, the review, the files that the agent read, its answer and its cost. Tokens and keys are never saved, and continuing a run creates a new token.
@@ -84,8 +85,6 @@ What is saved is the issue, the review, the files that the agent read, its answe
 |---|---|
 | Temporary: no connection, too many requests (HTTP 429) or a server error (5xx) | The call is tried again, and then the step, after 5, 15 and 45 seconds |
 | Final: a guardrail, a budget that ended, a key or token that was refused | The run stops at once |
-
-The step `publish` is never tried again by itself, because it may have written something before the failure.
 
 When a run stops, the App comments the reason on the issue. The issue is public, so an error of another service appears there without its text, which stays in your terminal. A dry run and a refused issue get no comment. Only this comment writes to issues, with a token of its own: the one of the run can only read them.
 

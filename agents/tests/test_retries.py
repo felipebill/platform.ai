@@ -31,9 +31,10 @@ def test_only_the_step_with_a_temporary_failure_runs_again(gateway, capsys, erro
     assert gateway.comments == []
 
 
-def test_github_can_fail_for_a_moment(gateway):  # noqa: F811
+@pytest.mark.parametrize("error", [UNAVAILABLE, 'Get "https://api.github.com/repos/me/app/x": EOF'])
+def test_github_can_fail_for_a_moment(gateway, error):  # noqa: F811
     gateway.failing_tool = "issue_read"
-    gateway.tool_errors = [UNAVAILABLE, None]
+    gateway.tool_errors = [error, None]
     cli.main()
     assert len(gateway.pulls) == 1
 
@@ -93,13 +94,6 @@ def test_a_guardrail_is_not_tried_again(gateway, capsys):  # noqa: F811
     stop(capsys, "blocked path")
     assert len(gateway.prompts) == 3
     assert "blocked path: .github/x.yml" in gateway.comments[0][1]
-
-
-def test_publish_is_not_tried_again(gateway, capsys):  # noqa: F811
-    gateway.failing_tool = "create_branch"
-    gateway.tool_errors = [UNAVAILABLE, None]
-    stop(capsys, "502 Bad Gateway")
-    assert gateway.writes == []
 
 
 def test_the_attempts_share_the_limit_of_the_run(gateway, saved, capsys, monkeypatch):  # noqa: F811

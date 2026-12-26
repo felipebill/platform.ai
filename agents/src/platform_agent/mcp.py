@@ -10,6 +10,8 @@ from .errors import ServiceError, TemporaryError, is_temporary
 
 # How the GitHub MCP server shows the answer of GitHub: "GET https://api.github.com/x: 502 Bad Gateway []".
 _STATUS = re.compile(r"https?://\S+: (\d{3})\b")
+# And how it shows a lost connection: 'Get "https://api.github.com/x": EOF'.
+_NO_CONNECTION = re.compile(r'\b[A-Z][a-z]+ "https?://[^"]+": ')
 
 
 class McpError(ServiceError):
@@ -53,7 +55,8 @@ class McpClient:
         text = "\n".join(item["text"] for item in result["content"] if item["type"] == "text")
         if result.get("isError"):
             status = _STATUS.search(text)
-            raise (McpTemporaryError if status and is_temporary(int(status[1])) else McpError)(text)
+            is_busy = status and is_temporary(int(status[1]))
+            raise (McpTemporaryError if is_busy or _NO_CONNECTION.search(text) else McpError)(text)
         # Files come as an embedded resource, after a line of text about the download.
         files = [item["resource"] for item in result["content"] if item["type"] == "resource"]
         if files:

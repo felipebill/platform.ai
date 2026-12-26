@@ -62,7 +62,7 @@ class StepsWithoutAgent(Steps):
 
 def start(steps, dry_run=False):
     state = {"repo": "me/app", "agent": "coder", "number": 12, "dry_run": dry_run}
-    return run_graph(steps, InMemorySaver(), "12-test", state)
+    return run_graph(steps, InMemorySaver(), "12-test", {**state, "run_id": "12-test"})
 
 
 @pytest.mark.parametrize(
@@ -120,4 +120,4 @@ def test_a_step_reads_from_the_pull_request_after_a_restart():
     repository = FakeRepository(PULL_REQUEST)
     StepsWithoutAgent(repository, {}).publish(state)
     assert repository.commit == PULL_REQUEST.commit
-    assert repository.written == ["commit_files", "update_body", "add_label"]
+    assert repository.written == ["has_files", "commit_files", "update_body", "add_label"]

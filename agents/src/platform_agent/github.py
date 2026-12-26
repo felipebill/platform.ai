@@ -1,13 +1,13 @@
 """What the agent reads from and writes to GitHub, always through the gateway."""
 
 import json
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from .errors import AgentError
 from .guardrails import is_from_owner
-from .mcp import McpClient
+from .mcp import McpClient, McpError
 
 
 @dataclass(frozen=True)
@@ -37,6 +37,7 @@ class PullRequest:
     branch: str
     commit: str
     labels: frozenset[str]
+    is_open: bool = True
 
 
 @dataclass(frozen=True)
@@ -101,23 +102,26 @@ class Repository:
 
     def open_pull_request(self, branch_prefix: str) -> PullRequest | None:
         """The open pull request from a branch of this repository, never from a fork."""
-        full_name = f"{self.owner}/{self.name}".lower()
         page = 1
         while pulls := json.loads(self._call("list_pull_requests", state="open", perPage=100, page=page)):
             for pull in pulls:
-                head = pull["head"]
-                source = (head.get("repo") or {}).get("full_name", "").lower()
-                if source == full_name and head["ref"].startswith(branch_prefix):
-                    return PullRequest(
-                        number=pull["number"],
-                        url=pull["html_url"],
-                        body=pull.get("body") or "",
-                        branch=head["ref"],
-                        commit=head["sha"],
-                        labels=frozenset(pull.get("labels") or []),
-                    )
+                if self._is_own(pull) and pull["head"]["ref"].startswith(branch_prefix):
+                    return _pull_request(pull)
             page += 1
         return None
+
+    def pull_request_from(self, branch: str) -> PullRequest | None:
+        """The pull request of a branch, also when it was closed. The newest one, if there are more."""
+        head = f"{self.owner}:{branch}"
+        reply = self._call("list_pull_requests", state="all", head=head, perPage=100, page=1)
+        # Compared again, because GitHub ignores a filter that it does not understand.
+        found = [pull for pull in json.loads(reply) if self._is_own(pull) and pull["head"]["ref"] == branch]
+        return _pull_request(max(found, key=lambda pull: pull["number"])) if found else None
+
+    def _is_own(self, pull: dict[str, Any]) -> bool:
+        """Whether the branch is in this repository, and not in a fork."""
+        source = (pull["head"].get("repo") or {}).get("full_name", "")
+        return source.lower() == f"{self.owner}/{self.name}".lower()
 
     def review(self, pull_request: PullRequest, files: Collection[str]) -> list[Comment]:
         """What the owner asked for and is still open. Anyone can comment, so the rest is left out."""
@@ -165,8 +169,29 @@ class Repository:
     def _lines(self, path: str, first: int, last: int) -> str:
         return "\n".join(self.read(path).splitlines()[first - 1 : last])
 
-    def create_branch(self, branch: str) -> None:
-        self._call("create_branch", branch=branch)
+    def create_branch(self, branch: str) -> bool:
+        """Whether it was created now. It is not an error if it was already there."""
+        try:
+            self._call("create_branch", branch=branch)
+        except McpError as error:
+            if "Reference already exists" not in str(error):
+                raise
+            return False
+        return True
+
+    def has_files(self, branch: str, files: Mapping[str, str]) -> bool:
+        """Whether the branch has exactly these contents."""
+        for path, content in files.items():
+            try:
+                found = self._call("get_file_contents", path=path, ref=f"refs/heads/{branch}")
+            except McpError as error:
+                # Any other error leaves the doubt, and a doubt must not end in a second commit.
+                if "does not exist in the repository" not in str(error):
+                    raise
+                return False
+            if found != content:
+                return False
+        return True
 
     def commit_files(self, branch: str, message: str, files: dict[str, str]) -> None:
         """Commit all the files at once: either all of them arrive, or none."""
@@ -188,3 +213,15 @@ class Repository:
         # The tool replaces the whole list, so the existing labels are sent again.
         labels = sorted(pull_request.labels | {label})
         self._call("issue_write", method="update", issue_number=pull_request.number, labels=labels)
+
+
+def _pull_request(data: dict[str, Any]) -> PullRequest:
+    return PullRequest(
+        number=data["number"],
+        url=data["html_url"],
+        body=data.get("body") or "",
+        branch=data["head"]["ref"],
+        commit=data["head"]["sha"],
+        labels=frozenset(data.get("labels") or []),
+        is_open=data["state"] == "open",
+    )

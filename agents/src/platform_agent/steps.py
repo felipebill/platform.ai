@@ -21,6 +21,7 @@ from .tools import ReadTools
 
 class RunState(TypedDict, total=False):
     # From the command line.
+    run_id: str
     repo: str
     agent: str
     number: int
@@ -132,6 +133,7 @@ class Steps:
             Proposal.model_validate(state["proposal"]),
             state["after"],
             Usage(**state["usage"]),
+            run_id=state["run_id"],
             seen=_files(state),
             current=pull_request,
             review=_review(state),

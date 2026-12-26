@@ -66,12 +66,18 @@ def main() -> None:
 def run(
     env: dict[str, str | None], repo: str, number: int, *, dry_run: bool, agent_name: str = "coder"
 ) -> None:
-    state: RunState = {"repo": repo, "agent": agent_name, "number": number, "dry_run": dry_run}
+    run_id = new_run_id(number)
+    state: RunState = {
+        "run_id": run_id,
+        "repo": repo,
+        "agent": agent_name,
+        "number": number,
+        "dry_run": dry_run,
+    }
     # First, because a wrong name must not need a database.
     load_named_agent(DEFINITIONS_DIR, agent_name)
     database_url = _require(env, "PLATFORM_DATABASE_URL")
     with open_checkpoints(database_url) as checkpoints, open_model_calls(database_url) as calls:
-        run_id = new_run_id(number)
         steps = _steps(env, state, RunBudget(calls, run_id))
         print(f"Run {run_id}. If it stops: platform-agent continue {run_id}", flush=True)
         _run_and_explain(env, steps, checkpoints, run_id, state)
@@ -80,7 +86,10 @@ def run(
 def continue_run(env: dict[str, str | None], run_id: str) -> None:
     database_url = _require(env, "PLATFORM_DATABASE_URL")
     with open_checkpoints(database_url) as checkpoints, open_model_calls(database_url) as calls:
-        steps = _steps(env, saved_state(checkpoints, run_id), RunBudget(calls, run_id))
+        state = saved_state(checkpoints, run_id)
+        if "run_id" not in state:
+            raise AgentError(f"run {run_id} is from an older version, which cannot be continued")
+        steps = _steps(env, state, RunBudget(calls, run_id))
         step = next_step(steps, checkpoints, run_id)
         if step is None:
             print(f"Run {run_id} already finished.")

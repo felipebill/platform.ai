@@ -93,16 +93,19 @@ def task_for(
     *,
     is_update: bool,
     review: Sequence[Comment] = (),
+    plan: str = "",
     problems: str = "",
     changes: str = "",
     limits: Mapping[str, int | float] | None = None,
 ) -> str:
-    """`problems` are the ones that another agent found in `changes`, which this run already made."""
+    """A person approved `plan`. Another agent found `problems` in `changes`, which this run made."""
     max_changes = (limits or {}).get("max_changes", MAX_CHANGES)
     task = f"max_changes: {max_changes}\nis_update: {str(is_update).lower()}\n\n{issue.as_prompt()}"
     if review:
         comments = "\n".join(comment.as_prompt() for comment in review)
         task += f"\n\n<review>\n{comments}\n</review>"
+    if plan:
+        task += f"\n\n<plan>\n{plan}\n</plan>"
     if problems:
         task += f"\n\n<changes>\n{changes}\n</changes>\n\n<problems>\n{problems}\n</problems>"
     return task

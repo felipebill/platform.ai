@@ -13,6 +13,16 @@ from .errors import AgentError, Refused, ServiceError
 from .formatting import SETTINGS_FILE, PythonFormatter
 from .github import Comment, File, Issue, PullRequest, Repository
 from .guardrails import MAX_REVIEWS, check_contents, check_issue, check_text
+from .planner import (
+    Plan,
+    check_plan,
+    describe_plan,
+    find_decision,
+    plan_code,
+    plan_comment,
+    plan_mark,
+    plan_task,
+)
 from .publisher import LABEL, branch_prefix, describe, publish
 from .reviewer import Review, check_review, list_problems, review_task
 from .runtime import Agent, Gateway, Usage, run_agent
@@ -20,7 +30,7 @@ from .spending import RunBudget
 from .tools import ReadTools
 
 # Changes with the state, because a run that was saved with another one cannot continue.
-STATE_VERSION = 2
+STATE_VERSION = 3
 
 
 class RunState(TypedDict, total=False):
@@ -31,16 +41,20 @@ class RunState(TypedDict, total=False):
     agent: str
     number: int
     dry_run: bool
+    plan_first: bool
     # From `read`.
     issue: dict[str, Any]
     pull_request: dict[str, Any] | None
     review: list[dict[str, Any]]
     files: dict[str, dict[str, Any]]
     format_settings: str
+    # From `plan`: each plan with its code. `approve` adds the answer of the person to the last one.
+    plans: list[dict[str, Any]]
+    approved: bool
     # From `code`: the last answer, and the files that the agent read before it.
     answer: dict[str, Any]
     contents: dict[str, str]
-    # From `code` and `review`: what each agent spent, in order.
+    # From `plan`, `code` and `review`: what each agent spent, in order.
     usages: list[dict[str, Any]]
     # From `check`: the whole change, with the corrections. `publish` accepts only the files in `after`.
     proposal: dict[str, Any]
@@ -58,11 +72,22 @@ class Steps:
     """What the steps need and must not be saved."""
 
     def __init__(
-        self, repository: Repository, agent: Agent, reviewer: Agent, gateway: Gateway, budget: RunBudget
+        self,
+        repository: Repository,
+        agent: Agent,
+        gateway: Gateway,
+        budget: RunBudget,
+        *,
+        reviewer: Agent,
+        planner: Agent,
+        comments: Repository | None = None,
     ) -> None:
+        """`comments` has a token that writes to issues, and only a run that asks for approval needs it."""
         self.repository = repository
         self.agent = agent
         self.reviewer = reviewer
+        self.planner = planner
+        self.comments = comments
         self.gateway = gateway
         self.budget = budget
 
@@ -87,6 +112,67 @@ class Steps:
             "format_settings": self.repository.read(SETTINGS_FILE) if SETTINGS_FILE in files else "",
         }
 
+    def plan(self, state: RunState) -> RunState:
+        """An agent proposes what to change, before anybody pays for the change."""
+        pull_request = _pull_request(state)
+        self._read_from(pull_request)
+        tools = ReadTools(self.repository, _files(state), limits=self.planner.limits)
+        plans = state.get("plans", [])
+        answer, usage = run_agent(
+            self.planner,
+            plan_task(
+                _issue(state),
+                is_update=pull_request is not None,
+                review=_review(state),
+                rejected=plans,
+                limits=self.agent.limits,
+            ),
+            tools=tools.by_name(),
+            answer=Plan,
+            check=lambda plan: check_plan(
+                plan, may_be_empty=pull_request is not None, limits=self.agent.limits
+            ),
+            gateway=self.gateway,
+            budget=self.budget,
+        )
+        _print_usage(usage)
+        plan = answer.model_dump()
+        plan["code"] = plan_code(state["run_id"], len(plans), plan)
+        return {
+            "plans": [*plans, {**plan, "answer": "", "url": ""}],
+            "approved": False,
+            "usages": [*state.get("usages", []), asdict(usage)],
+        }
+
+    def ask(self, state: RunState) -> RunState:
+        """Show the plan to the person, on the issue."""
+        plan = state["plans"][-1]
+        print(f"\n{describe_plan(plan)}\n")
+        if state["dry_run"]:
+            print("Dry run: nothing was written to GitHub.")
+            return {"approved": False}
+        if self.comments is None:
+            raise AgentError("this run cannot comment on the issue")
+        # This step can run again after the comment was written.
+        written = self.repository.issue_comments(state["number"])
+        if not any(comment.text.startswith(plan_mark(plan["code"])) for comment in written):
+            self.comments.comment(state["number"], plan_comment(plan, state["run_id"]))
+        print(f"The plan was commented on issue #{state['number']}.")
+        return {"approved": False}
+
+    def approve(self, state: RunState) -> RunState | None:
+        """Read the answer of the owner on the issue. Without one, the run has to wait."""
+        # It can be days later. A change now would make the approval mean something else.
+        self._check_issue_is_the_same(state)
+        plan = state["plans"][-1]
+        comments = self.repository.issue_comments(state["number"])
+        decision = find_decision(comments, plan["code"], self.repository.owner)
+        if decision is None:
+            return None
+        print(f"The plan was {'approved' if decision.approved else 'rejected'}: {decision.url}", flush=True)
+        plan = {**plan, "answer": decision.text, "url": decision.url}
+        return {"plans": [*state["plans"][:-1], plan], "approved": decision.approved}
+
     def code(self, state: RunState) -> RunState:
         """An agent writes the change, or corrects it. It gets the guardrails, to fix its own answer."""
         # First, because wrong settings must stop the run before it pays for the model.
@@ -100,6 +186,7 @@ class Steps:
             _issue(state),
             is_update=pull_request is not None,
             review=_review(state),
+            plan=_approved_plan(state),
             problems=list_problems(state["rounds"][-1]["problems"]) if is_correction else "",
             changes=diff(state["originals"], changed) if is_correction else "",
             limits=self.agent.limits,
@@ -184,6 +271,7 @@ class Steps:
                     changes=changes,
                     is_update=state["pull_request"] is not None,
                     review=_review(state),
+                    plan=_approved_plan(state),
                     rounds=rounds,
                 ),
                 tools=tools.by_name(),
@@ -218,10 +306,7 @@ class Steps:
     def publish(self, state: RunState) -> RunState:
         """Write to GitHub, if the issue is still the one that was approved."""
         issue = _issue(state)
-        latest = self._approved_issue(issue.number)
-        if (latest.title, latest.body) != (issue.title, issue.body):
-            raise AgentError("the issue changed during the run. Nothing was written, so run it again")
-
+        self._check_issue_is_the_same(state)
         pull_request = _pull_request(state)
         self._read_from(pull_request)
         published = publish(
@@ -232,6 +317,8 @@ class Steps:
                 state["proposal"],
                 [Usage(**usage) for usage in state["usages"]],
                 self.budget,
+                author=self.agent.name,
+                approval=state["plans"][-1]["url"] if state.get("approved") else "",
                 review=_review(state) if pull_request else (),
                 rounds=state["rounds"],
             ),
@@ -248,6 +335,12 @@ class Steps:
                 # The pull request is complete without it.
                 print(f"Warning: the label '{LABEL}' was not added: {error}")
         return {"url": published.url}
+
+    def _check_issue_is_the_same(self, state: RunState) -> None:
+        issue = _issue(state)
+        latest = self._approved_issue(issue.number)
+        if (latest.title, latest.body) != (issue.title, issue.body):
+            raise AgentError("the issue changed during the run. No branch was written, so run it again")
 
     def _approved_issue(self, number: int) -> Issue:
         issue = self.repository.issue(number)
@@ -291,6 +384,18 @@ class Steps:
         return after
 
 
+def after_read(state: RunState) -> str:
+    return "plan first" if state["plan_first"] else "no plan"
+
+
+def after_ask(state: RunState) -> str:
+    return "dry run" if state["dry_run"] else "wait for the answer"
+
+
+def after_approve(state: RunState) -> str:
+    return "approved" if state["approved"] else "rejected"
+
+
 def after_check(state: RunState) -> str:
     if state["needs_review"]:
         return "changes to review"
@@ -301,6 +406,14 @@ def after_review(state: RunState) -> str:
     if state["needs_correction"]:
         return "problems to correct"
     return "dry run" if state["dry_run"] else "ready to publish"
+
+
+def _approved_plan(state: RunState) -> str:
+    if not state.get("approved"):
+        return ""
+    plan = state["plans"][-1]
+    note = f"\n\nNote of the person who approved it: {plan['answer']}" if plan["answer"] else ""
+    return describe_plan(plan) + note
 
 
 def _originals(state: RunState, answer: Proposal, contents: dict[str, str] | None = None) -> dict[str, str]:

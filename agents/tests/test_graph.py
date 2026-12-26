@@ -31,5 +31,5 @@ def test_readme_matches_the_graph(monkeypatch, capsys):
 @pytest.mark.parametrize("metadata", [{}, {"kind": "unknown"}])
 def test_a_step_needs_a_supported_type(monkeypatch, metadata):
     monkeypatch.setattr(graph, "CODE", metadata)
-    with pytest.raises(AgentError, match="graph step 'check' must declare a supported type"):
+    with pytest.raises(AgentError, match="graph step 'ask' must declare a supported type"):
         graph.mermaid()

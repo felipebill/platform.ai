@@ -4,7 +4,7 @@ This is the only module that knows LangGraph (ADR 0004). What each step does is 
 """
 
 import secrets
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
 import psycopg
@@ -13,12 +13,12 @@ from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
-from langgraph.types import RetryPolicy
+from langgraph.types import RetryPolicy, interrupt
 from langsmith import tracing_context
 from psycopg.rows import dict_row
 
 from .errors import AgentError, ServiceError, TemporaryError
-from .steps import RunState, Steps, after_check, after_review
+from .steps import RunState, Steps, after_approve, after_ask, after_check, after_read, after_review
 
 # Who does the work of a step.
 MODEL = {"kind": "model"}
@@ -50,16 +50,24 @@ def build(steps: Steps | None, checkpoints: BaseCheckpointSaver | None = None) -
 
     def add_step(name: str, metadata: dict[str, str], retry: RetryPolicy | None = None) -> None:
         action = getattr(steps, name) if steps is not None else _diagram_only
+        if metadata is PERSON:
+            action = _wait_for_person(action)
         graph.add_node(name, action, metadata=metadata, retry_policy=retry)
 
     add_step("read", CODE, RETRY)
+    add_step("plan", MODEL, RETRY)
+    add_step("ask", CODE, RETRY)
+    add_step("approve", PERSON, RETRY)
     add_step("code", MODEL, RETRY)
     add_step("check", CODE)
     add_step("review", MODEL, RETRY)
     add_step("publish", CODE, RETRY)
 
     graph.add_edge(START, "read")
-    graph.add_edge("read", "code")
+    graph.add_conditional_edges("read", after_read, {"plan first": "plan", "no plan": "code"})
+    graph.add_edge("plan", "ask")
+    graph.add_conditional_edges("ask", after_ask, {"wait for the answer": "approve", "dry run": END})
+    graph.add_conditional_edges("approve", after_approve, {"approved": "code", "rejected": "plan"})
     graph.add_edge("code", "check")
     # The only way out of `code` is through `check`, so nothing is published without it.
     graph.add_conditional_edges(
@@ -79,6 +87,17 @@ def build(steps: Steps | None, checkpoints: BaseCheckpointSaver | None = None) -
     )
     graph.add_edge("publish", END)
     return graph.compile(checkpointer=checkpoints)
+
+
+def _wait_for_person(step: Callable[[RunState], RunState | None]) -> Callable[[RunState], RunState]:
+    """Pause the run while the step has no answer. The process ends, and the step runs again to continue."""
+
+    def action(state: RunState) -> RunState:
+        answer = step(state)
+        # `interrupt` does not return, because the answer comes from GitHub and not from who continues.
+        return interrupt("waiting for a person") if answer is None else answer
+
+    return action
 
 
 def _diagram_only(state: RunState) -> RunState:

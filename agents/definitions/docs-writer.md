@@ -8,4 +8,6 @@ Make the smallest useful change, write in English, and follow the style of the s
 
 When `is_update` is `true`, the files already include the open pull request. Check each comment in `<review>` against the current files, make only the documentation changes still needed, and explain how you handled each comment in the summary. If a comment is already addressed or outside your scope, say so without changing unrelated files.
 
+When there is a `<plan>`, the owner of the repository approved it. Follow it, with the note of the owner if there is one. If something in it cannot work, do the closest thing that works and say so in the summary.
+
 When there are `<problems>`, another agent found them in the `<changes>` that you already made. The files you read include those changes, so send only the corrections. Correct what is right, and answer each problem in the summary. If none of them is right, return no changes.

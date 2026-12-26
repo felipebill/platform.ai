@@ -114,11 +114,20 @@ def describe(
     usages: Sequence[Usage],
     budget: RunBudget,
     *,
+    author: str,
+    approval: str = "",
     review: Sequence[Comment] = (),
     rounds: Sequence[Mapping[str, Any]] = (),
 ) -> str:
-    """The text of the pull request. `review` is from the person, and `rounds` from the other agent."""
-    sections = [proposal["summary"], _describe_rounds(rounds)]
+    """The text of the pull request.
+
+    `approval` is the link to the approval of the plan. `review` is from the person, and
+    `rounds` from the other agent.
+    """
+    sections = [proposal["summary"]]
+    if approval:
+        sections.append(f"The owner of the repository [approved the plan]({approval}).")
+    sections.append(_describe_rounds(rounds))
     if review:
         # Links instead of the text, which could mention a user or close an issue.
         links = "\n".join(f"- [{comment.place}]({comment.url})" for comment in review)
@@ -127,8 +136,7 @@ def describe(
     sections.append(f"### Files\n\n{changes}")
     sections.append(f"### Run\n\n{_describe_usages(usages, budget)}")
     sections.append(
-        f"Written by the platform.ai agent `{usages[0].agent}`, {_mark(budget.run_id)}. "
-        "A person has to review it."
+        f"Written by the platform.ai agent `{author}`, {_mark(budget.run_id)}. A person has to review it."
     )
     return "\n\n".join(section for section in sections if section)
 

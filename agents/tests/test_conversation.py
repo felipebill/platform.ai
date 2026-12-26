@@ -3,8 +3,10 @@
 The tests with Postgres need TEST_DATABASE_URL, an empty database. The CI sets it.
 """
 
+import json
 import re
 import uuid
+from contextlib import nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
@@ -229,3 +231,64 @@ def test_prints_the_conversation(gateway, saved, capsys, monkeypatch):  # noqa: 
     monkeypatch.setattr("sys.argv", ["platform-agent", "log", "12-nothing"])
     with pytest.raises(SystemExit, match="there is no conversation of run 12-nothing"):
         cli.main()
+
+
+def test_log_tool_headlines_and_short_mode(monkeypatch, capsys, tmp_path):
+    run_id = "12-log"
+    store = FakeEvents()
+    recorder = Recorder(store, run_id, "me/app")
+    recorder.add("message", {"text": "Read these files."}, step="code", agent="coder")
+    for call_id, name, args in (
+        ("first", "get_file_contents", {"path": "README.md"}),
+        ("second", "get_file_contents", {"path": "docs/line\nbreak.md"}),
+        ("third", "get_repository_tree", {}),
+        ("fourth", "get_file_contents", {"path": r"docs/line\nbreak.md"}),
+    ):
+        recorder.add("tool_call", {"id": call_id, "name": name, "args": args}, step="code", agent="coder")
+    for call_id, name in (
+        ("fourth", "get_file_contents"),
+        ("third", "get_repository_tree"),
+        ("second", "get_file_contents"),
+        ("first", "get_file_contents"),
+    ):
+        recorder.add(
+            "tool_result", {"id": call_id, "name": name, "text": "the result"}, step="code", agent="coder"
+        )
+    recorder.add(
+        "tool_result",
+        {"id": "first", "name": "get_file_contents", "text": "no matching call in this step"},
+        step="review",
+        agent="reviewer",
+    )
+    events = store.events(run_id)
+    expected = [
+        "message (code, coder)",
+        "tool_call (code, coder): get_file_contents README.md",
+        r"tool_call (code, coder): get_file_contents docs/line\nbreak.md",
+        "tool_call (code, coder): get_repository_tree",
+        r"tool_call (code, coder): get_file_contents docs/line\\nbreak.md",
+        r"tool_result (code, coder): get_file_contents docs/line\\nbreak.md",
+        "tool_result (code, coder): get_repository_tree",
+        r"tool_result (code, coder): get_file_contents docs/line\nbreak.md",
+        "tool_result (code, coder): get_file_contents README.md",
+        "tool_result (review, reviewer): get_file_contents",
+    ]
+    headlines = [
+        f"#{number} {item.created_at.astimezone():%Y-%m-%d %H:%M:%S} {suffix}"
+        for number, (item, suffix) in enumerate(zip(events, expected, strict=True), 1)
+    ]
+    monkeypatch.setattr(cli, "ENV_FILE", tmp_path / ".env")
+    monkeypatch.setenv("PLATFORM_DATABASE_URL", "unused")
+    monkeypatch.setattr(cli, "open_conversations", lambda url: nullcontext(store))
+    argv = ["platform-agent", "log", run_id]
+
+    monkeypatch.setattr("sys.argv", [*argv, "--short"])
+    cli.main()
+    assert capsys.readouterr().out.splitlines() == headlines
+
+    monkeypatch.setattr("sys.argv", argv)
+    cli.main()
+    assert capsys.readouterr().out == "".join(
+        f"{headline}\n{json.dumps(item.content, indent=2, ensure_ascii=False)}\n\n"
+        for headline, item in zip(headlines, events, strict=True)
+    )

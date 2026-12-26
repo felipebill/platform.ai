@@ -128,6 +128,12 @@ Everything that an agent received and answered is recorded in Postgres, also in 
 platform-agent log 12-1f3a9c07
 ```
 
+The default prints a headline and the JSON content of each event. For a summary, use `--short` to print one headline per event. In both modes, tool calls and results show the tool name and file path when available.
+
+```bash
+platform-agent log RUN --short
+```
+
 - **Each event is one row** of the table `conversation_events`, with the run, its position in the run, the step, the agent, the repository, the tokens, the cost and the time. The database refuses to change a row.
 - **Keys and tokens are replaced by `[hidden]`** before they are saved: the ones of the run, and any other with a known format, such as `sk-…`, `ghp_…` or a private key. A secret with another format is not recognized, so never put one in an issue or in a file.
 - **If an event cannot be saved, the run stops**, so a conversation never has a gap that nobody noticed.

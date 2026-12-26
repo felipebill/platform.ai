@@ -9,6 +9,7 @@ from dataclasses import asdict
 from typing import Any, TypedDict
 
 from .coder import Proposal, check_proposal, check_write_limits, diff, task_for
+from .conversation import AgentRecorder, Recorder
 from .errors import AgentError, Refused, ServiceError
 from .formatting import SETTINGS_FILE, PythonFormatter
 from .github import Comment, File, Issue, PullRequest, Repository
@@ -77,6 +78,7 @@ class Steps:
         agent: Agent,
         gateway: Gateway,
         budget: RunBudget,
+        recorder: Recorder,
         *,
         reviewer: Agent,
         planner: Agent,
@@ -90,6 +92,7 @@ class Steps:
         self.comments = comments
         self.gateway = gateway
         self.budget = budget
+        self.recorder = recorder
 
     def read(self, state: RunState) -> RunState:
         """Read the issue and its open pull request, and refuse what the owner did not approve."""
@@ -134,6 +137,7 @@ class Steps:
             ),
             gateway=self.gateway,
             budget=self.budget,
+            record=AgentRecorder(self.recorder, "plan", self.planner.name),
         )
         _print_usage(usage)
         plan = answer.model_dump()
@@ -170,6 +174,14 @@ class Steps:
         if decision is None:
             return None
         print(f"The plan was {'approved' if decision.approved else 'rejected'}: {decision.url}", flush=True)
+        answer = {"approved": decision.approved, "text": decision.text, "url": decision.url}
+        self.recorder.add(
+            "decision",
+            {"author": self.repository.owner, "plan": plan["code"], **answer},
+            step="approve",
+            # This step runs again if the process stops before the checkpoint.
+            same_as=f"decision/{plan['code']}/{decision}",
+        )
         plan = {**plan, "answer": decision.text, "url": decision.url}
         return {"plans": [*state["plans"][:-1], plan], "approved": decision.approved}
 
@@ -200,6 +212,7 @@ class Steps:
                 check=lambda answer: self._apply_guardrails(answer, state, tools.contents, formatter),
                 gateway=self.gateway,
                 budget=self.budget,
+                record=AgentRecorder(self.recorder, "code", self.agent.name),
             )
         except (Refused, ServiceError):
             raise
@@ -279,6 +292,7 @@ class Steps:
                 check=check_review,
                 gateway=self.gateway,
                 budget=self.budget,
+                record=AgentRecorder(self.recorder, "review", self.reviewer.name),
             )
         except (Refused, ServiceError):
             raise

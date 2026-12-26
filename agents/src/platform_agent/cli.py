@@ -1,12 +1,15 @@
 """Command line of the agent: platform-agent run --issue N"""
 
 import argparse
+import json
 import os
+import re
 import sys
 from pathlib import Path
 
 from dotenv import dotenv_values
 
+from .conversation import Event, EventStore, Recorder, open_conversations
 from .definitions import load_named_agent
 from .errors import AgentError, Refused
 from .github import Repository
@@ -32,6 +35,7 @@ REVIEWER = "reviewer"
 PLANNER = "planner"
 DEFAULT_REPO = "felipebill/platform.ai"
 DEFAULT_BASE_URL = "http://127.0.0.1:4000"
+DEFAULT_CONVERSATION_DAYS = "90"
 
 
 def main() -> None:
@@ -45,6 +49,9 @@ def main() -> None:
     run_parser.add_argument("--dry-run", action="store_true", help="write nothing to GitHub")
     continue_parser = commands.add_parser("continue", help="continue a run that stopped or waits for you")
     continue_parser.add_argument("run", help="id of the run, printed when it started")
+    log_parser = commands.add_parser("log", help="print the conversation of a run")
+    log_parser.add_argument("run", help="id of the run")
+    commands.add_parser("clean", help="delete the conversations older than PLATFORM_CONVERSATION_DAYS")
     commands.add_parser("graph", help="print the workflow as Mermaid")
     args = parser.parse_args()
 
@@ -58,6 +65,10 @@ def main() -> None:
         env = {**dotenv_values(ENV_FILE), **os.environ}
         if args.command == "continue":
             continue_run(env, args.run)
+        elif args.command == "log":
+            print_conversation(env, args.run)
+        elif args.command == "clean":
+            clean(env)
         else:
             run(
                 env,
@@ -95,25 +106,58 @@ def run(
     # First, because a wrong name must not need a database.
     load_named_agent(DEFINITIONS_DIR, agent_name)
     database_url = _require(env, "PLATFORM_DATABASE_URL")
-    with open_checkpoints(database_url) as checkpoints, open_model_calls(database_url) as calls:
-        steps = _steps(env, state, RunBudget(calls, run_id))
+    with (
+        open_checkpoints(database_url) as checkpoints,
+        open_model_calls(database_url) as calls,
+        open_conversations(database_url) as events,
+    ):
+        steps = _steps(env, state, RunBudget(calls, run_id), events)
         print(f"Run {run_id}. If it stops: platform-agent continue {run_id}", flush=True)
         _run_and_explain(env, steps, checkpoints, run_id, state)
 
 
 def continue_run(env: dict[str, str | None], run_id: str) -> None:
     database_url = _require(env, "PLATFORM_DATABASE_URL")
-    with open_checkpoints(database_url) as checkpoints, open_model_calls(database_url) as calls:
+    with (
+        open_checkpoints(database_url) as checkpoints,
+        open_model_calls(database_url) as calls,
+        open_conversations(database_url) as events,
+    ):
         state = saved_state(checkpoints, run_id)
         if state.get("version") != STATE_VERSION:
             raise AgentError(f"run {run_id} is from another version, which cannot be continued")
-        steps = _steps(env, state, RunBudget(calls, run_id))
+        steps = _steps(env, state, RunBudget(calls, run_id), events)
         step = next_step(steps, checkpoints, run_id)
         if step is None:
             print(f"Run {run_id} already finished.")
             return
         print(f"Continuing run {run_id} from the step '{step}'", flush=True)
         _run_and_explain(env, steps, checkpoints, run_id)
+
+
+def print_conversation(env: dict[str, str | None], run_id: str) -> None:
+    with open_conversations(_require(env, "PLATFORM_DATABASE_URL")) as conversations:
+        events = conversations.events(run_id)
+    if not events:
+        raise AgentError(f"there is no conversation of run {run_id}")
+    for number, event in enumerate(events, 1):
+        print(f"{_headline(number, event)}\n{json.dumps(event.content, indent=2, ensure_ascii=False)}\n")
+
+
+def _headline(number: int, event: Event) -> str:
+    who = f"{event.step}, {event.agent}" if event.agent else event.step
+    spent = f", {event.tokens} tokens" if event.tokens else ""
+    spent += f", US$ {event.cost:.4f}" if event.cost is not None else ""
+    return f"#{number} {event.created_at.astimezone():%Y-%m-%d %H:%M:%S} {event.kind} ({who}{spent})"
+
+
+def clean(env: dict[str, str | None]) -> None:
+    days = env.get("PLATFORM_CONVERSATION_DAYS") or DEFAULT_CONVERSATION_DAYS
+    if not re.fullmatch(r"[1-9]\d{0,4}", days):
+        raise AgentError(f"PLATFORM_CONVERSATION_DAYS must be a number of days from 1 to 99999, not {days!r}")
+    with open_conversations(_require(env, "PLATFORM_DATABASE_URL")) as conversations:
+        deleted = conversations.delete_older(int(days))
+    print(f"Deleted the conversations of {deleted} runs without activity in the last {days} days.")
 
 
 def _run_and_explain(
@@ -128,15 +172,25 @@ def _run_and_explain(
         # A run that ended without an error and has a next step waits for a person.
         if next_step(steps, checkpoints, run_id):
             print(f"Waiting for your answer on the issue. After it: platform-agent continue {run_id}")
-    except Refused:
+    except Refused as error:
+        _record_error(steps, checkpoints, run_id, error)
         # The owner did not approve this issue, or took the approval back. Nothing is written there.
         raise
     except AgentError as error:
+        _record_error(steps, checkpoints, run_id, error)
         try:
             _comment_failure(env, steps, checkpoints, run_id, error)
         except AgentError as problem:
             print(f"Warning: the reason was not commented on the issue: {problem}")
         raise
+
+
+def _record_error(steps: Steps, checkpoints: BaseCheckpointSaver, run_id: str, error: AgentError) -> None:
+    try:
+        steps.recorder.error(error, step=next_step(steps, checkpoints, run_id) or "publish")
+    except AgentError as problem:
+        # The run already stopped, and its own error is the one to show.
+        print(f"Warning: the error is not in the conversation: {problem}")
 
 
 def _comment_failure(
@@ -154,24 +208,29 @@ def _comment_failure(
     text = failure_comment(error, run_id=run_id, step=step, calls=steps.budget.calls, cost=steps.budget.cost)
     # The token of the run cannot write to issues, and this one can do nothing else.
     token = installation_token(env, state["repo"], permissions=COMMENT_PERMISSIONS)
+    steps.recorder.hide(token)
     _repository(env, state["repo"], token).comment(state["number"], text)
     print(f"The reason was commented on issue #{state['number']}.")
 
 
-def _steps(env: dict[str, str | None], state: RunState, budget: RunBudget) -> Steps:
+def _steps(env: dict[str, str | None], state: RunState, budget: RunBudget, events: EventStore) -> Steps:
     """What a run needs and is never saved, so it is created again to continue."""
     agent = load_named_agent(DEFINITIONS_DIR, state["agent"])
     gateway = Gateway(_base_url(env), _require(env, "LITELLM_API_KEY"))
     repo = state["repo"]
+    secrets = (gateway.key, _require(env, "PLATFORM_DATABASE_URL"))
+    recorder = Recorder(events, state["run_id"], repo, secrets)
     comments = None
     if state["plan_first"] and not state["dry_run"]:
         # Now, because an App without this permission must stop the run before it pays for the plan.
-        comments = _repository(env, repo, installation_token(env, repo, permissions=COMMENT_PERMISSIONS))
+        token = recorder.hide(installation_token(env, repo, permissions=COMMENT_PERMISSIONS))
+        comments = _repository(env, repo, token)
     return Steps(
-        _repository(env, repo, installation_token(env, repo)),
+        _repository(env, repo, recorder.hide(installation_token(env, repo))),
         agent,
         gateway,
         budget,
+        recorder,
         reviewer=load_named_agent(DEFINITIONS_DIR, REVIEWER),
         planner=load_named_agent(DEFINITIONS_DIR, PLANNER),
         comments=comments,

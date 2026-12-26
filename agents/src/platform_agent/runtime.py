@@ -18,6 +18,7 @@ from langchain_openai import ChatOpenAI
 from langsmith import tracing_context
 from pydantic import BaseModel, ConfigDict
 
+from .conversation import AgentRecorder
 from .errors import AgentError, NoBudgetError, ServiceError, TemporaryError, is_temporary
 from .guardrails import (
     MAX_ATTEMPTS,
@@ -88,8 +89,26 @@ def run_agent(
     check: Callable[[AnswerType], None],
     gateway: Gateway,
     budget: RunBudget,
+    record: AgentRecorder,
 ) -> tuple[AnswerType, Usage]:
     """Return an answer that passes `check`, giving the model a few attempts to fix it."""
+    try:
+        return _run(agent, task, tools, answer, check, gateway, budget, record)
+    except AgentError as error:
+        record.error(error)
+        raise
+
+
+def _run(
+    agent: Agent,
+    task: str,
+    tools: Mapping[str, Callable[..., str]],
+    answer: type[AnswerType],
+    check: Callable[[AnswerType], None],
+    gateway: Gateway,
+    budget: RunBudget,
+    record: AgentRecorder,
+) -> tuple[AnswerType, Usage]:
     check_tools(agent.tools)
     max_attempts = int(agent.limits.get("max_attempts", MAX_ATTEMPTS))
     max_output_tokens = int(agent.limits.get("max_output_tokens", MAX_OUTPUT_TOKENS))
@@ -118,6 +137,8 @@ def run_agent(
             _Limits(usage, agent.limits, budget),
             ModelRetryMiddleware(max_retries=CALL_RETRIES, retry_on=(TemporaryError,), on_failure="error"),
             ToolRetryMiddleware(max_retries=CALL_RETRIES, retry_on=(TemporaryError,), on_failure="error"),
+            # After the retries, so that each attempt is there.
+            _Conversation(record),
             _ModelErrors(),
         ],
         # The run saves the answer. The limits count in memory, so the agent cannot stop halfway (ADR 0004).
@@ -192,12 +213,71 @@ class _Limits(AgentMiddleware):
     def _add(self, message) -> None:
         headers = message.response_metadata.get("headers", {})
         self.usage.model = headers.get("x-litellm-model-name", self.usage.model)
-        cost = headers.get("x-litellm-response-cost")
+        tokens, cost = _spent(message)
         known = cost is not None and self.usage.cost is not None
-        self.usage.cost = self.usage.cost + float(cost) if known else None
-        tokens = (message.usage_metadata or {}).get("total_tokens", 0)
+        self.usage.cost = self.usage.cost + cost if known else None
         self.usage.tokens += tokens
-        self.budget.add(self.usage.agent, self.usage.model, tokens, float(cost) if cost is not None else None)
+        self.budget.add(self.usage.agent, self.usage.model, tokens, cost)
+
+
+class _Conversation(AgentMiddleware):
+    """Record what the model and the tools receive and answer.
+
+    The model receives the whole conversation in each call, so only what is new in it is recorded.
+    Its own answers and the results of the tools are recorded when they happen.
+    """
+
+    def __init__(self, record: AgentRecorder) -> None:
+        super().__init__()
+        self.record = record
+        self.sent = 0
+
+    def wrap_model_call(self, request, handler):
+        if not self.sent and request.system_message:
+            self.record.add("message", {"role": "system", "text": request.system_message.text})
+        written = [message.text for message in request.messages if message.type == "human"]
+        for text in written[self.sent :]:
+            self.record.add("message", {"role": "user", "text": text})
+        self.sent = len(written)
+        try:
+            response = handler(request)
+        except StructuredOutputValidationError as error:
+            self._add(error.ai_message)
+            raise
+        except AgentError as error:
+            self.record.error(error)
+            raise
+        self._add(response.result[0])
+        return response
+
+    def wrap_tool_call(self, request, handler):
+        call = {key: request.tool_call[key] for key in ("id", "name", "args")}
+        self.record.add("tool_call", call)
+        try:
+            result = handler(request)
+        except AgentError as error:
+            self.record.error(error)
+            raise
+        # Tools that were asked for together finish in any order.
+        self.record.add("tool_result", {"id": call["id"], "name": call["name"], "text": result.text})
+        return result
+
+    def _add(self, message) -> None:
+        content = {"role": "assistant", "text": message.text}
+        if message.tool_calls:
+            content["tool_calls"] = [
+                {key: call[key] for key in ("id", "name", "args")} for call in message.tool_calls
+            ]
+        if refusal := message.additional_kwargs.get("refusal"):
+            content["refusal"] = refusal
+        self.record.add("message", content, *_spent(message))
+
+
+def _spent(message) -> tuple[int, float | None]:
+    """The tokens and the cost of an answer. The gateway does not always know the cost."""
+    cost = message.response_metadata.get("headers", {}).get("x-litellm-response-cost")
+    tokens = (message.usage_metadata or {}).get("total_tokens", 0)
+    return tokens, float(cost) if cost is not None else None
 
 
 class _ModelErrors(AgentMiddleware):

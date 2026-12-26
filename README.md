@@ -33,7 +33,7 @@ flowchart TB
     end
 
     redis[(Redis, v0.5.0<br/>one worker per issue)]
-    postgres[(Postgres<br/>keys and spend<br/>checkpoints, v0.4.0)]
+    postgres[(Postgres<br/>keys and spend<br/>checkpoints and conversations)]
     litellm{{LiteLLM gateway<br/>keys, budget, tools}}
     openai[OpenAI<br/>models]
 
@@ -62,7 +62,7 @@ flowchart TB
 | LiteLLM | Single entry point to models and tools, with keys, budgets and cost tracking | Works |
 | OpenAI | Models, reached only by the gateway | Works |
 | Agents | Plan and write the change. Our own code checks and publishes it | Works. LangChain loop and YAML definitions in v0.3.0 |
-| Postgres | Keys and spend of the gateway. Later, checkpoints and the record of finished tasks | Works for the gateway |
+| Postgres | Keys and spend of the gateway, checkpoints and conversations of the runs. Later, the record of finished tasks | Works |
 | LangGraph | Order of the steps, state, retries and human approval | v0.4.0 |
 | Kafka | Holds the tasks until a worker is free | v0.5.0 |
 | Workers | Take tasks from the queue and run the agents, several in parallel | v0.5.0 |
@@ -119,7 +119,7 @@ flowchart TD
 
 ### From an issue to a merge
 
-The complete flow, as planned for v0.5.0. Today you start the agent with a command, and it goes from reading the issue to opening the pull request without the queue, the lock and the checkpoints.
+The complete flow, as planned for v0.5.0. Today you start the agent with a command, and it goes from reading the issue to opening the pull request without the queue and the lock.
 
 ```mermaid
 sequenceDiagram

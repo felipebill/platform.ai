@@ -2,7 +2,7 @@
 
 POC of an AI agent platform whose end goal is to **build itself**: you write an issue, an agent implements it through the platform, and you review the pull request.
 
-> **Status:** early stage. The gateway runs locally, and the seed agent turns an issue into a pull request.
+> **Status:** early stage. Everything runs locally. Agents plan, write and review a change, and turn an issue into a pull request.
 
 ## Architecture
 
@@ -28,7 +28,7 @@ flowchart TB
 
     subgraph runtime [Agents]
         worker[Workers, v0.5.0<br/>one task each]
-        langgraph[LangGraph, v0.4.0<br/>steps, retries and pauses]
+        langgraph[LangGraph<br/>steps, retries and pauses]
         agent[Agents<br/>read, write and review]
     end
 
@@ -52,7 +52,7 @@ flowchart TB
     litellm -->|MCP tools| repo
 
     classDef planned stroke-dasharray: 6 4
-    class source,kafka,worker,langgraph,redis planned
+    class source,kafka,worker,redis planned
 ```
 
 | Component | Role | Status |
@@ -61,9 +61,9 @@ flowchart TB
 | GitHub App | Gives the agent its own identity, with short-lived tokens | Works |
 | LiteLLM | Single entry point to models and tools, with keys, budgets and cost tracking | Works |
 | OpenAI | Models, reached only by the gateway | Works |
-| Agents | Plan and write the change. Our own code checks and publishes it | Works. LangChain loop and YAML definitions in v0.3.0 |
+| Agents | Plan, write and review the change. Our own code checks and publishes it | Works |
 | Postgres | Keys and spend of the gateway, checkpoints and conversations of the runs. Later, the record of finished tasks | Works |
-| LangGraph | Order of the steps, state, retries and human approval | v0.4.0 |
+| LangGraph | Order of the steps, state, retries and human approval | Works |
 | Kafka | Holds the tasks until a worker is free | v0.5.0 |
 | Workers | Take tasks from the queue and run the agents, several in parallel | v0.5.0 |
 | Redis | Lock that keeps two workers away from the same issue | v0.5.0 |
@@ -177,7 +177,7 @@ sequenceDiagram
 | [v0.1.0](https://github.com/felipebill/platform.ai/milestone/1) | Gateway with OpenAI and GitHub MCP | Human, with Claude Code |
 | [v0.2.0](https://github.com/felipebill/platform.ai/milestone/2) | Seed agent: reads an issue and opens a PR | Human, with Claude Code |
 | [v0.3.0](https://github.com/felipebill/platform.ai/milestone/3) | Agents in YAML, with a loop and answers to the review | The agent, with human help |
-| [v0.4.0](https://github.com/felipebill/platform.ai/milestone/4) | Agents that work together, with LangGraph and checkpoints | The agent, with human help |
+| [v0.4.0](https://github.com/felipebill/platform.ai/milestone/4) | Agents that work together, with LangGraph and checkpoints | Human, with Claude Code, and the agent |
 | [v0.5.0](https://github.com/felipebill/platform.ai/milestone/5) | Runs started by events, with Kafka, Redis and parallel workers | The agent, with human help |
 | [v0.6.0](https://github.com/felipebill/platform.ai/milestone/9) | Experiments that compare agents, prompts and flows on the same tasks | The agent, with human help |
 | [v0.7.0](https://github.com/felipebill/platform.ai/milestone/6) | RAG over the repository itself | The agent, with human help |

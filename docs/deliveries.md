@@ -9,11 +9,29 @@ You write an issue, and an agent reads it and opens a pull request with the prop
 | [#29](https://github.com/felipebill/platform.ai/issues/29) | [#62](https://github.com/felipebill/platform.ai/pull/62) | Reader of the YAML definitions | 1 | US$ 0.1002 | None |
 | [#30](https://github.com/felipebill/platform.ai/issues/30) | [#63](https://github.com/felipebill/platform.ai/pull/63) | Coding agent moved to YAML | 2 | US$ 0.4960 | Asked for missing tests and a lint correction, and corrected one wrong test |
 | [#32](https://github.com/felipebill/platform.ai/issues/32) | [#78](https://github.com/felipebill/platform.ai/pull/78) | The `docs-writer` agent | 2 | US$ 0.1753 | Asked for two corrections in the review |
+| [#79](https://github.com/felipebill/platform.ai/issues/79) | [#80](https://github.com/felipebill/platform.ai/pull/80) | This page, by `docs-writer` | 2 | US$ 0.0689 | Asked to undo a change that the issue did not ask for |
+| [#39](https://github.com/felipebill/platform.ai/issues/39) | [#93](https://github.com/felipebill/platform.ai/pull/93) | The `reviewer` agent | 2 | US$ 0.1425 | Pointed out a line that was too long, and asked for higher limits |
+| [#64](https://github.com/felipebill/platform.ai/issues/64) | [#106](https://github.com/felipebill/platform.ai/pull/106) | Diagram of the graph, drawn from the code | 1 | US$ 0.1620 | Continued the run after a lost connection |
+| [#112](https://github.com/felipebill/platform.ai/issues/112) | [#113](https://github.com/felipebill/platform.ai/pull/113) | Tool and file in each line of the log | 1 | US$ 0.4778 | Approved the plan |
 
-Total: 5 deliveries, 8 runs and US$ 1.00.
+Total: 9 deliveries, 14 runs and US$ 1.85.
+
+## The first delivery made by more than one agent
+
+Since v0.4.0, another agent reviews each change before the pull request is opened. [#113](https://github.com/felipebill/platform.ai/pull/113) was the first one, and it also started with a plan:
+
+| Step | Agent | Cost | Result |
+|---|---|---|---|
+| Plan | `planner` | US$ 0.0802 | Approved by a person on the issue |
+| Change | `coder` | US$ 0.1388 | 3 files |
+| Review 1 | `reviewer` | US$ 0.0948 | Two different paths could look the same in the log |
+| Correction | `coder` | US$ 0.0753 | Corrected, with a test |
+| Review 2 | `reviewer` | US$ 0.0887 | Approved |
+
+The person asked for no change in the pull request. The two reviews were 38% of the cost.
 
 ## What the agent still needs from a person
 
-- Point out formatting errors found by CI.
-- Ask for missing tests and lint corrections, and fix incorrect tests.
-- Ask for corrections during review.
+- Run the tests. No agent can do it, so a wrong test is only found by the CI.
+- Approve the plan of a larger change, and review and merge every pull request.
+- Ask for corrections that neither agent noticed.

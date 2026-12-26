@@ -120,6 +120,19 @@ The id is in the first line that `run` prints. The finished steps do not run aga
 
 What is saved is the issue, the reviews, the files that the agent read, the change and the cost. Tokens and keys are never saved, and continuing a run creates a new token.
 
+### Keep two runs away from the same issue
+
+Two runs on the same issue would pay twice and could write over each other. With Redis, the second one stops at once and says why.
+
+1. Start Redis, with the [profile `events`](../gateway/README.md#kafka-and-redis) of the gateway.
+2. Set `PLATFORM_REDIS_URL=redis://127.0.0.1:6380` in `agents/.env`.
+
+- **The lock ends by itself.** A run renews it every 20 seconds, and it lasts 60 seconds. So after a run is killed, wait up to a minute to continue it.
+- **It is checked before each write to GitHub.** A run that lost the lock stops without writing, also without a comment, because another run may be working on the issue. You can continue it later.
+- **It is optional.** Without `PLATFORM_REDIS_URL` there is no lock, and a dry run never needs it.
+
+The workers of v0.5.0 will also record each request and its attempts in the table `requests` of Postgres. [ADR 0005](../docs/adr/0005-events-with-kafka-redis-and-postgres.md) explains why a lock is not enough.
+
 ### See what the agents did
 
 Everything that an agent received and answered is recorded in Postgres, also in a dry run or in a run that failed: messages, tool calls and their results, errors, and your answer to a plan.
@@ -228,5 +241,5 @@ The agent can change the rest of its own code, including the code that calls the
 
 | Command, from `agents/` | What it does |
 |---|---|
-| `pytest` | Runs the tests, without network access. The ones that need Postgres are skipped, and run in the CI |
+| `pytest` | Runs the tests, without network access. The ones that need Postgres or Redis are skipped, and run in the CI |
 | `ruff check .. && ruff format ..` | Checks and formats all the Python code |

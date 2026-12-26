@@ -1,8 +1,16 @@
-"""The structured answer from the reviewer agent."""
+"""The reviewer agent: what it is told, what it answers and how the answer is checked."""
+
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 from pydantic import Field, model_validator
 
+from .errors import AgentError
+from .github import Comment, Issue
+from .guardrails import check_text
 from .runtime import Answer
+
+MAX_PROBLEMS = 20
 
 
 class Problem(Answer):
@@ -21,3 +29,44 @@ class Review(Answer):
         if self.approved == bool(self.problems):
             raise ValueError("an approved review must have no problems, and a rejected review must list them")
         return self
+
+
+def review_task(
+    issue: Issue,
+    *,
+    title: str,
+    summary: str,
+    changes: str,
+    is_update: bool,
+    review: Sequence[Comment] = (),
+    rounds: Sequence[Mapping[str, Any]] = (),
+) -> str:
+    """`review` is from the person, and `rounds` are the reviews that this agent already did."""
+    task = f"is_update: {str(is_update).lower()}\n\n{issue.as_prompt()}"
+    if review:
+        comments = "\n".join(comment.as_prompt() for comment in review)
+        task += f"\n\n<review>\n{comments}\n</review>"
+    task += f"\n\n<changes>\n{title}\n\n{summary}\n\n{changes}\n</changes>"
+    if rounds:
+        # Without it, the reviewer could ask to undo what it asked for before.
+        last = rounds[-1]
+        task += (
+            f"\n\n<previous_review>\n{list_problems(last['problems'])}\n</previous_review>"
+            f"\n\n<answer>\n{last['answer']}\n</answer>"
+        )
+    return task
+
+
+def check_review(review: Review) -> None:
+    """The problems go to the pull request, so they follow the rules of its text."""
+    if len(review.problems) > MAX_PROBLEMS:
+        raise AgentError(f"{len(review.problems)} problems were listed, and the limit is {MAX_PROBLEMS}")
+    check_text(*(text for problem in review.problems for text in (problem.file, problem.reason)))
+
+
+def list_problems(problems: Sequence[Mapping[str, str]]) -> str:
+    """One line for each, so that a problem cannot add a heading or another section."""
+    return "\n".join(
+        f"- `{' '.join(problem['file'].replace('`', '').split())}`: {' '.join(problem['reason'].split())}"
+        for problem in problems
+    )

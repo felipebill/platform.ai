@@ -1,11 +1,13 @@
 """Turn the changes into a pull request, or update the one that is already open."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from typing import Any
 
-from .coder import Proposal
 from .errors import AgentError
 from .github import Comment, File, Issue, PullRequest, Repository
+from .reviewer import list_problems
 from .runtime import Usage
+from .spending import RunBudget
 
 BASE_BRANCH = "main"
 LABEL = "agent-authored"
@@ -18,25 +20,32 @@ def branch_prefix(issue: Issue) -> str:
 def publish(
     repository: Repository,
     issue: Issue,
-    proposal: Proposal,
+    title: str,
+    text: str,
     after: dict[str, str],
-    usage: Usage,
     *,
     run_id: str,
     seen: dict[str, File],
     current: PullRequest | None,
-    review: Sequence[Comment] = (),
 ) -> PullRequest:
     """Publish the files in `after`. `seen` and `current` are what the run was based on.
 
     This can run again after a failure at any point. So each write first checks if the run
     already did it, and the result is one branch, one commit and one pull request.
     """
-    message = f"{proposal.title}\n\nRefs #{issue.number}"
+    message = f"{title}\n\nRefs #{issue.number}"
     latest = repository.open_pull_request(branch_prefix(issue))
     if current:
-        text = f"## Update\n\n{describe(proposal, usage, run_id, review)}"
-        return _update(repository, message, text, after, run_id, seen=seen, current=current, latest=latest)
+        return _update(
+            repository,
+            message,
+            f"## Update\n\n{text}",
+            after,
+            run_id,
+            seen=seen,
+            current=current,
+            latest=latest,
+        )
 
     # The id of the run starts with the number of the issue.
     branch = f"agent/issue-{run_id}"
@@ -50,8 +59,8 @@ def publish(
     is_new = repository.create_branch(branch)
     if is_new or not repository.has_files(branch, after):
         repository.commit_files(branch, message, after)
-    body = f"Closes #{issue.number}.\n\n{describe(proposal, usage, run_id)}"
-    return repository.create_pull_request(branch, BASE_BRANCH, proposal.title, body)
+    body = f"Closes #{issue.number}.\n\n{text}"
+    return repository.create_pull_request(branch, BASE_BRANCH, title, body)
 
 
 def _update(
@@ -100,15 +109,55 @@ def _mark(run_id: str) -> str:
     return f"run `{run_id}`"
 
 
-def describe(proposal: Proposal, usage: Usage, run_id: str, review: Sequence[Comment] = ()) -> str:
-    changes = "\n".join(f"- `{change.path}`: {change.reason}" for change in proposal.changes)
-    author = f" `{usage.agent}`" if usage.agent else ""
-    # Links instead of the text, which could mention a user or close an issue.
-    answered = "\n".join(f"- [{comment.place}]({comment.url})" for comment in review)
-    answered = f"### Review comments given to the agent\n\n{answered}\n\n" if review else ""
-    return (
-        f"{proposal.summary}\n\n{answered}### Files\n\n{changes}\n\n### Run\n\n"
-        "| Model | Calls | Tokens | Cost |\n|---|---|---|---|\n"
-        f"| {usage.model} | {usage.calls} | {usage.tokens:,} | {usage.cost_text} |\n\n"
-        f"Written by the platform.ai agent{author}, {_mark(run_id)}. A person has to review it."
+def describe(
+    proposal: Mapping[str, Any],
+    usages: Sequence[Usage],
+    budget: RunBudget,
+    *,
+    review: Sequence[Comment] = (),
+    rounds: Sequence[Mapping[str, Any]] = (),
+) -> str:
+    """The text of the pull request. `review` is from the person, and `rounds` from the other agent."""
+    sections = [proposal["summary"], _describe_rounds(rounds)]
+    if review:
+        # Links instead of the text, which could mention a user or close an issue.
+        links = "\n".join(f"- [{comment.place}]({comment.url})" for comment in review)
+        sections.append(f"### Review comments given to the agent\n\n{links}")
+    changes = "\n".join(f"- `{change['path']}`: {change['reason']}" for change in proposal["changes"])
+    sections.append(f"### Files\n\n{changes}")
+    sections.append(f"### Run\n\n{_describe_usages(usages, budget)}")
+    sections.append(
+        f"Written by the platform.ai agent `{usages[0].agent}`, {_mark(budget.run_id)}. "
+        "A person has to review it."
     )
+    return "\n\n".join(section for section in sections if section)
+
+
+def _describe_rounds(rounds: Sequence[Mapping[str, Any]]) -> str:
+    if not rounds:
+        return ""
+    lines = []
+    last = rounds[-1]
+    if last["problems"]:
+        lines.append(f"**Problems that are still open:**\n\n{list_problems(last['problems'])}")
+        if last["answer"]:
+            lines.append(f"**Answer of the coder:** {last['answer']}")
+    elif last["failure"]:
+        lines.append(f"**The last review did not finish:** {last['failure']}")
+    else:
+        lines.append(f"Approved in round {len(rounds)}.")
+    for number, round_ in enumerate(rounds[:-1], 1):
+        lines.append(f"**Problems of round {number}:**\n\n{list_problems(round_['problems'])}")
+        lines.append(f"**Answer of the coder:** {round_['answer']}")
+    return "### Review by another agent\n\n" + "\n\n".join(lines)
+
+
+def _describe_usages(usages: Sequence[Usage], budget: RunBudget) -> str:
+    rows = ["| Agent | Model | Calls | Tokens | Cost |", "|---|---|---|---|---|"]
+    rows += [
+        f"| {usage.agent} | {usage.model} | {usage.calls} | {usage.tokens:,} | {usage.cost_text} |"
+        for usage in usages
+    ]
+    # Also what failed and was tried again.
+    rows.append(f"| **Whole run** | | {budget.calls} | | US$ {budget.cost:.4f} |")
+    return "\n".join(rows)

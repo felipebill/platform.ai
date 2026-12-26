@@ -93,13 +93,18 @@ def task_for(
     *,
     is_update: bool,
     review: Sequence[Comment] = (),
+    problems: str = "",
+    changes: str = "",
     limits: Mapping[str, int | float] | None = None,
 ) -> str:
+    """`problems` are the ones that another agent found in `changes`, which this run already made."""
     max_changes = (limits or {}).get("max_changes", MAX_CHANGES)
     task = f"max_changes: {max_changes}\nis_update: {str(is_update).lower()}\n\n{issue.as_prompt()}"
     if review:
         comments = "\n".join(comment.as_prompt() for comment in review)
         task += f"\n\n<review>\n{comments}\n</review>"
+    if problems:
+        task += f"\n\n<changes>\n{changes}\n</changes>\n\n<problems>\n{problems}\n</problems>"
     return task
 
 
@@ -131,12 +136,12 @@ def check_proposal(
     after = proposal.contents(read, formatter)
     check_contents(after)
     if limits:
-        _check_write_limits(after, limits)
+        check_write_limits(after, limits)
     if unchanged := [path for path in after if after[path] == read.get(path)]:
         raise AgentError(f"{', '.join(unchanged)} has no change")
 
 
-def _check_write_limits(contents: dict[str, str], limits: Mapping[str, int | float]) -> None:
+def check_write_limits(contents: dict[str, str], limits: Mapping[str, int | float]) -> None:
     max_changes = limits.get("max_changes")
     if max_changes is not None and len(contents) > max_changes:
         raise AgentError(f"{len(contents)} files are changed, and the limit is {max_changes}")

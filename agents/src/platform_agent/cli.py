@@ -24,10 +24,11 @@ from .mcp import McpClient
 from .reporting import failure_comment
 from .runtime import Gateway
 from .spending import RunBudget, open_model_calls
-from .steps import RunState, Steps
+from .steps import STATE_VERSION, RunState, Steps
 
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 DEFINITIONS_DIR = Path(__file__).resolve().parents[2] / "definitions"
+REVIEWER = "reviewer"
 DEFAULT_REPO = "felipebill/platform.ai"
 DEFAULT_BASE_URL = "http://127.0.0.1:4000"
 
@@ -68,6 +69,7 @@ def run(
 ) -> None:
     run_id = new_run_id(number)
     state: RunState = {
+        "version": STATE_VERSION,
         "run_id": run_id,
         "repo": repo,
         "agent": agent_name,
@@ -87,8 +89,8 @@ def continue_run(env: dict[str, str | None], run_id: str) -> None:
     database_url = _require(env, "PLATFORM_DATABASE_URL")
     with open_checkpoints(database_url) as checkpoints, open_model_calls(database_url) as calls:
         state = saved_state(checkpoints, run_id)
-        if "run_id" not in state:
-            raise AgentError(f"run {run_id} is from an older version, which cannot be continued")
+        if state.get("version") != STATE_VERSION:
+            raise AgentError(f"run {run_id} is from another version, which cannot be continued")
         steps = _steps(env, state, RunBudget(calls, run_id))
         step = next_step(steps, checkpoints, run_id)
         if step is None:
@@ -140,9 +142,10 @@ def _comment_failure(
 def _steps(env: dict[str, str | None], state: RunState, budget: RunBudget) -> Steps:
     """What a run needs and is never saved, so it is created again to continue."""
     agent = load_named_agent(DEFINITIONS_DIR, state["agent"])
+    reviewer = load_named_agent(DEFINITIONS_DIR, REVIEWER)
     gateway = Gateway(_base_url(env), _require(env, "LITELLM_API_KEY"))
     repo = state["repo"]
-    return Steps(_repository(env, repo, installation_token(env, repo)), agent, gateway, budget)
+    return Steps(_repository(env, repo, installation_token(env, repo)), agent, reviewer, gateway, budget)
 
 
 def _repository(env: dict[str, str | None], repo: str, token: str) -> Repository:

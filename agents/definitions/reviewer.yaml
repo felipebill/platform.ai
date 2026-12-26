@@ -6,7 +6,7 @@ tools: [get_repository_tree, get_file_contents]
 limits:
   max_attempts: 2
   max_model_calls: 8
-  max_tool_calls: 12
+  max_tool_calls: 24
   max_cost: 0.25
   max_output_tokens: 12000
   max_changes: 0

@@ -16,7 +16,9 @@ AGENT_LABEL = "agent"
 
 # Limits of a run with all its attempts, also after `platform-agent continue`.
 MAX_RUN_COST = 2.00  # US$
-MAX_RUN_MODEL_CALLS = 40
+MAX_RUN_MODEL_CALLS = 60
+# How many times a run can review its change. After the last one, it is published as it is.
+MAX_REVIEWS = 3
 
 # Limits each time an agent works.
 MAX_MODEL_CALLS = 20

@@ -158,12 +158,12 @@ def test_the_user_of_the_agents_cannot_open_another_database():
             psycopg.connect(DATABASE_URL, dbname=name)
 
 
-def test_a_run_of_an_older_version_is_explained(gateway, capsys, monkeypatch):  # noqa: F811
+def test_a_run_of_another_version_is_explained(gateway, capsys, monkeypatch):  # noqa: F811
     gateway.failing_tool = "create_branch"
     run_id = stop(capsys, "GitHub is down")
     saved_state = cli.saved_state
     monkeypatch.setattr(
-        cli, "saved_state", lambda *args: {k: v for k, v in saved_state(*args).items() if k != "run_id"}
+        cli, "saved_state", lambda *args: {k: v for k, v in saved_state(*args).items() if k != "version"}
     )
-    with pytest.raises(SystemExit, match="is from an older version"):
+    with pytest.raises(SystemExit, match="is from another version"):
         continue_run(monkeypatch, run_id)

@@ -224,6 +224,29 @@ The loop comes from LangChain, called only by [`runtime.py`](src/platform_agent/
 
 The agent can change the rest of its own code, including the code that calls the guardrails. That is on purpose, because the platform builds itself, and it is why every pull request needs the review of a person.
 
+## Request events and sources
+
+[`platform_agent.events`](src/platform_agent/events.py) defines the common request format from [ADR 0005](../docs/adr/0005-events-with-kafka-redis-and-postgres.md). Version 1 has seven required fields:
+
+| Field | Meaning |
+|---|---|
+| `version` | The integer `1` |
+| `source` | A stable name for the source, such as `github` |
+| `request_id` | The stable identifier of one request |
+| `task_key` | The stable identifier of the work item, shared by all requests on that item |
+| `author` | The source's identifier for the person who made the request |
+| `text` | The text of the request |
+| `agent` | The name of the agent to run, such as `coder` |
+
+All fields except `version` are strings. `RequestEvent.to_json()` returns JSON text, and `RequestEvent.from_json()` accepts JSON text or bytes. Unsupported versions and missing fields raise a validation error that names the problem.
+
+A `Source` adapter implements `read_requests()` to yield new requests that pass the source's authorization rules. A reread may yield the same request again. `reply(event, text)` sends text back to the original issue, thread, or other location. The adapter must be able to route a reply from the event even after it has been serialized and read back.
+
+- Use `make_request_id(source, scope, native_request_id)` with an immutable native ID that identifies one request within the scope. For example, use a repository's stable ID as the scope and a comment's native ID as the request ID. If native IDs overlap across request types, include the type in the native ID. Do not derive request IDs from mutable text or the time of the read.
+- Use `make_task_key(source, scope, native_task_id)` with a stable scope and the work item's native ID. For example, use the same repository ID and issue number for the original request and every follow-up on that issue. Do not use the comment ID as the task ID.
+
+The helpers keep identifier components separate even when they contain punctuation. Adapters must choose stable scopes, such as a repository or workspace ID, that distinguish places where native IDs can repeat. The module does not connect to any source or queue.
+
 ## Develop
 
 | Command, from `agents/` | What it does |

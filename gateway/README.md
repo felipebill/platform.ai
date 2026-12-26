@@ -93,7 +93,8 @@ The gateway connects to GitHub's [remote MCP server](https://github.com/github/g
 | `push_files` | Commit files to a branch |
 | `create_pull_request` | Open a pull request |
 | `update_pull_request` | Update the text of a pull request |
-| `issue_write` | Label a pull request. The token cannot write to issues |
+| `issue_write` | Label a pull request. The token of a run cannot write to issues |
+| `add_issue_comment` | Explain on the issue why a run failed, with a token that can do only that |
 
 There is no tool to merge, and the ruleset on `main` refuses direct commits, so a person always has the last word.
 

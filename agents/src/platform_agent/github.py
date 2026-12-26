@@ -181,6 +181,9 @@ class Repository:
     def update_body(self, pull_request: PullRequest, body: str) -> None:
         self._call("update_pull_request", pullNumber=pull_request.number, body=body)
 
+    def comment(self, issue_number: int, text: str) -> None:
+        self._call("add_issue_comment", issue_number=issue_number, body=text)
+
     def add_label(self, pull_request: PullRequest, label: str) -> None:
         # The tool replaces the whole list, so the existing labels are sent again.
         labels = sorted(pull_request.labels | {label})

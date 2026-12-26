@@ -13,10 +13,11 @@ from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import RetryPolicy
 from langsmith import tracing_context
 from psycopg.rows import dict_row
 
-from .errors import AgentError
+from .errors import AgentError, ServiceError, TemporaryError
 from .steps import RunState, Steps, has_something_to_publish
 
 # Who does the work of a step.
@@ -31,16 +32,30 @@ STEP_STYLES = {
 }
 
 
+def _should_retry(error: Exception) -> bool:
+    if not isinstance(error, TemporaryError):
+        return False
+    print(f"Temporary failure: {error}", flush=True)
+    return True
+
+
+# Waits 5, 15 and 45 seconds. Together they pass the one minute of most limits of requests.
+RETRY = RetryPolicy(
+    initial_interval=5, backoff_factor=3, max_attempts=4, jitter=False, retry_on=_should_retry
+)
+
+
 def build(steps: Steps | None, checkpoints: BaseCheckpointSaver | None = None) -> CompiledStateGraph:
     graph = StateGraph(RunState)
 
-    def add_step(name: str, metadata: dict[str, str]) -> None:
+    def add_step(name: str, metadata: dict[str, str], retry: RetryPolicy | None = None) -> None:
         action = getattr(steps, name) if steps is not None else _diagram_only
-        graph.add_node(name, action, metadata=metadata)
+        graph.add_node(name, action, metadata=metadata, retry_policy=retry)
 
-    add_step("read", CODE)
-    add_step("code", MODEL)
+    add_step("read", CODE, RETRY)
+    add_step("code", MODEL, RETRY)
     add_step("check", CODE)
+    # Not tried again: it may have written something before the failure.
     add_step("publish", CODE)
 
     graph.add_edge(START, "read")
@@ -103,7 +118,7 @@ def open_checkpoints(database_url: str) -> Iterator[BaseCheckpointSaver]:
             checkpoints.setup()
             yield checkpoints
     except psycopg.Error as error:
-        raise AgentError(f"cannot save the run in the database: {error}") from error
+        raise ServiceError(f"cannot save the run in the database: {error}") from error
 
 
 def new_run_id(number: int) -> str:

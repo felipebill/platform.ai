@@ -2,14 +2,22 @@
 
 import http.client
 import json
+import re
 import urllib.error
 import urllib.request
 
-from .errors import AgentError
+from .errors import ServiceError, TemporaryError, is_temporary
+
+# How the GitHub MCP server shows the answer of GitHub: "GET https://api.github.com/x: 502 Bad Gateway []".
+_STATUS = re.compile(r"https?://\S+: (\d{3})\b")
 
 
-class McpError(AgentError):
+class McpError(ServiceError):
     """The MCP server, or the gateway in front of it, refused a request."""
+
+
+class McpTemporaryError(McpError, TemporaryError):
+    """The same, but it may work in a moment."""
 
 
 class McpClient:
@@ -44,7 +52,8 @@ class McpClient:
         result = self._request("tools/call", {"name": name, "arguments": arguments})
         text = "\n".join(item["text"] for item in result["content"] if item["type"] == "text")
         if result.get("isError"):
-            raise McpError(text)
+            status = _STATUS.search(text)
+            raise (McpTemporaryError if status and is_temporary(int(status[1])) else McpError)(text)
         # Files come as an embedded resource, after a line of text about the download.
         files = [item["resource"] for item in result["content"] if item["type"] == "resource"]
         if files:
@@ -72,10 +81,11 @@ class McpClient:
                 text = response.read().decode()
                 is_stream = "text/event-stream" in response.headers.get("Content-Type", "")
         except urllib.error.HTTPError as error:
-            raise McpError(f"HTTP {error.code}: {error.read().decode(errors='replace')}") from error
+            kind = McpTemporaryError if is_temporary(error.code) else McpError
+            raise kind(f"HTTP {error.code}: {error.read().decode(errors='replace')}") from error
         except (OSError, http.client.HTTPException) as error:
             # Docker opens the port before the gateway is ready, and then drops the connection.
-            raise McpError(
+            raise McpTemporaryError(
                 f"Cannot reach the gateway at {self.url}. Is it still starting? {error}"
             ) from error
         if is_stream:

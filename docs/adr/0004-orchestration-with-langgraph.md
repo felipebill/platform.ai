@@ -91,4 +91,4 @@ Checkpoints are saved before the next step starts (`durability="sync"`), in the 
 ## Consequences
 
 - The graph starts with the behaviour of today in [#35](https://github.com/felipebill/platform.ai/issues/35), and gains the checkpoints in [#36](https://github.com/felipebill/platform.ai/issues/36), the retries in [#37](https://github.com/felipebill/platform.ai/issues/37), the review in [#40](https://github.com/felipebill/platform.ai/issues/40) and the pause in [#41](https://github.com/felipebill/platform.ai/issues/41).
-- The type of each step, model, code or person, is written in the graph. The diagram of [#64](https://github.com/felipebill/platform.ai/issues/64) and the UI of v0.7.0 use it.
+- The type of each step, model, code or person, is written in the graph. The diagram of [#64](https://github.com/felipebill/platform.ai/issues/64) and the UI of v0.8.0 use it.

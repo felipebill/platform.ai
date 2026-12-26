@@ -10,14 +10,15 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TypeVar
 
+import openai
 from langchain.agents import create_agent
-from langchain.agents.middleware import AgentMiddleware
+from langchain.agents.middleware import AgentMiddleware, ModelRetryMiddleware, ToolRetryMiddleware
 from langchain.agents.structured_output import ProviderStrategy, StructuredOutputValidationError
 from langchain_openai import ChatOpenAI
 from langsmith import tracing_context
 from pydantic import BaseModel, ConfigDict
 
-from .errors import AgentError
+from .errors import AgentError, NoBudgetError, ServiceError, TemporaryError, is_temporary
 from .guardrails import (
     MAX_ATTEMPTS,
     MAX_COST,
@@ -26,6 +27,17 @@ from .guardrails import (
     MAX_TOOL_CALLS,
     check_tools,
 )
+from .spending import RunBudget
+
+# The virtual key in LiteLLM, and the account in OpenAI.
+_NO_BUDGET = (
+    "budget_exceeded",
+    "budget has been exceeded",
+    "insufficient_quota",
+    "exceeded your current quota",
+)
+# Trying one call again is cheaper than starting the agent again.
+CALL_RETRIES = 3
 
 
 @dataclass(frozen=True)
@@ -75,6 +87,7 @@ def run_agent(
     answer: type[AnswerType],
     check: Callable[[AnswerType], None],
     gateway: Gateway,
+    budget: RunBudget,
 ) -> tuple[AnswerType, Usage]:
     """Return an answer that passes `check`, giving the model a few attempts to fix it."""
     check_tools(agent.tools)
@@ -93,13 +106,20 @@ def run_agent(
             use_responses_api=False,
             max_completion_tokens=max_output_tokens,
             timeout=300,
+            # Done below, because this one also tries again when the budget ended.
+            max_retries=0,
             # The gateway reports the real model and the cost there.
             include_response_headers=True,
         ),
         tools=[tools[name] for name in agent.tools],
         system_prompt=agent.prompt,
         response_format=ProviderStrategy(answer, strict=True),
-        middleware=[_Limits(usage, agent.limits)],
+        middleware=[
+            _Limits(usage, agent.limits, budget),
+            ModelRetryMiddleware(max_retries=CALL_RETRIES, retry_on=(TemporaryError,), on_failure="error"),
+            ToolRetryMiddleware(max_retries=CALL_RETRIES, retry_on=(TemporaryError,), on_failure="error"),
+            _ModelErrors(),
+        ],
         # The run saves the answer. The limits count in memory, so the agent cannot stop halfway (ADR 0004).
         checkpointer=False,
     )
@@ -137,9 +157,10 @@ def run_agent(
 class _Limits(AgentMiddleware):
     """Count the whole run. The limits of LangChain start again at each attempt."""
 
-    def __init__(self, usage: Usage, limits: Mapping[str, int | float]) -> None:
+    def __init__(self, usage: Usage, limits: Mapping[str, int | float], budget: RunBudget) -> None:
         super().__init__()
         self.usage = usage
+        self.budget = budget
         self.max_model_calls = limits.get("max_model_calls", MAX_MODEL_CALLS)
         self.max_tool_calls = limits.get("max_tool_calls", MAX_TOOL_CALLS)
         self.max_cost = limits.get("max_cost", MAX_COST)
@@ -151,6 +172,7 @@ class _Limits(AgentMiddleware):
             raise AgentError(f"the run reached the limit of {self.max_model_calls} calls to the model")
         if self.usage.cost is not None and self.usage.cost >= self.max_cost:
             raise AgentError(f"the run reached the limit of US$ {self.max_cost:.2f}")
+        self.budget.check()
         self.usage.calls += 1
         try:
             response = handler(request)
@@ -173,4 +195,30 @@ class _Limits(AgentMiddleware):
         cost = headers.get("x-litellm-response-cost")
         known = cost is not None and self.usage.cost is not None
         self.usage.cost = self.usage.cost + float(cost) if known else None
-        self.usage.tokens += (message.usage_metadata or {}).get("total_tokens", 0)
+        tokens = (message.usage_metadata or {}).get("total_tokens", 0)
+        self.usage.tokens += tokens
+        self.budget.add(self.usage.agent, self.usage.model, tokens, float(cost) if cost is not None else None)
+
+
+class _ModelErrors(AgentMiddleware):
+    """The last of the list, so that the others receive our errors."""
+
+    def wrap_model_call(self, request, handler):
+        try:
+            return handler(request)
+        except openai.OpenAIError as error:
+            raise _explain(error) from error
+
+
+def _explain(error: openai.OpenAIError) -> ServiceError:
+    """Tell apart a model that is busy from a budget that ended, which can have the same HTTP status."""
+    text = f"the model did not answer: {error}"
+    if isinstance(error, openai.APIConnectionError):
+        return TemporaryError(text)
+    if isinstance(error, openai.APIStatusError):
+        details = f"{error.body} {error}".lower()
+        if any(reason in details for reason in _NO_BUDGET):
+            return NoBudgetError(text)
+        if is_temporary(error.status_code):
+            return TemporaryError(text)
+    return ServiceError(text)

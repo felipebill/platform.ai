@@ -51,6 +51,7 @@ def main() -> None:
     continue_parser.add_argument("run", help="id of the run, printed when it started")
     log_parser = commands.add_parser("log", help="print the conversation of a run")
     log_parser.add_argument("run", help="id of the run")
+    log_parser.add_argument("--short", action="store_true", help="print only one headline per event")
     commands.add_parser("clean", help="delete the conversations older than PLATFORM_CONVERSATION_DAYS")
     commands.add_parser("graph", help="print the workflow as Mermaid")
     args = parser.parse_args()
@@ -66,7 +67,7 @@ def main() -> None:
         if args.command == "continue":
             continue_run(env, args.run)
         elif args.command == "log":
-            print_conversation(env, args.run)
+            print_conversation(env, args.run, short=args.short)
         elif args.command == "clean":
             clean(env)
         else:
@@ -135,20 +136,45 @@ def continue_run(env: dict[str, str | None], run_id: str) -> None:
         _run_and_explain(env, steps, checkpoints, run_id)
 
 
-def print_conversation(env: dict[str, str | None], run_id: str) -> None:
+def print_conversation(env: dict[str, str | None], run_id: str, *, short: bool = False) -> None:
     with open_conversations(_require(env, "PLATFORM_DATABASE_URL")) as conversations:
         events = conversations.events(run_id)
     if not events:
         raise AgentError(f"there is no conversation of run {run_id}")
+    calls: dict[tuple[str, str, str], str] = {}
     for number, event in enumerate(events, 1):
-        print(f"{_headline(number, event)}\n{json.dumps(event.content, indent=2, ensure_ascii=False)}\n")
+        tool = ""
+        if event.kind in ("tool_call", "tool_result"):
+            tool = _tool_details(event)
+            call_id = event.content.get("id")
+            if isinstance(call_id, str):
+                key = (event.step, event.agent, call_id)
+                if event.kind == "tool_call":
+                    calls[key] = tool
+                else:
+                    tool = calls.get(key, tool)
+        print(_headline(number, event, tool))
+        if not short:
+            print(f"{json.dumps(event.content, indent=2, ensure_ascii=False)}\n")
 
 
-def _headline(number: int, event: Event) -> str:
+def _tool_details(event: Event) -> str:
+    name = event.content.get("name")
+    if not isinstance(name, str) or not name:
+        return ""
+    args = event.content.get("args") if event.kind == "tool_call" else None
+    path = args.get("path") if isinstance(args, dict) else None
+    return f"{name} {path}" if isinstance(path, str) and path else name
+
+
+def _headline(number: int, event: Event, tool: str) -> str:
     who = f"{event.step}, {event.agent}" if event.agent else event.step
     spent = f", {event.tokens} tokens" if event.tokens else ""
     spent += f", US$ {event.cost:.4f}" if event.cost is not None else ""
-    return f"#{number} {event.created_at.astimezone():%Y-%m-%d %H:%M:%S} {event.kind} ({who}{spent})"
+    details = f": {tool}" if tool else ""
+    when = event.created_at.astimezone()
+    line = f"#{number} {when:%Y-%m-%d %H:%M:%S} {event.kind} ({who}{spent}){details}"
+    return "".join(char if char.isprintable() and char != "\\" else repr(char)[1:-1] for char in line)
 
 
 def clean(env: dict[str, str | None]) -> None:

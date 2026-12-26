@@ -1,6 +1,6 @@
 # Agents
 
-An agent reads an issue and the repository, writes the change and opens a pull request for a person to review.
+An agent reads an issue and the repository and writes the change. Another agent reviews it, and then a pull request is opened for a person to review.
 
 ## Set up
 
@@ -56,10 +56,22 @@ See the [current agent graph](../README.md#current-agent-graph), or run `platfor
 |---|---|
 | `read` | Reads the issue and its open pull request, and refuses what the owner did not approve |
 | `code` | The agent writes the change |
-| `check` | Applies the guardrails to the change. It is the only way to `publish` |
+| `check` | Applies the guardrails to the change. It is the only way out of `code` |
+| `review` | Another agent compares the change with the issue, and sends its problems back to `code` |
 | `publish` | Checks that the issue and the files are still the same, then writes to GitHub |
 
-Only `code` uses a model. The steps are in [`steps.py`](src/platform_agent/steps.py), and their order is a LangGraph graph in [`graph.py`](src/platform_agent/graph.py). See [ADR 0004](../docs/adr/0004-orchestration-with-langgraph.md).
+Only `code` and `review` use a model. The steps are in [`steps.py`](src/platform_agent/steps.py), and their order is a LangGraph graph in [`graph.py`](src/platform_agent/graph.py). See [ADR 0004](../docs/adr/0004-orchestration-with-langgraph.md).
+
+### The review by another agent
+
+The [`reviewer`](#reviewer) reads the change before the pull request is opened. It sees the repository with the change in it.
+
+- **If it finds problems**, the agent that wrote the change receives them and corrects it, or explains why not. The guardrails check the whole change again.
+- **It always ends.** There are at most 3 reviews. A correction starts only if the run has enough money left to finish it, and a change that stayed the same is not reviewed again.
+- **A change that is ready is not lost.** If a correction or a review does not finish, the last change that passed the guardrails is published. A failure of the model or of GitHub stops the run instead, so that you can continue it.
+- **The pull request shows** the problems of each round, the answers, what is still open and the cost of each agent.
+
+Its approval does not merge anything. A person still has to review the pull request.
 
 ### Continue a run
 
@@ -77,7 +89,7 @@ The id is in the first line that `run` prints. The finished steps do not run aga
 - **If its pull request was closed**, the run stops. Use `run` to start over.
 - **A refusal is not worth continuing.** The same step would refuse it again.
 
-What is saved is the issue, the review, the files that the agent read, its answer and its cost. Tokens and keys are never saved, and continuing a run creates a new token.
+What is saved is the issue, the reviews, the files that the agent read, the change and the cost. Tokens and keys are never saved, and continuing a run creates a new token.
 
 ### When something fails
 
@@ -140,7 +152,7 @@ platform-agent run --issue N --agent docs-writer
 
 [`reviewer`](definitions/reviewer.yaml) uses only read tools and runs with lower limits than `coder`. Its [prompt](definitions/reviewer.md) checks proposed changes against the issue's acceptance criteria and the root README conventions. It returns an approval decision and a list of problems with a file and reason for each.
 
-The reviewer is not wired into `platform-agent run` or the orchestration graph. Its verdict does not replace human review.
+Every run uses it, whichever agent writes the change. See [the review by another agent](#the-review-by-another-agent).
 
 ## Guardrails
 
@@ -154,7 +166,7 @@ The rules are plain code in [`guardrails.py`](src/platform_agent/guardrails.py) 
 | Size | 60 KB per file and 150 KB per run to write, 300 KB per run to read |
 | Calls | 20 to the model, with up to 32,000 output tokens each, and 40 to tools |
 | Cost | No new call to the model after US$ 1.00 each time an agent works |
-| Whole run | US$ 2.00 and 40 calls to the model, with all the attempts, also after `continue` |
+| Whole run | US$ 2.00 and 60 calls to the model, with all the attempts, also after `continue` |
 | Pull request text | No mentions of users, and no closing of other issues |
 | Content | Text only, without control characters that could hide a change |
 

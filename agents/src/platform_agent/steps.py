@@ -8,19 +8,24 @@ import json
 from dataclasses import asdict
 from typing import Any, TypedDict
 
-from .coder import Proposal, check_proposal, diff, task_for
-from .errors import AgentError
+from .coder import Proposal, check_proposal, check_write_limits, diff, task_for
+from .errors import AgentError, Refused, ServiceError
 from .formatting import SETTINGS_FILE, PythonFormatter
 from .github import Comment, File, Issue, PullRequest, Repository
-from .guardrails import check_issue
-from .publisher import LABEL, branch_prefix, publish
+from .guardrails import MAX_REVIEWS, check_contents, check_issue, check_text
+from .publisher import LABEL, branch_prefix, describe, publish
+from .reviewer import Review, check_review, list_problems, review_task
 from .runtime import Agent, Gateway, Usage, run_agent
 from .spending import RunBudget
 from .tools import ReadTools
 
+# Changes with the state, because a run that was saved with another one cannot continue.
+STATE_VERSION = 2
+
 
 class RunState(TypedDict, total=False):
     # From the command line.
+    version: int
     run_id: str
     repo: str
     agent: str
@@ -32,12 +37,19 @@ class RunState(TypedDict, total=False):
     review: list[dict[str, Any]]
     files: dict[str, dict[str, Any]]
     format_settings: str
-    # From `code`.
-    proposal: dict[str, Any]
+    # From `code`: the last answer, and the files that the agent read before it.
+    answer: dict[str, Any]
     contents: dict[str, str]
-    usage: dict[str, Any]
-    # From `check`: the only files that `publish` accepts.
+    # From `code` and `review`: what each agent spent, in order.
+    usages: list[dict[str, Any]]
+    # From `check`: the whole change, with the corrections. `publish` accepts only the files in `after`.
+    proposal: dict[str, Any]
+    originals: dict[str, str]
     after: dict[str, str]
+    needs_review: bool
+    # From `review`: the problems of each round, and what the coder answered.
+    rounds: list[dict[str, Any]]
+    needs_correction: bool
     # From `publish`.
     url: str
 
@@ -45,9 +57,12 @@ class RunState(TypedDict, total=False):
 class Steps:
     """What the steps need and must not be saved."""
 
-    def __init__(self, repository: Repository, agent: Agent, gateway: Gateway, budget: RunBudget) -> None:
+    def __init__(
+        self, repository: Repository, agent: Agent, reviewer: Agent, gateway: Gateway, budget: RunBudget
+    ) -> None:
         self.repository = repository
         self.agent = agent
+        self.reviewer = reviewer
         self.gateway = gateway
         self.budget = budget
 
@@ -73,50 +88,132 @@ class Steps:
         }
 
     def code(self, state: RunState) -> RunState:
-        """An agent writes the change. It already gets the guardrails, to correct its own answer."""
+        """An agent writes the change, or corrects it. It gets the guardrails, to fix its own answer."""
         # First, because wrong settings must stop the run before it pays for the model.
         formatter = PythonFormatter(state["format_settings"])
         pull_request = _pull_request(state)
         self._read_from(pull_request)
-        tools = ReadTools(self.repository, _files(state), limits=self.agent.limits)
+        changed = state.get("after", {})
+        tools = ReadTools(self.repository, _files(state), limits=self.agent.limits, changed=changed)
+        is_correction = state.get("needs_correction", False)
         task = task_for(
             _issue(state),
             is_update=pull_request is not None,
             review=_review(state),
+            problems=list_problems(state["rounds"][-1]["problems"]) if is_correction else "",
+            changes=diff(state["originals"], changed) if is_correction else "",
             limits=self.agent.limits,
         )
-        proposal, usage = run_agent(
-            self.agent,
-            task,
-            tools=tools.by_name(),
-            answer=Proposal,
-            check=lambda answer: self._apply_guardrails(answer, state, tools.contents, formatter),
-            gateway=self.gateway,
-            budget=self.budget,
-        )
-        print(f"\n{proposal.title}\n\n{proposal.summary}\n")
-        print(
-            f"Model: {usage.model}. Calls: {usage.calls}, and {usage.tool_calls} to tools. "
-            f"Tokens: {usage.tokens}. Cost: {usage.cost_text}."
-        )
-        return {"proposal": proposal.model_dump(), "contents": dict(tools.contents), "usage": asdict(usage)}
+        try:
+            answer, usage = run_agent(
+                self.agent,
+                task,
+                tools=tools.by_name(),
+                answer=Proposal,
+                check=lambda answer: self._apply_guardrails(answer, state, tools.contents, formatter),
+                gateway=self.gateway,
+                budget=self.budget,
+            )
+        except (Refused, ServiceError):
+            raise
+        except AgentError as error:
+            if not is_correction:
+                raise
+            # The change from before it passed the guardrails, so it is not lost.
+            print(f"The correction did not finish: {error}")
+            summary = "The correction did not finish, so nothing was changed after this review."
+            answer = Proposal(title=state["proposal"]["title"], summary=summary, changes=[])
+            return {"answer": answer.model_dump(), "contents": {}}
+        print(f"\n{answer.title}\n\n{answer.summary}\n")
+        _print_usage(usage)
+        return {
+            "answer": answer.model_dump(),
+            "contents": dict(tools.contents),
+            "usages": [*state.get("usages", []), asdict(usage)],
+        }
 
     def check(self, state: RunState) -> RunState:
-        """Apply the guardrails to the change, whatever happened inside the agent."""
-        proposal = Proposal.model_validate(state["proposal"])
+        """Apply the guardrails to the whole change, whatever happened inside the agent."""
+        answer = Proposal.model_validate(state["answer"])
         contents = state["contents"]
-        formatter = PythonFormatter(state["format_settings"])
-        self._apply_guardrails(proposal, state, contents, formatter)
-        if not proposal.changes:
-            print("Nothing is missing. The pull request was not changed.")
-            return {"after": {}}
-        after = proposal.contents(contents, formatter)
-        for change in proposal.changes:
+        after = self._apply_guardrails(answer, state, contents, PythonFormatter(state["format_settings"]))
+        before = state.get("after", {})
+        for change in answer.changes:
             print(f"  {change.action:<6}  {change.path}\n          {change.reason}")
-        print(f"\n{diff(contents, after)}\n")
-        if state["dry_run"]:
+        # A correction shows only what is new in it.
+        new = {path: text for path, text in after.items() if before.get(path) != text}
+        if new:
+            print(f"\n{diff({**contents, **before}, new)}\n")
+        elif after:
+            print("The change stays as it was.")
+        else:
+            print("Nothing is missing, so nothing is published.")
+        # A correction can also undo everything, and then nothing is left to review.
+        needs_review = bool(answer.changes) and bool(after)
+        if state["dry_run"] and not needs_review:
             print("Dry run: nothing was written to GitHub.")
-        return {"after": after}
+
+        rounds = state.get("rounds", [])
+        if rounds:
+            rounds = [*rounds[:-1], {**rounds[-1], "answer": answer.summary}]
+        return {
+            "proposal": _join(state.get("proposal"), answer, after),
+            "originals": _originals(state, answer),
+            "after": after,
+            "needs_review": needs_review,
+            "rounds": rounds,
+            "needs_correction": False,
+        }
+
+    def review(self, state: RunState) -> RunState:
+        """Another agent compares the change with the issue. A person still reviews the pull request."""
+        self._read_from(_pull_request(state))
+        tools = ReadTools(self.repository, _files(state), limits=self.reviewer.limits, changed=state["after"])
+        proposal = state["proposal"]
+        changes = diff(state["originals"], state["after"])
+        rounds, usages = state["rounds"], state["usages"]
+        print(f"Review {len(rounds) + 1} of up to {MAX_REVIEWS}", flush=True)
+        problems, failure = [], ""
+        try:
+            verdict, usage = run_agent(
+                self.reviewer,
+                review_task(
+                    _issue(state),
+                    title=proposal["title"],
+                    summary=proposal["summary"],
+                    changes=changes,
+                    is_update=state["pull_request"] is not None,
+                    review=_review(state),
+                    rounds=rounds,
+                ),
+                tools=tools.by_name(),
+                answer=Review,
+                check=check_review,
+                gateway=self.gateway,
+                budget=self.budget,
+            )
+        except (Refused, ServiceError):
+            raise
+        except AgentError as error:
+            # The change already passed the guardrails, and a person reviews it anyway.
+            failure = str(error)
+            print(f"The review did not finish: {failure}")
+        else:
+            problems = [problem.model_dump() for problem in verdict.problems]
+            usages = [*usages, asdict(usage)]
+            print(f"\n{list_problems(problems)}\n" if problems else "\nApproved, without problems.\n")
+            _print_usage(usage)
+
+        rounds = [*rounds, {"problems": problems, "failure": failure, "answer": ""}]
+        # A correction only starts if it can end, because the change that exists must not be lost.
+        needs_correction = (
+            bool(problems)
+            and len(rounds) < MAX_REVIEWS
+            and self.budget.has_room_for(self.agent.limits, self.reviewer.limits)
+        )
+        if state["dry_run"] and not needs_correction:
+            print("Dry run: nothing was written to GitHub.")
+        return {"rounds": rounds, "usages": usages, "needs_correction": needs_correction}
 
     def publish(self, state: RunState) -> RunState:
         """Write to GitHub, if the issue is still the one that was approved."""
@@ -130,13 +227,18 @@ class Steps:
         published = publish(
             self.repository,
             issue,
-            Proposal.model_validate(state["proposal"]),
+            state["proposal"]["title"],
+            describe(
+                state["proposal"],
+                [Usage(**usage) for usage in state["usages"]],
+                self.budget,
+                review=_review(state) if pull_request else (),
+                rounds=state["rounds"],
+            ),
             state["after"],
-            Usage(**state["usage"]),
             run_id=state["run_id"],
             seen=_files(state),
             current=pull_request,
-            review=_review(state),
         )
         print(f"Pull request {'updated' if pull_request else 'opened'}: {published.url}")
         if LABEL not in published.labels:
@@ -163,20 +265,72 @@ class Steps:
         self.repository.commit = pull_request.commit if pull_request else None
 
     def _apply_guardrails(
-        self, proposal: Proposal, state: RunState, contents: dict[str, str], formatter: PythonFormatter
-    ) -> None:
+        self, answer: Proposal, state: RunState, contents: dict[str, str], formatter: PythonFormatter
+    ) -> dict[str, str]:
+        """Return the whole change: the files of the rounds before, with this answer on top."""
+        before = state.get("after", {})
         check_proposal(
-            proposal,
-            state["files"],
+            answer,
+            state["files"].keys() | before.keys(),
             contents,
             formatter,
-            may_be_empty=state["pull_request"] is not None,
+            may_be_empty=state["pull_request"] is not None or bool(before),
             limits=self.agent.limits,
         )
+        if not answer.changes:
+            # It goes to the pull request, as the answer to the review.
+            check_text(answer.summary)
+            return before
+        originals = _originals(state, answer, contents)
+        after = {**before, **answer.contents(contents, formatter)}
+        # A correction can put a file back as it was.
+        after = {path: text for path, text in after.items() if originals.get(path) != text}
+        if after:
+            check_contents(after)
+        check_write_limits(after, self.agent.limits)
+        return after
 
 
-def has_something_to_publish(state: RunState) -> bool:
-    return bool(state["after"]) and not state["dry_run"]
+def after_check(state: RunState) -> str:
+    if state["needs_review"]:
+        return "changes to review"
+    return after_review(state) if state["after"] else "nothing to change"
+
+
+def after_review(state: RunState) -> str:
+    if state["needs_correction"]:
+        return "problems to correct"
+    return "dry run" if state["dry_run"] else "ready to publish"
+
+
+def _originals(state: RunState, answer: Proposal, contents: dict[str, str] | None = None) -> dict[str, str]:
+    """The files of the repository that the run changed, as they were."""
+    contents = state["contents"] if contents is None else contents
+    before = state.get("after", {})
+    modified = {
+        change.path: contents[change.path]
+        for change in answer.changes
+        if change.path in state["files"] and change.path not in before
+    }
+    return {**state.get("originals", {}), **modified}
+
+
+def _join(proposal: dict[str, Any] | None, answer: Proposal, after: dict[str, str]) -> dict[str, Any]:
+    """The text of the first answer describes the change. A correction only adds the files that are new."""
+    new = answer.model_dump()
+    if proposal is None:
+        return new
+    known = {change["path"] for change in proposal["changes"]}
+    changes = [*proposal["changes"], *(change for change in new["changes"] if change["path"] not in known)]
+    return {**proposal, "changes": [change for change in changes if change["path"] in after]}
+
+
+def _print_usage(usage: Usage) -> None:
+    print(
+        f"Model: {usage.model}. Calls: {usage.calls}, and {usage.tool_calls} to tools. "
+        f"Tokens: {usage.tokens}. Cost: {usage.cost_text}.",
+        flush=True,
+    )
 
 
 def _plain(item: Issue | PullRequest | Comment | File) -> dict[str, Any]:

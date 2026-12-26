@@ -4,13 +4,13 @@ A step that fails saves nothing in the checkpoint, not even its cost (ADR 0004).
 call to the model is recorded here as soon as it is answered.
 """
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 
 import psycopg
 
 from .errors import AgentError, ServiceError
-from .guardrails import MAX_RUN_COST, MAX_RUN_MODEL_CALLS
+from .guardrails import MAX_COST, MAX_MODEL_CALLS, MAX_RUN_COST, MAX_RUN_MODEL_CALLS
 
 _TABLE = """
 CREATE TABLE IF NOT EXISTS model_calls (
@@ -62,6 +62,12 @@ class RunBudget:
             raise AgentError(
                 f"the run reached the limit of {MAX_RUN_MODEL_CALLS} calls to the model, with all attempts"
             )
+
+    def has_room_for(self, *agents: Mapping[str, int | float]) -> bool:
+        """Whether agents with these limits can all work until the end."""
+        cost = sum(limits.get("max_cost", MAX_COST) for limits in agents)
+        calls = sum(limits.get("max_model_calls", MAX_MODEL_CALLS) for limits in agents)
+        return self.cost + cost <= MAX_RUN_COST and self.calls + calls <= MAX_RUN_MODEL_CALLS
 
     def add(self, agent: str, model: str, tokens: int, cost: float | None) -> None:
         self.calls += 1

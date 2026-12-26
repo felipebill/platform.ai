@@ -1,6 +1,7 @@
 """Run the command against a fake gateway that speaks MCP and the OpenAI API."""
 
 import json
+import shutil
 import socket
 import sys
 import threading
@@ -48,6 +49,9 @@ FORMATTER = PythonFormatter()
 TEST_PROMPT = "# Test coder\n\nRead before writing.\n"
 
 
+APPROVED = {"approved": True, "problems": []}
+
+
 def read(*paths):
     """An answer of the model that asks for files instead of finishing."""
     return {"tools": [("get_file_contents", {"path": path}) for path in paths]}
@@ -72,6 +76,9 @@ class FakeGateway(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), Handler)
         self.issue = dict(ISSUE)
         self.answers = [read("README.md"), PROPOSAL]
+        # The reviewer is apart, so that a test about the coder does not depend on it.
+        self.review_answers = []
+        self.review_requests = []
         self.requests = []
         self.prompts = []
         self.tools_offered = set()
@@ -138,11 +145,18 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply({"jsonrpc": "2.0", "id": body.get("id"), "result": result})
 
     def chat(self, body):
-        self.server.requests.append(body)
-        self.server.prompts.append(body["messages"][-1]["content"])
-        self.server.before_answer.pop(len(self.server.prompts), lambda: None)()
-        self.server.tools_offered |= {tool["function"]["name"] for tool in body["tools"]}
-        answer = self.server.answers.pop(0)
+        is_review = "approved" in json.dumps(body["response_format"])
+        if is_review:
+            self.server.review_requests.append(body)
+        else:
+            self.server.requests.append(body)
+            self.server.prompts.append(body["messages"][-1]["content"])
+            self.server.before_answer.pop(len(self.server.prompts), lambda: None)()
+            self.server.tools_offered |= {tool["function"]["name"] for tool in body["tools"]}
+        if is_review:
+            answer = self.server.review_answers.pop(0) if self.server.review_answers else APPROVED
+        else:
+            answer = self.server.answers.pop(0)
         message = {"role": "assistant", "content": json.dumps(answer)}
         if "tools" in answer:
             message = {
@@ -301,6 +315,8 @@ def gateway(monkeypatch, tmp_path):
 
 @pytest.fixture
 def select_agent(gateway, monkeypatch, tmp_path):
+    for name in ("reviewer.yaml", "reviewer.md"):
+        shutil.copy(cli.DEFINITIONS_DIR / name, tmp_path)
     monkeypatch.setattr(cli, "DEFINITIONS_DIR", tmp_path)
     monkeypatch.setattr("sys.argv", [*sys.argv, "--agent", "limited"])
     (tmp_path / "limited.md").write_text(TEST_PROMPT, encoding="utf-8")
@@ -330,7 +346,10 @@ def test_opens_a_pull_request(gateway, capsys):
     assert pull["title"] == "docs: explain how to run"
     assert pull["labels"] == ["agent-authored"]
     assert pull["body"].startswith("Closes #12.\n\nAdd a section.")
-    assert "| openai/real-model | 2 | 200 | US$ 0.0050 |" in pull["body"]
+    assert "| coder | openai/real-model | 2 | 200 | US$ 0.0050 |" in pull["body"]
+    assert "| reviewer | openai/real-model | 1 | 100 | US$ 0.0025 |" in pull["body"]
+    assert "| **Whole run** | | 3 | | US$ 0.0075 |" in pull["body"]
+    assert "Approved in round 1." in pull["body"]
     assert "Written by the platform.ai agent `coder`, run `12-" in pull["body"]
     assert "python src/app.py" in gateway.commits[gateway.branches[pull["branch"]]]["README.md"]
     assert gateway.commits[gateway.branches["main"]] == FILES

@@ -18,7 +18,7 @@ from langsmith import tracing_context
 from psycopg.rows import dict_row
 
 from .errors import AgentError, ServiceError, TemporaryError
-from .steps import RunState, Steps, has_something_to_publish
+from .steps import RunState, Steps, after_check, after_review
 
 # Who does the work of a step.
 MODEL = {"kind": "model"}
@@ -55,21 +55,30 @@ def build(steps: Steps | None, checkpoints: BaseCheckpointSaver | None = None) -
     add_step("read", CODE, RETRY)
     add_step("code", MODEL, RETRY)
     add_step("check", CODE)
+    add_step("review", MODEL, RETRY)
     add_step("publish", CODE, RETRY)
 
     graph.add_edge(START, "read")
     graph.add_edge("read", "code")
     graph.add_edge("code", "check")
-    # The only way to `publish` is through `check`.
+    # The only way out of `code` is through `check`, so nothing is published without it.
     graph.add_conditional_edges(
-        "check", _after_check, {"ready to publish": "publish", "dry run or no changes": END}
+        "check",
+        after_check,
+        {
+            "changes to review": "review",
+            "ready to publish": "publish",
+            "dry run": END,
+            "nothing to change": END,
+        },
+    )
+    graph.add_conditional_edges(
+        "review",
+        after_review,
+        {"problems to correct": "code", "ready to publish": "publish", "dry run": END},
     )
     graph.add_edge("publish", END)
     return graph.compile(checkpointer=checkpoints)
-
-
-def _after_check(state: RunState) -> str:
-    return "ready to publish" if has_something_to_publish(state) else "dry run or no changes"
 
 
 def _diagram_only(state: RunState) -> RunState:

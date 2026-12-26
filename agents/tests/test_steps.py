@@ -8,7 +8,9 @@ from platform_agent.errors import AgentError, Refused
 from platform_agent.github import Comment, File, Issue, PullRequest
 from platform_agent.graph import build, run_graph
 from platform_agent.runtime import Agent, Gateway
+from platform_agent.spending import RunBudget
 from platform_agent.steps import Steps
+from test_run import FakeModelCalls
 
 ISSUE = Issue(12, "Explain how to run", "Add a section.", "open", "me", frozenset({"agent", "docs"}))
 PULL_REQUEST = PullRequest(50, "https://github.com/me/app/pull/50", "", "agent/issue-12-1", "c1", frozenset())
@@ -51,13 +53,20 @@ class StepsWithoutAgent(Steps):
 
     def __init__(self, repository, proposal):
         super().__init__(
-            repository, Agent("coder", "Prompt", ()), Gateway("http://unused", "sk-virtual"), None
+            repository,
+            Agent("coder", "Prompt", ()),
+            Agent("reviewer", "Prompt", ()),
+            Gateway("http://unused", "sk-virtual"),
+            RunBudget(FakeModelCalls(), "12-test"),
         )
         self.proposal = proposal
 
     def code(self, state):
         usage = {"model": "test", "calls": 1, "tool_calls": 0, "tokens": 1, "cost": 0.0, "agent": "coder"}
-        return {"proposal": self.proposal, "contents": {}, "usage": usage}
+        return {"answer": self.proposal, "contents": {}, "usages": [usage]}
+
+    def review(self, state):
+        return {"rounds": [{"problems": [], "failure": "", "answer": ""}], "needs_correction": False}
 
 
 def start(steps, dry_run=False):
@@ -85,13 +94,16 @@ def test_the_guardrails_run_even_if_the_agent_did_not_use_them(proposal, message
 
 def test_the_only_way_to_publish_is_through_the_guardrails():
     graph = build(StepsWithoutAgent(FakeRepository(), change("notes.md"))).get_graph()
-    assert {edge.source for edge in graph.edges if edge.target == "publish"} == {"check"}
+    assert {edge.target for edge in graph.edges if edge.source == "code"} == {"check"}
+    # `review` changes no file, and only `check` leads to it.
+    assert {edge.source for edge in graph.edges if edge.target == "publish"} == {"check", "review"}
+    assert {edge.source for edge in graph.edges if edge.target == "review"} == {"check"}
 
 
 def test_each_step_says_who_does_the_work():
     nodes = build(StepsWithoutAgent(FakeRepository(), change("notes.md"))).get_graph().nodes
     kinds = {name: node.metadata["kind"] for name, node in nodes.items() if node.metadata}
-    assert kinds == {"read": "code", "code": "model", "check": "code", "publish": "code"}
+    assert kinds == {"read": "code", "code": "model", "check": "code", "review": "model", "publish": "code"}
 
 
 @pytest.mark.parametrize("pull_request", [None, PULL_REQUEST])

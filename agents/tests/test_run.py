@@ -71,6 +71,19 @@ class FakeModelCalls:
         return len(costs), sum(costs)
 
 
+class FakeEvents:
+    """The table of the conversations, in memory."""
+
+    def __init__(self):
+        self.saved = {}
+
+    def append(self, event):
+        self.saved.setdefault(event.id, event)
+
+    def events(self, run_id):
+        return [event for event in self.saved.values() if event.run_id == run_id]
+
+
 class FakeGateway(ThreadingHTTPServer):
     def __init__(self):
         super().__init__(("127.0.0.1", 0), Handler)
@@ -323,6 +336,8 @@ def gateway(monkeypatch, tmp_path):
     server.checkpoints = InMemorySaver()
     server.model_calls = FakeModelCalls()
     monkeypatch.setattr(cli, "open_model_calls", lambda url: nullcontext(server.model_calls))
+    server.events = FakeEvents()
+    monkeypatch.setattr(cli, "open_conversations", lambda url: nullcontext(server.events))
     # The same retries, without waiting.
     monkeypatch.setattr(graph, "RETRY", graph.RETRY._replace(initial_interval=0))
     monkeypatch.setattr(runtime, "CALL_RETRIES", 0)

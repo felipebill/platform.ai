@@ -112,13 +112,28 @@ platform-agent continue 12-1f3a9c07
 
 The id is in the first line that `run` prints. The finished steps do not run again, so their model calls are not paid again.
 
-- **If the agent was the one that stopped**, it starts again from its beginning, because its conversation is not saved. What it already spent still counts for the [limit of the run](#guardrails).
+- **If the agent was the one that stopped**, it starts again from its beginning, because the checkpoint does not have its conversation. What it already spent still counts for the [limit of the run](#guardrails).
 - **If the issue or the files changed since then**, nothing is written. Use `run` to start again.
 - **If it stopped while writing to GitHub**, each write is done only if it is missing. The result is one branch, one commit and one pull request.
 - **If its pull request was closed**, the run stops. Use `run` to start over.
 - **A refusal is not worth continuing.** The same step would refuse it again.
 
 What is saved is the issue, the reviews, the files that the agent read, the change and the cost. Tokens and keys are never saved, and continuing a run creates a new token.
+
+### See what the agents did
+
+Everything that an agent received and answered is recorded in Postgres, also in a dry run or in a run that failed: messages, tool calls and their results, errors, and your answer to a plan.
+
+```bash
+platform-agent log 12-1f3a9c07
+```
+
+- **Each event is one row** of the table `conversation_events`, with the run, its position in the run, the step, the agent, the repository, the tokens, the cost and the time. The database refuses to change a row.
+- **Keys and tokens are replaced by `[hidden]`** before they are saved: the ones of the run, and any other with a known format, such as `sk-…`, `ghp_…` or a private key. A secret with another format is not recognized, so never put one in an issue or in a file.
+- **If an event cannot be saved, the run stops**, so a conversation never has a gap that nobody noticed.
+- **To delete the old ones**, run `platform-agent clean`. It deletes the runs without activity in the last 90 days, or in the number of days in `PLATFORM_CONVERSATION_DAYS`. Nothing is deleted by itself, and the checkpoints stay.
+
+The conversations have your code and the text of your issues. The checkpoints have them too, and keep the files as they are, without hiding anything. So treat the database as private.
 
 ### When something fails
 

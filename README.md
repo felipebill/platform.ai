@@ -27,7 +27,7 @@ flowchart TB
     end
 
     subgraph runtime [Agents]
-        worker[Workers, v0.5.0<br/>one task each]
+        worker[Workers, v0.5.0<br/>up to two tasks each]
         langgraph[LangGraph<br/>steps, retries and pauses]
         agent[Agents<br/>read, write and review]
     end

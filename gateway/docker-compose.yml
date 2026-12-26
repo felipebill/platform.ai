@@ -58,5 +58,78 @@ services:
       timeout: 5s
       retries: 10
 
+  # The services below start only with "--profile events". ADR 0005 says what each one holds.
+  # They have no password: whoever can use this machine can read and write to them.
+  kafka:
+    image: apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
+    profiles: [events]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9092:9092"
+    environment:
+      # One node that is both broker and controller.
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      # Kafka tells each client where to connect, so this machine and the containers need different listeners.
+      KAFKA_LISTENERS: HOST://:9092,CONTAINERS://:19092,CONTROLLER://localhost:9093
+      KAFKA_ADVERTISED_LISTENERS: HOST://localhost:9092,CONTAINERS://kafka:19092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: HOST:PLAINTEXT,CONTAINERS:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: CONTAINERS
+      # The defaults expect three nodes.
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: 1
+      # A wrong topic name is an error, not a new topic.
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      # Keep the tasks and the position of the workers for 30 days, not 7.
+      KAFKA_LOG_RETENTION_HOURS: 720
+      KAFKA_OFFSETS_RETENTION_MINUTES: 43200
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+    # Creates the topics that are missing. The tool waits up to a minute for Kafka to be ready.
+    post_start:
+      - command:
+          - bash
+          - -ec
+          - |
+            create() { ./kafka-topics.sh --bootstrap-server localhost:9092 --create --if-not-exists "$$@"; }
+            create --topic agent.tasks --partitions 6
+            create --topic agent.tasks.failed --partitions 1
+    # Makes "docker compose exec kafka ./kafka-topics.sh" work, also in Git Bash.
+    working_dir: /opt/kafka/bin
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      # The tools of Kafka start a JVM each time, so only check that it accepts connections.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9092"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+
+  redis:
+    image: redis:8.8.6-alpine@sha256:4b830f6ad71812b89ad3b7763b41db50258020b466deed3be33cfd60b40a0180
+    profiles: [events]
+    # Only locks live here, and they end by themselves, so nothing is saved to disk.
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    restart: unless-stopped
+    ports:
+      # Not 6379, which a Redis installed on the machine would already use.
+      - "127.0.0.1:6380:6379"
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
 volumes:
   postgres-data:
+  kafka-data:

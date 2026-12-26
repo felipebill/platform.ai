@@ -202,7 +202,7 @@ Replace `N` with the issue number. The agent accepts only open issues written by
 
 | Path | Contents |
 |---|---|
-| [`gateway/`](gateway/) | LLM gateway configuration |
+| [`gateway/`](gateway/) | LLM gateway configuration, with Postgres, Kafka and Redis |
 | [`agents/`](agents/) | Agent code and definitions |
 | [`docs/adr/`](docs/adr/) | Architecture decision records |
 | [`docs/deliveries.md`](docs/deliveries.md) | What the agents delivered |

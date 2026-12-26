@@ -108,6 +108,16 @@ jobs:
           # Compose refuses empty variables, so fill the example with dummy values.
           sed -E 's/^([A-Z_]+)=$/\1=dummy/' .env.example > .env
           docker compose config --quiet
+          docker compose --profile events config --quiet
+          # Kafka and Redis must not start for people who only want the gateway.
+          test "$(docker compose config --services | sort | xargs)" = "litellm postgres"
+
+      - name: Start Kafka and Redis
+        working-directory: gateway
+        run: |
+          docker compose --profile events up --detach --wait --quiet-pull kafka redis
+          topics="$(docker compose exec -T kafka ./kafka-topics.sh --bootstrap-server localhost:9092 --list | xargs)"
+          test "$topics" = "agent.tasks agent.tasks.failed"
 
       - name: Verify the LiteLLM image signature
         working-directory: gateway

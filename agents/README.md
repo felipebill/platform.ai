@@ -42,6 +42,7 @@ The agent runs in a loop: the model asks for the files it needs, as many times a
 
 The command checks the answer against the repository. A file to modify must exist and must have been read, each text to replace must appear exactly once in it, and a file to create must not exist. It also formats the Python code with ruff, using the `ruff.toml` of the repository. A file that was not formatted before stays as the agent wrote it, so that no other line changes. Then it prints the diff, and the App opens a pull request with the label `agent-authored`. The generated code is never executed or saved on your machine.
 
+- **To approve a plan before the change**, add `--plan`. See [approve a plan first](#approve-a-plan-first).
 - **To see the changes first**, add `--dry-run`. Nothing is written to GitHub.
 - **To ask for a correction**, review the pull request on GitHub and run it again. The agent adds a commit to the open pull request, based on its current files. If nothing is missing, nothing changes.
 - **To start over**, close the pull request and run it again.
@@ -55,12 +56,40 @@ See the [current agent graph](../README.md#current-agent-graph), or run `platfor
 | Step | What it does |
 |---|---|
 | `read` | Reads the issue and its open pull request, and refuses what the owner did not approve |
+| `plan` | Only with `--plan`: another agent proposes what to change |
+| `ask` | Comments the plan on the issue |
+| `approve` | Waits for the answer of the owner |
 | `code` | The agent writes the change |
 | `check` | Applies the guardrails to the change. It is the only way out of `code` |
 | `review` | Another agent compares the change with the issue, and sends its problems back to `code` |
 | `publish` | Checks that the issue and the files are still the same, then writes to GitHub |
 
-Only `code` and `review` use a model. The steps are in [`steps.py`](src/platform_agent/steps.py), and their order is a LangGraph graph in [`graph.py`](src/platform_agent/graph.py). See [ADR 0004](../docs/adr/0004-orchestration-with-langgraph.md).
+Only `plan`, `code` and `review` use a model. The steps are in [`steps.py`](src/platform_agent/steps.py), and their order is a LangGraph graph in [`graph.py`](src/platform_agent/graph.py). See [ADR 0004](../docs/adr/0004-orchestration-with-langgraph.md).
+
+### Approve a plan first
+
+For a larger change, it is cheaper to correct the plan than the code:
+
+```bash
+platform-agent run --issue 12 --plan
+```
+
+The [`planner`](definitions/planner.yaml) reads the repository and comments a plan on the issue. Then the command ends, and nothing was written to a branch. Answer on the issue with one of the commands in that comment, where `1f3a9c07` is the code of the plan:
+
+```text
+/approve 1f3a9c07
+/reject 1f3a9c07 Keep the old command working too.
+```
+
+After your answer, run `platform-agent continue RUN`. It can be days later.
+
+- **An approval** starts the change. Text after the code reaches the agent as a note.
+- **A rejection** needs a reason, and makes a new plan with a new code.
+- **Only the owner of the repository counts.** Answers of other people are ignored, and so is an approval of an older plan.
+- **If the issue changes while the run waits**, the run stops, because you approved a plan for another text. Use `run` to start again.
+- **With `--dry-run`**, the plan is only shown in the terminal.
+
+The App needs the permission **Issues: Read and write**. Without it, the run stops before it pays for the plan.
 
 ### The review by another agent
 
@@ -98,7 +127,7 @@ What is saved is the issue, the reviews, the files that the agent read, the chan
 | Temporary: no connection, too many requests (HTTP 429) or a server error (5xx) | The call is tried again, and then the step, after 5, 15 and 45 seconds |
 | Final: a guardrail, a budget that ended, a key or token that was refused | The run stops at once |
 
-When a run stops, the App comments the reason on the issue. The issue is public, so an error of another service appears there without its text, which stays in your terminal. A dry run and a refused issue get no comment. Only this comment writes to issues, with a token of its own: the one of the run can only read them.
+When a run stops, the App comments the reason on the issue. The issue is public, so an error of another service appears there without its text, which stays in your terminal. A dry run and a refused issue get no comment. Only this comment and the plan are written to issues, with a token that can do nothing else. The token of the run can only read them.
 
 ### What the agent reads from a review
 

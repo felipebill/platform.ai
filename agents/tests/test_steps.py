@@ -55,9 +55,10 @@ class StepsWithoutAgent(Steps):
         super().__init__(
             repository,
             Agent("coder", "Prompt", ()),
-            Agent("reviewer", "Prompt", ()),
             Gateway("http://unused", "sk-virtual"),
             RunBudget(FakeModelCalls(), "12-test"),
+            reviewer=Agent("reviewer", "Prompt", ()),
+            planner=Agent("planner", "Prompt", ()),
         )
         self.proposal = proposal
 
@@ -70,7 +71,7 @@ class StepsWithoutAgent(Steps):
 
 
 def start(steps, dry_run=False):
-    state = {"repo": "me/app", "agent": "coder", "number": 12, "dry_run": dry_run}
+    state = {"repo": "me/app", "agent": "coder", "number": 12, "dry_run": dry_run, "plan_first": False}
     return run_graph(steps, InMemorySaver(), "12-test", {**state, "run_id": "12-test"})
 
 
@@ -100,10 +101,25 @@ def test_the_only_way_to_publish_is_through_the_guardrails():
     assert {edge.source for edge in graph.edges if edge.target == "review"} == {"check"}
 
 
+def test_a_plan_reaches_the_code_only_through_the_person():
+    graph = build(StepsWithoutAgent(FakeRepository(), change("notes.md"))).get_graph()
+    assert {edge.target for edge in graph.edges if edge.source == "plan"} == {"ask"}
+    assert {edge.target for edge in graph.edges if edge.source == "ask"} == {"approve", "__end__"}
+    assert {edge.source for edge in graph.edges if edge.target == "code"} == {"read", "approve", "review"}
+
+
 def test_each_step_says_who_does_the_work():
     nodes = build(StepsWithoutAgent(FakeRepository(), change("notes.md"))).get_graph().nodes
     kinds = {name: node.metadata["kind"] for name, node in nodes.items() if node.metadata}
-    assert kinds == {"read": "code", "code": "model", "check": "code", "review": "model", "publish": "code"}
+    planning = {"plan": "model", "ask": "code", "approve": "person"}
+    assert kinds == {
+        **planning,
+        "read": "code",
+        "code": "model",
+        "check": "code",
+        "review": "model",
+        "publish": "code",
+    }
 
 
 @pytest.mark.parametrize("pull_request", [None, PULL_REQUEST])

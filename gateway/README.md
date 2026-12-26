@@ -94,7 +94,7 @@ The gateway connects to GitHub's [remote MCP server](https://github.com/github/g
 | `create_pull_request` | Open a pull request |
 | `update_pull_request` | Update the text of a pull request |
 | `issue_write` | Label a pull request. The token of a run cannot write to issues |
-| `add_issue_comment` | Explain on the issue why a run failed, with a token that can do only that |
+| `add_issue_comment` | Show a plan on the issue, or explain why a run failed, with a token that can only write to issues |
 
 There is no tool to merge, and the ruleset on `main` refuses direct commits, so a person always has the last word.
 

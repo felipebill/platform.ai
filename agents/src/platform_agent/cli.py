@@ -29,6 +29,7 @@ from .steps import STATE_VERSION, RunState, Steps
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 DEFINITIONS_DIR = Path(__file__).resolve().parents[2] / "definitions"
 REVIEWER = "reviewer"
+PLANNER = "planner"
 DEFAULT_REPO = "felipebill/platform.ai"
 DEFAULT_BASE_URL = "http://127.0.0.1:4000"
 
@@ -40,8 +41,9 @@ def main() -> None:
     run_parser.add_argument("--issue", type=int, required=True, help="number of the issue")
     run_parser.add_argument("--repo", default=DEFAULT_REPO, help="default: %(default)s")
     run_parser.add_argument("--agent", default="coder", help="agent definition (default: %(default)s)")
+    run_parser.add_argument("--plan", action="store_true", help="wait for the approval of a plan first")
     run_parser.add_argument("--dry-run", action="store_true", help="write nothing to GitHub")
-    continue_parser = commands.add_parser("continue", help="continue a run that stopped with an error")
+    continue_parser = commands.add_parser("continue", help="continue a run that stopped or waits for you")
     continue_parser.add_argument("run", help="id of the run, printed when it started")
     commands.add_parser("graph", help="print the workflow as Mermaid")
     args = parser.parse_args()
@@ -57,7 +59,14 @@ def main() -> None:
         if args.command == "continue":
             continue_run(env, args.run)
         else:
-            run(env, args.repo, args.issue, dry_run=args.dry_run, agent_name=args.agent)
+            run(
+                env,
+                args.repo,
+                args.issue,
+                dry_run=args.dry_run,
+                plan_first=args.plan,
+                agent_name=args.agent,
+            )
     except Refused as error:
         raise SystemExit(f"Refused: {error}") from error
     except AgentError as error:
@@ -65,7 +74,13 @@ def main() -> None:
 
 
 def run(
-    env: dict[str, str | None], repo: str, number: int, *, dry_run: bool, agent_name: str = "coder"
+    env: dict[str, str | None],
+    repo: str,
+    number: int,
+    *,
+    dry_run: bool,
+    plan_first: bool = False,
+    agent_name: str = "coder",
 ) -> None:
     run_id = new_run_id(number)
     state: RunState = {
@@ -75,6 +90,7 @@ def run(
         "agent": agent_name,
         "number": number,
         "dry_run": dry_run,
+        "plan_first": plan_first,
     }
     # First, because a wrong name must not need a database.
     load_named_agent(DEFINITIONS_DIR, agent_name)
@@ -109,6 +125,9 @@ def _run_and_explain(
 ) -> None:
     try:
         run_graph(steps, checkpoints, run_id, state)
+        # A run that ended without an error and has a next step waits for a person.
+        if next_step(steps, checkpoints, run_id):
+            print(f"Waiting for your answer on the issue. After it: platform-agent continue {run_id}")
     except Refused:
         # The owner did not approve this issue, or took the approval back. Nothing is written there.
         raise
@@ -142,10 +161,21 @@ def _comment_failure(
 def _steps(env: dict[str, str | None], state: RunState, budget: RunBudget) -> Steps:
     """What a run needs and is never saved, so it is created again to continue."""
     agent = load_named_agent(DEFINITIONS_DIR, state["agent"])
-    reviewer = load_named_agent(DEFINITIONS_DIR, REVIEWER)
     gateway = Gateway(_base_url(env), _require(env, "LITELLM_API_KEY"))
     repo = state["repo"]
-    return Steps(_repository(env, repo, installation_token(env, repo)), agent, reviewer, gateway, budget)
+    comments = None
+    if state["plan_first"] and not state["dry_run"]:
+        # Now, because an App without this permission must stop the run before it pays for the plan.
+        comments = _repository(env, repo, installation_token(env, repo, permissions=COMMENT_PERMISSIONS))
+    return Steps(
+        _repository(env, repo, installation_token(env, repo)),
+        agent,
+        gateway,
+        budget,
+        reviewer=load_named_agent(DEFINITIONS_DIR, REVIEWER),
+        planner=load_named_agent(DEFINITIONS_DIR, PLANNER),
+        comments=comments,
+    )
 
 
 def _repository(env: dict[str, str | None], repo: str, token: str) -> Repository:

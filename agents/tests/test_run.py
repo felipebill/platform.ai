@@ -79,6 +79,10 @@ class FakeGateway(ThreadingHTTPServer):
         # The reviewer is apart, so that a test about the coder does not depend on it.
         self.review_answers = []
         self.review_requests = []
+        self.plan_answers = []
+        self.plan_requests = []
+        # What people wrote on the issue, and also the comments of the App.
+        self.conversation = []
         self.requests = []
         self.prompts = []
         self.tools_offered = set()
@@ -100,6 +104,11 @@ class FakeGateway(ThreadingHTTPServer):
         self.model_errors = []
         self.comments = []
         self.before_answer = {}
+
+    def say(self, author, body):
+        url = f"https://github.com/me/app/issues/12#issuecomment-{len(self.conversation) + 1}"
+        user = {"login": author} if author else None
+        self.conversation.append({"user": user, "body": body, "html_url": url})
 
     def list_pulls(self, state="open", head=None, **_):
         return [
@@ -145,15 +154,19 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply({"jsonrpc": "2.0", "id": body.get("id"), "result": result})
 
     def chat(self, body):
-        is_review = "approved" in json.dumps(body["response_format"])
-        if is_review:
+        kind = body["response_format"]["json_schema"]["name"]
+        if kind == "Plan":
+            self.server.plan_requests.append(body)
+        elif kind == "Review":
             self.server.review_requests.append(body)
         else:
             self.server.requests.append(body)
             self.server.prompts.append(body["messages"][-1]["content"])
             self.server.before_answer.pop(len(self.server.prompts), lambda: None)()
             self.server.tools_offered |= {tool["function"]["name"] for tool in body["tools"]}
-        if is_review:
+        if kind == "Plan":
+            answer = self.server.plan_answers.pop(0)
+        elif kind == "Review":
             answer = self.server.review_answers.pop(0) if self.server.review_answers else APPROVED
         else:
             answer = self.server.answers.pop(0)
@@ -196,7 +209,15 @@ class Handler(BaseHTTPRequestHandler):
                 return {**text(error), "isError": True}
         if name == "github-add_issue_comment":
             github.comments.append((self.server.headers_seen[-1], arguments["body"]))
+            github.say("platform-agent[bot]", arguments["body"])
+            if github.interrupt and github.interrupt[0] == "add_issue_comment":
+                error, github.interrupt = github.interrupt[1], None
+                return {**text(error), "isError": True}
             return text("{}")
+        if arguments.get("method") == "get_comments":
+            # One in each page.
+            page = arguments["page"]
+            return text(json.dumps(github.conversation[page - 1 : page]))
         if name in WRITES:
             if arguments.get("branch") in github.branches and name == "github-create_branch":
                 error = "POST https://api.github.com/x: 422 Reference already exists []"
@@ -315,7 +336,7 @@ def gateway(monkeypatch, tmp_path):
 
 @pytest.fixture
 def select_agent(gateway, monkeypatch, tmp_path):
-    for name in ("reviewer.yaml", "reviewer.md"):
+    for name in ("reviewer.yaml", "reviewer.md", "planner.yaml", "planner.md"):
         shutil.copy(cli.DEFINITIONS_DIR / name, tmp_path)
     monkeypatch.setattr(cli, "DEFINITIONS_DIR", tmp_path)
     monkeypatch.setattr("sys.argv", [*sys.argv, "--agent", "limited"])

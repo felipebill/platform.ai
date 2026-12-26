@@ -39,13 +39,16 @@ def review_task(
     changes: str,
     is_update: bool,
     review: Sequence[Comment] = (),
+    plan: str = "",
     rounds: Sequence[Mapping[str, Any]] = (),
 ) -> str:
-    """`review` is from the person, and `rounds` are the reviews that this agent already did."""
+    """`review` and `plan` come from the person, and `rounds` are the reviews that this agent already did."""
     task = f"is_update: {str(is_update).lower()}\n\n{issue.as_prompt()}"
     if review:
         comments = "\n".join(comment.as_prompt() for comment in review)
         task += f"\n\n<review>\n{comments}\n</review>"
+    if plan:
+        task += f"\n\n<plan>\n{plan}\n</plan>"
     task += f"\n\n<changes>\n{title}\n\n{summary}\n\n{changes}\n</changes>"
     if rounds:
         # Without it, the reviewer could ask to undo what it asked for before.
@@ -65,8 +68,9 @@ def check_review(review: Review) -> None:
 
 
 def list_problems(problems: Sequence[Mapping[str, str]]) -> str:
-    """One line for each, so that a problem cannot add a heading or another section."""
-    return "\n".join(
-        f"- `{' '.join(problem['file'].replace('`', '').split())}`: {' '.join(problem['reason'].split())}"
-        for problem in problems
-    )
+    return "\n".join(bullet(problem["file"], problem["reason"]) for problem in problems)
+
+
+def bullet(file: str, text: str) -> str:
+    """One line, so that the text of a model cannot add a heading or another section."""
+    return f"- `{' '.join(file.replace('`', '').split())}`: {' '.join(text.split())}"

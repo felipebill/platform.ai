@@ -65,6 +65,15 @@ class Comment:
         return f"<comment about='{self.place}'>\n{code}{self.text}\n</comment>"
 
 
+@dataclass(frozen=True)
+class IssueComment:
+    """A comment in the conversation of an issue. Anyone can write one."""
+
+    author: str | None
+    text: str
+    url: str
+
+
 class Repository:
     """The default branch, or the commit in `commit` once it is set."""
 
@@ -205,6 +214,19 @@ class Repository:
 
     def update_body(self, pull_request: PullRequest, body: str) -> None:
         self._call("update_pull_request", pullNumber=pull_request.number, body=body)
+
+    def issue_comments(self, number: int) -> list[IssueComment]:
+        """All of them, from the oldest to the newest."""
+        found = []
+        page = 1
+        while comments := json.loads(
+            self._call("issue_read", method="get_comments", issue_number=number, perPage=100, page=page)
+        ):
+            for comment in comments:
+                author = (comment.get("user") or {}).get("login")
+                found.append(IssueComment(author, comment.get("body") or "", comment["html_url"]))
+            page += 1
+        return found
 
     def comment(self, issue_number: int, text: str) -> None:
         self._call("add_issue_comment", issue_number=issue_number, body=text)

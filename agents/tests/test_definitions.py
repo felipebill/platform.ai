@@ -48,16 +48,17 @@ def test_selects_a_definition_by_filename(definition):
     assert load_named_agent(definition.parent, "coder") == load_agent(definition)
 
 
-def test_reviewer_has_only_read_tools_and_lower_limits():
+@pytest.mark.parametrize("name", ["reviewer", "planner"])
+def test_the_other_agents_have_only_read_tools_and_lower_limits(name):
     definitions = Path(__file__).resolve().parents[1] / "definitions"
-    reviewer = load_named_agent(definitions, "reviewer")
+    agent = load_named_agent(definitions, name)
     coder = load_named_agent(definitions, "coder")
 
-    assert reviewer.name == "reviewer"
-    assert reviewer.tools == ("get_repository_tree", "get_file_contents")
-    assert reviewer.limits["max_changes"] == 0
-    for name, limit in reviewer.limits.items():
-        assert limit < coder.limits.get(name, getattr(guardrails, name.upper()))
+    assert agent.name == name
+    assert agent.tools == ("get_repository_tree", "get_file_contents")
+    assert agent.limits["max_changes"] == 0
+    for limit_name, limit in agent.limits.items():
+        assert limit < coder.limits.get(limit_name, getattr(guardrails, limit_name.upper()))
 
 
 def test_unknown_agent_lists_the_available_definitions(definition):

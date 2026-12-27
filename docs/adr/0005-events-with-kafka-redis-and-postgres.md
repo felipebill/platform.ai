@@ -47,6 +47,8 @@ A source adapter turns what a person asked for into an event. The adapter applie
 
 Two writes cannot be done at once in Postgres and in Kafka. So the adapter first records the request as `waiting`, then publishes it, and only then marks it as published. If it stops in between, it publishes again when it starts, and the worker ignores the copy.
 
+A source outside GitHub, such as Jira, first copies the request to an issue on GitHub, and the task key is the one of that issue. So the workers, the lock and the pull request are the same for every source. The graph accepts an issue of our own App, because only a source can open one.
+
 ### The worker
 
 1. Take a message, and stop taking others from the same partition. Keep calling Kafka during the run, so that it knows the worker is alive.

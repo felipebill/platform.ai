@@ -18,6 +18,8 @@ PERMISSIONS = {"contents": "write", "pull_requests": "write", "issues": "read"}
 READ_ISSUES_PERMISSIONS = {"issues": "read"}
 # For a token that can only explain on the issue why a run failed.
 COMMENT_PERMISSIONS = {"issues": "write"}
+# For a source that also says where the pull request is.
+READ_PERMISSIONS = {"issues": "read", "pull_requests": "read"}
 
 
 class GitHubAppError(ServiceError):
@@ -31,6 +33,19 @@ def installation_token(
     permissions: Mapping[str, str] = PERMISSIONS,
 ) -> str:
     """Return a token for `repo` ("owner/name") only, issued to the App."""
+    app_jwt, installation = _installation(env, repo, api)
+    body = {"repositories": [repo.partition("/")[2]], "permissions": dict(permissions)}
+    return _request(f"{api}/app/installations/{installation['id']}/access_tokens", app_jwt, body)["token"]
+
+
+def app_login(env: Mapping[str, str], repo: str, api: str = GITHUB_API) -> str:
+    """The author of what the App writes. No person can have a name with these brackets."""
+    _, installation = _installation(env, repo, api)
+    return f"{installation['app_slug']}[bot]"
+
+
+def _installation(env: Mapping[str, str], repo: str, api: str) -> tuple[str, dict]:
+    """The key to act as the App, and its installation on the repository."""
     app_id = _setting(env, "GITHUB_APP_ID")
     key_path = Path(_setting(env, "GITHUB_APP_PRIVATE_KEY_PATH")).expanduser()
     try:
@@ -45,9 +60,7 @@ def installation_token(
     except (ValueError, jwt.PyJWTError) as error:
         raise GitHubAppError(f"{key_path} is not a valid private key: {error}") from error
 
-    installation = _request(f"{api}/repos/{repo}/installation", app_jwt)
-    body = {"repositories": [repo.partition("/")[2]], "permissions": dict(permissions)}
-    return _request(f"{api}/app/installations/{installation['id']}/access_tokens", app_jwt, body)["token"]
+    return app_jwt, _request(f"{api}/repos/{repo}/installation", app_jwt)
 
 
 def _setting(env: Mapping[str, str], name: str) -> str:

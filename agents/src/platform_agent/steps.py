@@ -88,11 +88,13 @@ class Steps:
         comments: Repository | None = None,
         before_step: Callable[[], None] | None = None,
         on_start: Callable[[], None] | None = None,
+        app_login: Callable[[], str] | None = None,
     ) -> None:
         """`comments` has a token that writes to issues, and only a run that asks for approval needs it.
 
         `before_step` raises an error when the run has to stop. The steps before it are already saved.
         `on_start` is called once the issue is known to be approved, and must not raise an error.
+        `app_login` gives the author of the issues that a source copied from another service.
         """
         self.repository = repository
         self.agent = agent
@@ -101,6 +103,7 @@ class Steps:
         self.comments = comments
         self.before_step = before_step
         self.on_start = on_start
+        self.app_login = app_login
         self.gateway = gateway
         self.budget = budget
         self.recorder = recorder
@@ -374,12 +377,15 @@ class Steps:
 
     def _approved_issue(self, number: int) -> Issue:
         issue = self.repository.issue(number)
+        # Asked only when it matters. No person has a name that ends like this.
+        is_app = issue.author.endswith("[bot]")
         check_issue(
             number=issue.number,
             author=issue.author,
             labels=issue.labels,
             state=issue.state,
             owner=self.repository.owner,
+            app=self.app_login() if is_app and self.app_login else "",
         )
         return issue
 

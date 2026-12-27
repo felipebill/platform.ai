@@ -7,6 +7,7 @@ from .errors import Refused
 from .events import RequestEvent, make_request_id
 from .github import SOURCE, Repository, task_key
 from .guardrails import AGENT_LABEL, check_issue
+from .jira_source import is_copy
 
 
 class GitHubSource:
@@ -23,6 +24,8 @@ class GitHubSource:
         """The approved issues. An issue is one request, so it gives the same id each time."""
         self.refused = {}
         for issue in self.repository.open_issues(AGENT_LABEL):
+            if is_copy(issue, self.repository.owner):
+                continue
             try:
                 # The worker checks it again, because the issue can change while it waits.
                 check_issue(

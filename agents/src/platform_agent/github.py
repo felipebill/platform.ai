@@ -260,6 +260,13 @@ class Repository:
     def comment(self, issue_number: int, text: str) -> None:
         self._write("add_issue_comment", issue_number=issue_number, body=text)
 
+    def create_issue(self, title: str, body: str, labels: Collection[str]) -> int:
+        """Returns its number."""
+        reply = json.loads(
+            self._write("issue_write", method="create", title=title, body=body, labels=sorted(labels))
+        )
+        return int(reply["url"].rsplit("/", 1)[1])
+
     def add_label(self, pull_request: PullRequest, label: str) -> None:
         # The tool replaces the whole list, so the existing labels are sent again.
         labels = sorted(pull_request.labels | {label})

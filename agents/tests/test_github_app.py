@@ -6,7 +6,7 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
-from platform_agent.github_app import GitHubAppError, installation_token
+from platform_agent.github_app import GitHubAppError, app_login, installation_token
 
 
 @pytest.fixture(scope="module")
@@ -34,7 +34,7 @@ def github(private_key):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             found = self.path == "/repos/me/app/installation"
-            self.answer(200 if found else 404, {"id": 42})
+            self.answer(200 if found else 404, {"id": 42, "app_slug": "my-agent"})
 
         def do_POST(self):
             server.requested = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -67,6 +67,10 @@ def test_token_is_limited_to_the_repository_and_permissions(env, github):
         "repositories": ["app"],
         "permissions": {"contents": "write", "pull_requests": "write", "issues": "read"},
     }
+
+
+def test_the_name_of_the_app(env, github):
+    assert app_login(env, "me/app", github.url) == "my-agent[bot]"
 
 
 def test_app_not_installed(env, github):

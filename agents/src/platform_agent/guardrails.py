@@ -47,13 +47,18 @@ BLOCKED_PATHS = (
 )
 
 
-def check_issue(*, number: int, author: str, labels: Collection[str], state: str, owner: str) -> None:
+def check_issue(
+    *, number: int, author: str, labels: Collection[str], state: str, owner: str, app: str = ""
+) -> None:
     """Refuse anything the owner of the repository did not write and approve.
 
     The repository is public: anyone can open an issue, and its text is given to the
     model. Only people with write access can add a label.
+
+    `app` is our own App. It only opens an issue to copy a request that a source already
+    checked, and the token of a run cannot open one.
     """
-    if not is_from_owner(author, owner):
+    if not is_from_owner(author, owner) and not (app and author == app):
         raise Refused(f"issue #{number} was opened by {author}, not by {owner}")
     if AGENT_LABEL not in labels:
         raise Refused(f"issue #{number} does not have the label '{AGENT_LABEL}'")

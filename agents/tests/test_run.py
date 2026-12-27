@@ -322,7 +322,14 @@ def update_pull_request(github, pullNumber, body, **_):  # noqa: N803
     github.pulls[pullNumber - 50]["body"] = body
 
 
-def issue_write(github, method, issue_number, labels, **_):
+def issue_write(github, method, labels, issue_number=0, title="", body="", **_):
+    if method == "create":
+        # The list has the name of the App without its brackets, and the issue has them.
+        number = 100 + len(github.approved)
+        copy = {**ISSUE, "number": number, "title": title, "body": body, "labels": labels}
+        github.approved.append({**copy, "state": "OPEN", "user": {"login": "platform-agent"}})
+        github.issue = {**copy, "user": {"login": "platform-agent[bot]"}}
+        return {"id": "1", "url": f"https://github.com/me/app/issues/{number}"}
     assert method == "update"
     github.pulls[issue_number - 50]["labels"] = labels
 
@@ -347,6 +354,7 @@ def gateway(monkeypatch, tmp_path):
         "installation_token",
         lambda env, repo, permissions=None: "ghs_comment" if permissions else "ghs_test",
     )
+    monkeypatch.setattr(cli, "app_login", lambda env, repo: "platform-agent[bot]")
     monkeypatch.setenv("PLATFORM_DATABASE_URL", "unused")
     server.checkpoints = InMemorySaver()
     server.model_calls = FakeModelCalls()

@@ -14,6 +14,8 @@ from .errors import ServiceError
 GITHUB_API = "https://api.github.com"
 # Asked for on every token, so extra permissions given to the App are not passed on.
 PERMISSIONS = {"contents": "write", "pull_requests": "write", "issues": "read"}
+# For the source of the queue, which only looks for approved issues.
+READ_ISSUES_PERMISSIONS = {"issues": "read"}
 # For a token that can only explain on the issue why a run failed.
 COMMENT_PERMISSIONS = {"issues": "write"}
 

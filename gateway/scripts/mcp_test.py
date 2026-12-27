@@ -13,6 +13,7 @@ AGENT_ENV = ROOT / "agents" / ".env"
 GATEWAY_ENV = ROOT / "gateway" / ".env"
 EXPECTED_TOOLS = {
     "issue_read",
+    "list_issues",
     "get_file_contents",
     "get_repository_tree",
     "list_pull_requests",

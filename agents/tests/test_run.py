@@ -88,6 +88,8 @@ class FakeGateway(ThreadingHTTPServer):
     def __init__(self):
         super().__init__(("127.0.0.1", 0), Handler)
         self.issue = dict(ISSUE)
+        # What `list_issues` finds, in capital letters as in GitHub.
+        self.approved = [{**ISSUE, "state": "OPEN"}]
         self.answers = [read("README.md"), PROPOSAL]
         # The reviewer is apart, so that a test about the coder does not depend on it.
         self.review_answers = []
@@ -245,6 +247,12 @@ class Handler(BaseHTTPRequestHandler):
             return text(json.dumps(github.list_pulls(**arguments) if arguments["page"] == 1 else []))
         if name == "github-pull_request_read":
             return text(json.dumps(self.review(**arguments)))
+        if name == "github-list_issues":
+            assert (arguments["state"], arguments["labels"]) == ("OPEN", ["agent"])
+            # One in each page.
+            page = int(arguments.get("after", "0"))
+            info = {"hasNextPage": page + 1 < len(github.approved), "endCursor": str(page + 1)}
+            return text(json.dumps({"issues": github.approved[page : page + 1], "pageInfo": info}))
         commit = arguments.get("tree_sha") or arguments.get("sha")
         branch = arguments.get("ref", "refs/heads/main").removeprefix("refs/heads/")
         files = github.commits[commit or github.branches[branch]]

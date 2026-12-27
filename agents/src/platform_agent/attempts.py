@@ -4,7 +4,7 @@ Kafka can deliver a request twice, and the lock in Redis can be lost. This table
 decides whether a request still has to run and whether a worker can still write.
 """
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Literal
@@ -12,6 +12,7 @@ from typing import Literal
 import psycopg
 
 from .errors import AgentError, ServiceError
+from .events import RequestEvent
 from .locks import Lock, Locks, TaskLost
 
 # A request in one of these does not run again, unless a person sends it back.
@@ -22,6 +23,8 @@ SELECT pg_advisory_xact_lock(47);
 CREATE TABLE IF NOT EXISTS requests (
     request_id text PRIMARY KEY,
     task_key text NOT NULL,
+    event text NOT NULL,
+    published_at timestamptz,  -- empty while Kafka may not have it
     state text NOT NULL DEFAULT 'waiting'
         CHECK (state IN ('waiting', 'running', 'finished', 'waiting for a person', 'failed')),
     attempt integer NOT NULL DEFAULT 0,
@@ -30,6 +33,12 @@ CREATE TABLE IF NOT EXISTS requests (
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS requests_task_key ON requests (task_key);
+"""
+
+# Another process can publish at the same time, and takes a different row.
+_NEXT_TO_PUBLISH = """
+SELECT request_id, event FROM requests WHERE published_at IS NULL AND state = 'waiting'
+ORDER BY created_at, request_id LIMIT 1 FOR UPDATE SKIP LOCKED
 """
 
 # The attempt of another request of the same issue is over too, and that request waits for its turn again.
@@ -59,14 +68,37 @@ class Requests:
     def __init__(self, connection: psycopg.Connection) -> None:
         self.connection = connection
 
-    def add(self, request_id: str, task_key: str) -> bool:
+    def add(self, event: RequestEvent) -> bool:
         """Record a request that waits. Returns whether it is new, because a source can be read twice."""
         with _explained():
-            added = self.connection.execute(
-                "INSERT INTO requests (request_id, task_key) VALUES (%s, %s) ON CONFLICT DO NOTHING",
-                (request_id, task_key),
-            )
+            query = """
+                INSERT INTO requests (request_id, task_key, event) VALUES (%s, %s, %s)
+                ON CONFLICT DO NOTHING
+            """
+            added = self.connection.execute(query, (event.request_id, event.task_key, event.to_json()))
             return added.rowcount == 1
+
+    def publish_next(self, publish: Callable[[RequestEvent], None]) -> RequestEvent | None:
+        """Publish the oldest request that was not published. If it fails, the request stays for later."""
+        with _explained(), self.connection.transaction():
+            found = self.connection.execute(_NEXT_TO_PUBLISH).fetchone()
+            if found is None:
+                return None
+            request_id, text = found
+            event = RequestEvent.from_json(text)
+            publish(event)
+            query = "UPDATE requests SET published_at = now(), updated_at = now() WHERE request_id = %s"
+            self.connection.execute(query, (request_id,))
+            return event
+
+    def publish_again(self) -> int:
+        """After Kafka lost its data: every request that did not end is published again."""
+        with _explained():
+            query = """
+                UPDATE requests SET published_at = NULL, state = 'waiting', updated_at = now()
+                WHERE published_at IS NOT NULL AND state IN ('waiting', 'running')
+            """
+            return self.connection.execute(query).rowcount
 
     def state(self, request_id: str) -> tuple[str, int]:
         """The state, and the number of the last attempt."""

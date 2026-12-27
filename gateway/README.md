@@ -85,6 +85,7 @@ The gateway connects to GitHub's [remote MCP server](https://github.com/github/g
 | Tool | Use |
 |---|---|
 | `issue_read` | Read an issue |
+| `list_issues` | Find the approved issues |
 | `get_file_contents` | Read files and folders |
 | `get_repository_tree` | List all the files |
 | `list_pull_requests` | Find open pull requests |
@@ -116,7 +117,7 @@ It creates the branch `test/gateway-pr`, commits one file and opens a pull reque
 
 ## Kafka and Redis
 
-v0.5.0 starts the agents with events, and needs two more services. [ADR 0005](../docs/adr/0005-events-with-kafka-redis-and-postgres.md) says why. Today only the [lock of the agents](../agents/README.md#keep-two-runs-away-from-the-same-issue) uses Redis, and nothing uses Kafka. The gateway and `platform-agent run` work without them.
+v0.5.0 starts the agents with events, and needs two more services. [ADR 0005](../docs/adr/0005-events-with-kafka-redis-and-postgres.md) says why. The [lock of the agents](../agents/README.md#keep-two-runs-away-from-the-same-issue) uses Redis, and the [queue of approved issues](../agents/README.md#put-the-approved-issues-in-the-queue) uses Kafka. The gateway and `platform-agent run` work without them.
 
 They are in a profile of Compose, so they start only when you ask. You need Docker Compose 2.30 or later, and about 400 MB of memory:
 

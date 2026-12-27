@@ -526,6 +526,19 @@ def print_conversation(env: dict[str, str | None], run_id: str, *, short: bool =
         print(_headline(number, event, tool))
         if not short:
             print(f"{json.dumps(event.content, indent=2, ensure_ascii=False)}\n")
+    if calls := [event for event in events if event.tokens]:
+        print(_describe_tokens(calls))
+
+
+def _describe_tokens(calls: list[Event]) -> str:
+    """The sum of a run. The calls from before the numbers were recorded are only in the total."""
+    text = f"{len(calls)} calls to the model, with {sum(call.tokens for call in calls):,} tokens."
+    known = [call for call in calls if call.input_tokens and call.cached_tokens is not None]
+    if known:
+        sent = sum(call.input_tokens for call in known)
+        cached = sum(call.cached_tokens for call in known)
+        text += f" From the cache: {cached:,} of {sent:,} input tokens ({cached / sent:.0%})."
+    return text
 
 
 def _tool_details(event: Event) -> str:
@@ -539,7 +552,7 @@ def _tool_details(event: Event) -> str:
 
 def _headline(number: int, event: Event, tool: str) -> str:
     who = f"{event.step}, {event.agent}" if event.agent else event.step
-    spent = f", {event.tokens} tokens" if event.tokens else ""
+    spent = f", {event.used}" if event.tokens else ""
     spent += f", US$ {event.cost:.4f}" if event.cost is not None else ""
     details = f": {tool}" if tool else ""
     when = event.created_at.astimezone()

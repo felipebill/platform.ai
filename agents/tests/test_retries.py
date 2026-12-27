@@ -7,6 +7,7 @@ from platform_agent import cli, runtime, spending
 from platform_agent.errors import AgentError, ServiceError
 from platform_agent.graph import RETRY
 from platform_agent.reporting import failure_comment
+from platform_agent.tokens import Tokens
 from test_checkpoints import DATABASE_URL, continue_run, saved, stop  # noqa: F401 - a fixture
 from test_run import PROPOSAL, gateway, read  # noqa: F401 - a fixture
 
@@ -168,4 +169,4 @@ def test_a_database_that_stops_is_explained():
     with spending.open_model_calls(DATABASE_URL) as calls:
         calls.connection.close()
         with pytest.raises(ServiceError, match="cannot record the cost"):
-            calls.add("1", "coder", "model", 1, 0.1)
+            calls.add("1", "coder", "model", Tokens(1), 0.1)

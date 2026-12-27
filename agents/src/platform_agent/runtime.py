@@ -29,6 +29,7 @@ from .guardrails import (
     check_tools,
 )
 from .spending import RunBudget
+from .tokens import Tokens
 
 # The virtual key in LiteLLM, and the account in OpenAI.
 _NO_BUDGET = (
@@ -216,7 +217,7 @@ class _Limits(AgentMiddleware):
         tokens, cost = _spent(message)
         known = cost is not None and self.usage.cost is not None
         self.usage.cost = self.usage.cost + cost if known else None
-        self.usage.tokens += tokens
+        self.usage.tokens += tokens.total
         self.budget.add(self.usage.agent, self.usage.model, tokens, cost)
 
 
@@ -273,10 +274,10 @@ class _Conversation(AgentMiddleware):
         self.record.add("message", content, *_spent(message))
 
 
-def _spent(message) -> tuple[int, float | None]:
+def _spent(message) -> tuple[Tokens, float | None]:
     """The tokens and the cost of an answer. The gateway does not always know the cost."""
     cost = message.response_metadata.get("headers", {}).get("x-litellm-response-cost")
-    tokens = (message.usage_metadata or {}).get("total_tokens", 0)
+    tokens = Tokens.from_usage(message.response_metadata.get("token_usage") or {})
     return tokens, float(cost) if cost is not None else None
 
 

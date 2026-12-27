@@ -18,6 +18,7 @@ from langsmith import tracing_context
 from psycopg.rows import dict_row
 
 from .errors import AgentError, ServiceError, TemporaryError
+from .log import context, say
 from .steps import RunState, Steps, after_approve, after_ask, after_check, after_read, after_review
 
 # Who does the work of a step.
@@ -35,7 +36,7 @@ STEP_STYLES = {
 def _should_retry(error: Exception) -> bool:
     if not isinstance(error, TemporaryError):
         return False
-    print(f"Temporary failure: {error}", flush=True)
+    say(f"Temporary failure: {error}")
     return True
 
 
@@ -52,8 +53,10 @@ def build(steps: Steps | None, checkpoints: BaseCheckpointSaver | None = None) -
         action = getattr(steps, name) if steps is not None else _diagram_only
         if metadata is PERSON:
             action = _wait_for_person(action)
-        if steps is not None and steps.before_step:
-            action = _after(steps.before_step, action)
+        if steps is not None:
+            if steps.before_step:
+                action = _after(steps.before_step, action)
+            action = _with_name(name, action)
         graph.add_node(name, action, metadata=metadata, retry_policy=retry)
 
     add_step("read", CODE, RETRY)
@@ -95,6 +98,16 @@ def _after(check: Callable[[], None], step: Callable[[RunState], RunState]) -> C
     def action(state: RunState) -> RunState:
         check()
         return step(state)
+
+    return action
+
+
+def _with_name(name: str, step: Callable[[RunState], RunState]) -> Callable[[RunState], RunState]:
+    """Each line of the log says its step."""
+
+    def action(state: RunState) -> RunState:
+        with context(step=name):
+            return step(state)
 
     return action
 

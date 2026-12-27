@@ -21,6 +21,7 @@ from .errors import AgentError, Refused, ServiceError, TemporaryError
 from .events import RequestEvent
 from .guardrails import MAX_TASK_ATTEMPTS
 from .locks import TaskBusy, TaskLost
+from .log import context, say, warn
 from .task_queue import DEFAULT_SERVERS, TASKS
 
 GROUP = "agent.workers"
@@ -46,9 +47,13 @@ def run_until_it_ends(
 ) -> bool:
     """Whether the message can be confirmed. If not, Kafka delivers it again."""
 
-    def say(text: str) -> None:
-        print(f"{event.request_id}: {text}", flush=True)
+    with context(request_id=event.request_id, task_key=event.task_key):
+        return _run_until_it_ends(event, open_claim, execute, give_up, stop)
 
+
+def _run_until_it_ends(
+    event: RequestEvent, open_claim: OpenClaim, execute: Execute, give_up: GiveUp, stop: threading.Event
+) -> bool:
     is_waiting = False
     while not stop.is_set():
         seconds = RETRY_SECONDS
@@ -57,7 +62,7 @@ def run_until_it_ends(
                 if claim is None:
                     say("already ended, so there is nothing to do")
                     return True
-                if _work(event, claim, execute, give_up, say):
+                if _work(event, claim, execute, give_up):
                     return True
         except StopRequested:
             say("stopped. Another worker continues it")
@@ -85,17 +90,20 @@ def run_until_it_ends(
     return False
 
 
-def _work(
-    event: RequestEvent, claim: Claim, execute: Execute, give_up: GiveUp, say: Callable[[str], None]
-) -> bool:
+def _work(event: RequestEvent, claim: Claim, execute: Execute, give_up: GiveUp) -> bool:
     """One attempt. Returns whether the request ended."""
+    with context(run_id=claim.attempt.run_id, attempt=claim.attempt.number):
+        return _try(event, claim, execute, give_up)
+
+
+def _try(event: RequestEvent, claim: Claim, execute: Execute, give_up: GiveUp) -> bool:
     tries = claim.attempt.tries
     if tries > MAX_TASK_ATTEMPTS:
         # Every worker that tried it disappeared, and this one could be the next.
         _fail(event, claim, give_up, AgentError(f"it did not end in {MAX_TASK_ATTEMPTS} attempts"))
-        say("failed, because no worker could finish it")
+        say("failed, because no worker could finish it", "error")
         return True
-    say(f"run {claim.attempt.run_id}, attempt {tries} of {MAX_TASK_ATTEMPTS}")
+    say(f"attempt {tries} of {MAX_TASK_ATTEMPTS}")
     try:
         end = execute(event, claim)
     except StopRequested:
@@ -111,14 +119,15 @@ def _work(
     except Exception as error:
         if not isinstance(error, AgentError):
             # A mistake in our code must not stop the other runs of this worker.
-            traceback.print_exc()
+            details = traceback.format_exc()
             # Its text can have anything, and the reason is shown to people.
             error = AgentError(f"unexpected {type(error).__name__}. The details are in the log of the worker")
+            say(str(error), "error", details=details)
         if tries < MAX_TASK_ATTEMPTS:
-            say(f"attempt {tries} failed: {error}. Trying again in {RETRY_SECONDS} seconds")
+            warn(f"attempt {tries} failed: {error}. Trying again in {RETRY_SECONDS} seconds")
             return False
         _fail(event, claim, give_up, error)
-        say(f"failed after {tries} attempts: {error}")
+        say(f"failed after {tries} attempts: {error}", "error")
         return True
     claim.end(end)
     say(end)
@@ -206,7 +215,7 @@ class Worker:
             if error := message.error():
                 if str(error) != said:
                     said = str(error)
-                    print(f"Warning: Kafka says: {said}", flush=True)
+                    warn(f"Kafka says: {said}")
                 time.sleep(POLL_SECONDS)
             elif not self.stop.is_set():
                 self._start(threads, message)
@@ -221,10 +230,10 @@ class Worker:
             try:
                 self.reject(message, reason)
             except TemporaryError as problem:
-                print(f"Warning: {problem}. {reason}", flush=True)
+                warn(f"{problem}. {reason}")
                 self._read_again(message)
                 return
-            print(f"Ignored: {reason}", flush=True)
+            say(f"Ignored: {reason}")
             self._commit(message)
             return
         self.jobs.append(_Job(message, threads.submit(self.run, event)))
@@ -240,7 +249,7 @@ class Worker:
             self.consumer.commit(message, asynchronous=False)
         except KafkaException as error:
             # It is delivered again, and the record in Postgres says that it ended.
-            print(f"Warning: Kafka did not take a confirmation: {error}", flush=True)
+            warn(f"Kafka did not take a confirmation: {error}")
 
     def _read_again(self, message: Message) -> None:
         """Without this, the confirmation of the next message would skip this one."""

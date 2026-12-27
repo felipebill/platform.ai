@@ -25,6 +25,14 @@ def failure_comment(
     )
 
 
+def started_comment(*, run_id: str, agent: str) -> str:
+    return (
+        f"The agent `{agent}` started to work on this issue, in the run `{run_id}`.\n\n"
+        "If something has to change, the result is a pull request with the same run in its text.\n\n"
+        f"To follow it: `platform-agent status`, and `platform-agent log {run_id}` for the details."
+    )
+
+
 def _reason(error: Exception) -> str:
     if isinstance(error, TemporaryError):
         return "A service did not answer, also after waiting. The details are in the output of the run."

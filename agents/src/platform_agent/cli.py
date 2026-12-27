@@ -9,13 +9,14 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from confluent_kafka import Message
 from dotenv import dotenv_values
 
+from . import log
 from .attempts import Claim, End, Failure, claim, open_requests
 from .conversation import Event, EventStore, Recorder, open_conversations
 from .definitions import load_named_agent
@@ -37,10 +38,12 @@ from .graph import (
 from .guardrails import AGENT_LABEL, MAX_TASK_ATTEMPTS
 from .intake import take_requests
 from .locks import TaskLost, open_locks
+from .log import say, warn
 from .mcp import McpClient
-from .reporting import failure_comment
+from .reporting import failure_comment, started_comment
 from .runtime import Gateway
 from .spending import RunBudget, open_model_calls
+from .status import describe_tasks, read_tasks
 from .steps import STATE_VERSION, RunState, Steps
 from .task_queue import DEFAULT_SERVERS, FAILED_TASKS, TaskQueue
 from .worker import StopRequested, Worker, run_until_it_ends
@@ -80,6 +83,8 @@ def main() -> None:
     worker_parser.add_argument(
         "--parallel", type=int, choices=range(1, 5), default=2, help="runs at the same time (default: 2)"
     )
+    status_parser = commands.add_parser("status", help="show the tasks of the workers and their cost")
+    status_parser.add_argument("--all", action="store_true", help="show all the finished tasks")
     commands.add_parser("failed", help="list the tasks that the workers gave up on")
     send_back_parser = commands.add_parser("send-back", help="put a failed task in the queue again")
     send_back_parser.add_argument("run", help="id of the run, shown by `platform-agent failed`")
@@ -98,6 +103,7 @@ def main() -> None:
         # Windows consoles may not use UTF-8, and the model may answer with any character.
         sys.stdout.reconfigure(errors="replace")
         env = {**dotenv_values(ENV_FILE), **os.environ}
+        _configure_log(env, args.command)
         if args.command == "continue":
             continue_run(env, args.run)
         elif args.command == "source":
@@ -112,6 +118,8 @@ def main() -> None:
             )
         elif args.command == "worker":
             work(env, args.parallel)
+        elif args.command == "status":
+            print_status(env, show_all=args.all)
         elif args.command == "failed":
             print_failed(env)
         elif args.command == "send-back":
@@ -130,9 +138,31 @@ def main() -> None:
                 agent_name=args.agent,
             )
     except Refused as error:
-        raise SystemExit(f"Refused: {error}") from error
+        raise _exit(f"Refused: {error}") from error
     except AgentError as error:
-        raise SystemExit(f"Failed: {error}") from error
+        raise _exit(f"Failed: {error}") from error
+
+
+def _configure_log(env: dict[str, str | None], command: str) -> None:
+    """Without a terminal, programs read the output. The other commands are always for a person."""
+    kind = env.get("PLATFORM_LOG") or "text"
+    if kind not in ("text", "json"):
+        raise AgentError(f"PLATFORM_LOG must be text or json, not {kind!r}")
+    secrets = [env.get("LITELLM_API_KEY") or ""]
+    for name in ("PLATFORM_DATABASE_URL", "PLATFORM_REDIS_URL"):
+        password = urlsplit(env.get(name) or "").password or ""
+        # In a URL, a password can be written in another way.
+        secrets += [password, unquote(password)]
+    # A very short one would hide parts of other words, and it protects nothing.
+    secrets = [secret for secret in secrets if len(secret) >= 6]
+    log.configure(as_json=kind == "json" and command in ("source", "worker"), secrets=secrets)
+
+
+def _exit(message: str) -> SystemExit:
+    if not log.is_json():
+        return SystemExit(message)
+    say(message, "error")
+    return SystemExit(1)
 
 
 def run(
@@ -164,7 +194,7 @@ def run(
         _lock(env, state) as before_write,
     ):
         steps = _steps(env, state, RunBudget(calls, run_id), events, before_write)
-        print(f"Run {run_id}. If it stops: platform-agent continue {run_id}", flush=True)
+        say(f"Run {run_id}. If it stops: platform-agent continue {run_id}")
         _run_and_explain(env, steps, checkpoints, run_id, state)
 
 
@@ -182,9 +212,9 @@ def continue_run(env: dict[str, str | None], run_id: str) -> None:
             steps = _steps(env, state, RunBudget(calls, run_id), events, before_write)
             step = next_step(steps, checkpoints, run_id)
             if step is None:
-                print(f"Run {run_id} already finished.")
+                say(f"Run {run_id} already finished.")
                 return
-            print(f"Continuing run {run_id} from the step '{step}'", flush=True)
+            say(f"Continuing run {run_id} from the step '{step}'")
             _run_and_explain(env, steps, checkpoints, run_id)
 
 
@@ -214,17 +244,17 @@ def watch_issues(
     if dry_run:
         source = _github_source(env, repo, agent_name)
         for event in source.read_requests():
-            print(f"Approved: {_describe(event)}")
+            say(f"Approved: {_describe(event)}")
         for reason in source.refused.values():
-            print(f"Refused: {reason}")
-        print("Dry run: nothing was published.")
+            say(f"Refused: {reason}")
+        say("Dry run: nothing was published.")
         return
     database_url = _database_url(env)
     if publish_again:
         with open_requests(database_url) as requests:
-            print(f"{requests.publish_again()} requests will be published again.")
+            say(f"{requests.publish_again()} requests will be published again.")
     said: set[str] = set()
-    print(f"Reading the issues of {repo} with the label '{AGENT_LABEL}'.", flush=True)
+    say(f"Reading the issues of {repo} with the label '{AGENT_LABEL}'.")
     try:
         while True:
             try:
@@ -233,12 +263,12 @@ def watch_issues(
                 if once:
                     raise
                 # Everything is created again the next time, so it does not matter which service stopped.
-                print(f"Warning: {error}. Trying again in {every} seconds.", flush=True)
+                warn(f"{error}. Trying again in {every} seconds.")
             if once:
                 return
             time.sleep(every)
     except KeyboardInterrupt:
-        print("Stopped. The next start goes on from here.")
+        say("Stopped. The next start goes on from here.")
 
 
 def _take_issues(
@@ -249,14 +279,14 @@ def _take_issues(
 
     def publish(event: RequestEvent) -> None:
         queue.publish(event)
-        print(f"Published: {_describe(event)}", flush=True)
+        say(f"Published: {_describe(event)}")
 
     with open_requests(database_url) as requests:
         take_requests(source, requests, publish)
     for reason in source.refused.values():
         # Each reason once, and not in every read.
         if reason not in said:
-            print(f"Refused: {reason}", flush=True)
+            say(f"Refused: {reason}")
             said.add(reason)
 
 
@@ -278,9 +308,9 @@ def work(env: dict[str, str | None], parallel: int) -> None:
     def ask_to_stop(*_: object) -> None:
         if stop.is_set():
             # The second time, the person does not want to wait. The steps that ended are saved.
-            print("Stopped without waiting. Another worker continues in about a minute.", flush=True)
+            say("Stopped without waiting. Another worker continues in about a minute.")
             os._exit(1)
-        print("Stopping after the current steps. Press Ctrl+C again to stop now.", flush=True)
+        say("Stopping after the current steps. Press Ctrl+C again to stop now.")
         stop.set()
 
     signal.signal(signal.SIGINT, ask_to_stop)
@@ -319,7 +349,7 @@ def work(env: dict[str, str | None], parallel: int) -> None:
             failed_tasks.publish_failed(value, key, str(error), run_id=run_id, attempts=attempts)
         except ServiceError as problem:
             # `platform-agent failed` still shows it, because Postgres has the record.
-            print(f"Warning: {problem}", flush=True)
+            warn(f"{problem}")
 
     def reject(message: Message, reason: str) -> None:
         failed_tasks.publish_failed(message.value(), message.key(), reason)
@@ -327,9 +357,9 @@ def work(env: dict[str, str | None], parallel: int) -> None:
     def run_event(event: RequestEvent) -> bool:
         return run_until_it_ends(event, open_claim, execute, give_up, stop)
 
-    print(f"Waiting for tasks, up to {parallel} at the same time.", flush=True)
+    say(f"Waiting for tasks, up to {parallel} at the same time.")
     Worker(run_event, reject, stop, parallel=parallel, servers=servers).work()
-    print("Stopped.")
+    say("Stopped.")
 
 
 def _run_request(
@@ -358,6 +388,7 @@ def _run_request(
         if state.get("version") != STATE_VERSION:
             raise Refused(f"run {run_id} is from another version, which cannot be continued")
         steps = _steps(env, state, RunBudget(calls, run_id), events, current.check, before_step)
+        steps.on_start = lambda: _try_to_comment_start(env, repo, number, event.agent, current)
         if saved and next_step(steps, checkpoints, run_id) is None:
             # The worker stopped after the last step, and before it could record the end.
             return "finished"
@@ -367,6 +398,18 @@ def _run_request(
             _record_error(steps, checkpoints, run_id, error)
             raise
         return "waiting for a person" if next_step(steps, checkpoints, run_id) else "finished"
+
+
+def _try_to_comment_start(
+    env: dict[str, str | None], repo: str, number: int, agent: str, current: Claim
+) -> None:
+    text = started_comment(run_id=current.attempt.run_id, agent=agent)
+    try:
+        token = installation_token(env, repo, permissions=COMMENT_PERMISSIONS)
+        _repository(env, repo, token, current.check).comment(number, text)
+    except AgentError as problem:
+        # The work is worth more than its announcement.
+        warn(f"the start was not commented on the issue: {problem}")
 
 
 def _try_to_comment_giving_up(
@@ -389,7 +432,20 @@ def _try_to_comment_giving_up(
         token = installation_token(env, repo, permissions=COMMENT_PERMISSIONS)
         _repository(env, repo, token, current.check).comment(number, text)
     except AgentError as problem:
-        print(f"Warning: the reason was not commented on the issue: {problem}", flush=True)
+        warn(f"the reason was not commented on the issue: {problem}")
+
+
+def print_status(env: dict[str, str | None], *, show_all: bool) -> None:
+    database_url = _database_url(env)
+    redis_url = env.get("PLATFORM_REDIS_URL")
+    with (
+        open_requests(database_url) as requests,
+        # Creates the table of the costs, when nothing ran yet.
+        open_model_calls(database_url),
+        open_locks(redis_url) if redis_url else nullcontext() as locks,
+    ):
+        tasks = read_tasks(requests.connection, locks.is_held if locks else None)
+    print(describe_tasks(tasks, lambda event: _printable(_describe(event)), show_all=show_all))
 
 
 def print_failed(env: dict[str, str | None]) -> None:
@@ -436,7 +492,12 @@ def _issue(event: RequestEvent) -> tuple[str, int]:
 
 def _describe(event: RequestEvent) -> str:
     title = event.text.partition("\n")[0].removeprefix("# ")
-    return f"{' '.join(json.loads(event.task_key))} for '{event.agent}': {title}"
+    try:
+        task = " ".join(json.loads(event.task_key))
+    except (ValueError, TypeError):
+        # One strange record must not hide the others.
+        task = event.task_key
+    return f"{task} for '{event.agent}': {title}"
 
 
 def _seconds(value: str) -> int:
@@ -510,7 +571,7 @@ def _run_and_explain(
         run_graph(steps, checkpoints, run_id, state)
         # A run that ended without an error and has a next step waits for a person.
         if next_step(steps, checkpoints, run_id):
-            print(f"Waiting for your answer on the issue. After it: platform-agent continue {run_id}")
+            say(f"Waiting for your answer on the issue. After it: platform-agent continue {run_id}")
     except Refused as error:
         _record_error(steps, checkpoints, run_id, error)
         # The owner did not approve this issue, or took the approval back. Nothing is written there.
@@ -530,7 +591,7 @@ def _record_error(steps: Steps, checkpoints: BaseCheckpointSaver, run_id: str, e
         steps.recorder.error(error, step=next_step(steps, checkpoints, run_id) or "publish")
     except AgentError as problem:
         # The run already stopped, and its own error is the one to show.
-        print(f"Warning: the error is not in the conversation: {problem}")
+        warn(f"the error is not in the conversation: {problem}")
 
 
 def _try_to_comment_failure(
@@ -543,7 +604,7 @@ def _try_to_comment_failure(
     try:
         _comment_failure(env, steps, checkpoints, run_id, error)
     except AgentError as problem:
-        print(f"Warning: the reason was not commented on the issue: {problem}")
+        warn(f"the reason was not commented on the issue: {problem}")
 
 
 def _comment_failure(
@@ -563,7 +624,7 @@ def _comment_failure(
     token = installation_token(env, state["repo"], permissions=COMMENT_PERMISSIONS)
     steps.recorder.hide(token)
     _repository(env, state["repo"], token, steps.repository.before_write).comment(state["number"], text)
-    print(f"The reason was commented on issue #{state['number']}.")
+    say(f"The reason was commented on issue #{state['number']}.")
 
 
 def _steps(

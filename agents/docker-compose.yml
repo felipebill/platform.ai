@@ -13,6 +13,7 @@ x-agent: &agent
     PLATFORM_DATABASE_ADDRESS: postgres:5432
     PLATFORM_REDIS_URL: redis://redis:6379
     PLATFORM_KAFKA_SERVERS: kafka:19092
+    PLATFORM_LOG: json
     GITHUB_APP_PRIVATE_KEY_PATH: /run/secrets/github-app-key
   secrets: [github-app-key]
   networks: [gateway]

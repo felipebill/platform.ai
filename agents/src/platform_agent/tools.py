@@ -5,6 +5,7 @@ from collections.abc import Callable, Mapping
 
 from .github import File, Repository
 from .guardrails import MAX_FILE_BYTES, MAX_READ_BYTES
+from .log import say
 
 
 class ReadTools:
@@ -54,6 +55,6 @@ class ReadTools:
                 already_read = sum(self.files[p].size for p in self.contents if p not in self.changed)
                 if size + already_read > self.max_read_bytes:
                     return "Error: the limit of content per run was reached. Answer with what you have read"
-                print(f"  reading {path}", flush=True)
+                say(f"  reading {path}")
                 self.contents[path] = self.repository.read(path)
             return f"<file path='{path}'>\n{self.contents[path]}\n</file>"

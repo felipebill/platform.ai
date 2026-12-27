@@ -84,9 +84,11 @@ jobs:
           docker compose --profile events up --detach --wait --quiet-pull postgres redis kafka
           url="$(python3 scripts/create_database.py | sed -n 's/^PLATFORM_DATABASE_URL=//p')"
           echo "::add-mask::$url"
-          echo "TEST_DATABASE_URL=$url" >> "$GITHUB_ENV"
-          echo "TEST_REDIS_URL=redis://127.0.0.1:6380" >> "$GITHUB_ENV"
-          echo "TEST_KAFKA_SERVERS=127.0.0.1:9092" >> "$GITHUB_ENV"
+          {
+            echo "TEST_DATABASE_URL=$url"
+            echo "TEST_REDIS_URL=redis://127.0.0.1:6380"
+            echo "TEST_KAFKA_SERVERS=127.0.0.1:9092"
+          } >> "$GITHUB_ENV"
 
       - name: Run the tests
         run: |

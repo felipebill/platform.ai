@@ -147,8 +147,23 @@ The first command only shows the issues. The second one reads them every 60 seco
 - **An issue is approved** when it is open, was written by the owner of the repository and has the label `agent`. So add the label only when the work can start. Any other issue is left out, with the reason. The worker will check it again before it starts.
 - **Each issue is published once**, also after a restart. The table `requests` of Postgres remembers it, so removing the label and adding it again does not start the issue again. For that, [send it back](#look-at-the-failed-tasks) if it failed, or use `run`.
 - **If GitHub, Postgres or Kafka stops**, the process says so and tries again in the next read. What was not published waits in Postgres.
-- **It needs no public address**, because it asks GitHub. Its token can only read issues.
+- **It needs no public address**, because it asks GitHub. Its token can only read issues, unless it also reads [Jira](#take-requests-from-jira).
 - **If the data of Kafka is lost**, start it once with `--publish-again`. It publishes again every request that did not end.
+
+### Take requests from Jira
+
+The same `source` can also read a project of Jira Cloud. It copies each approved ticket to an issue on GitHub, and from there everything is the same as for any other issue.
+
+> **The title and the description of an approved ticket become as public as the repository.** Keys and tokens with a known format and mentions of people are hidden, but nothing else is.
+
+1. Create an [API token](https://id.atlassian.com/manage-profile/security/api-tokens) **without scopes**.
+2. Set `JIRA_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN` and `JIRA_PROJECT` in `agents/.env`.
+3. Run `platform-agent source --dry-run`. It shows the approved tickets and writes nothing.
+
+- **A ticket is approved** when it is not done, has the label `agent`, and only the account of the token created it and changed its title, its description or its labels. Anybody in the project can edit a ticket, so its history is read too. If another person changed any of these, it is left out for good: create a new ticket.
+- **The answers go to the ticket**: first a link to the issue, and at the end a link to the pull request, or to the issue if the agent failed.
+- **Each ticket is copied once.** A later change in the ticket does not reach the issue. To stop the work, remove the label `agent` from the issue on GitHub.
+- **If Jira stops**, the issues of GitHub are still read.
 
 ### Run the workers
 
@@ -346,6 +361,8 @@ A `Source` adapter implements `read_requests()` to yield new requests that pass 
 - Use `make_task_key(source, scope, native_task_id)` with a stable scope and the work item's native ID. For example, use the same repository ID and issue number for the original request and every follow-up on that issue. Do not use the comment ID as the task ID.
 
 The helpers keep identifier components separate even when they contain punctuation. Adapters must choose stable scopes, such as a repository or workspace ID, that distinguish places where native IDs can repeat. The module does not connect to any source or queue.
+
+A source outside GitHub copies the request to an issue first, as [`jira_source.py`](src/platform_agent/jira_source.py) does, and uses the task key of the issue. So the workers do not change.
 
 ## Develop
 

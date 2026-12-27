@@ -44,6 +44,13 @@ IF NOT EXISTS (
     -- The attempts that ended because the worker was asked to stop. They do not count for the limit.
     ALTER TABLE requests ADD COLUMN given_back integer NOT NULL DEFAULT 0;
 END IF;
+IF NOT EXISTS (
+    SELECT FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'requests' AND column_name = 'answered'
+) THEN
+    -- The end that the source already told to the person who asked.
+    ALTER TABLE requests ADD COLUMN answered text NOT NULL DEFAULT '';
+END IF;
 END $$;
 """
 
@@ -69,6 +76,11 @@ _GIVE_BACK = """
 UPDATE requests SET state = 'waiting', given_back = given_back + 1, updated_at = now()
 WHERE request_id = %s AND attempt = %s AND state = 'running'
 """
+_NOT_ANSWERED = """
+SELECT event, state, run_id FROM requests
+WHERE state IN ('finished', 'failed') AND answered <> state AND event::jsonb ->> 'source' = %s
+ORDER BY updated_at
+"""
 _END = """
 UPDATE requests SET state = %s, reason = %s, updated_at = now()
 WHERE request_id = %s AND attempt = %s AND state = 'running'
@@ -76,7 +88,8 @@ WHERE request_id = %s AND attempt = %s AND state = 'running'
 # The attempts of before do not count for the limit again. The run is the same, so its cost does.
 _SEND_BACK = """
 UPDATE requests
-SET state = 'waiting', published_at = NULL, reason = '', given_back = attempt, updated_at = now()
+SET state = 'waiting', published_at = NULL, reason = '', answered = '', given_back = attempt,
+    updated_at = now()
 WHERE run_id = %s AND state = 'failed'
 """
 
@@ -135,6 +148,22 @@ class Requests:
                 WHERE published_at IS NOT NULL AND state IN ('waiting', 'running')
             """
             return self.connection.execute(query).rowcount
+
+    def is_known(self, request_id: str) -> bool:
+        with _explained():
+            query = "SELECT FROM requests WHERE request_id = %s"
+            return self.connection.execute(query, (request_id,)).rowcount == 1
+
+    def answer_ends(self, source: str, answer: Callable[[RequestEvent, str, str], None]) -> None:
+        """Tell each end to the source. After an error, the ones that are left wait for the next time."""
+        with _explained():
+            rows = self.connection.execute(_NOT_ANSWERED, (source,)).fetchall()
+        for text, state, run_id in rows:
+            event = RequestEvent.from_json(text)
+            answer(event, state, run_id)
+            with _explained():
+                query = "UPDATE requests SET answered = %s WHERE request_id = %s"
+                self.connection.execute(query, (state, event.request_id))
 
     def failed(self) -> list[Failure]:
         """The requests that will not run again, unless a person sends them back. The newest is the last."""

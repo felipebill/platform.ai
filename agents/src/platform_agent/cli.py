@@ -8,7 +8,7 @@ import signal
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -23,7 +23,13 @@ from .definitions import load_named_agent
 from .errors import AgentError, Refused, ServiceError
 from .events import RequestEvent
 from .github import SOURCE, Repository, task_key
-from .github_app import COMMENT_PERMISSIONS, READ_ISSUES_PERMISSIONS, installation_token
+from .github_app import (
+    COMMENT_PERMISSIONS,
+    READ_ISSUES_PERMISSIONS,
+    READ_PERMISSIONS,
+    app_login,
+    installation_token,
+)
 from .github_source import GitHubSource
 from .graph import (
     BaseCheckpointSaver,
@@ -37,6 +43,9 @@ from .graph import (
 )
 from .guardrails import AGENT_LABEL, MAX_TASK_ATTEMPTS
 from .intake import take_requests
+from .jira import Jira
+from .jira_source import SOURCE as JIRA
+from .jira_source import JiraSource
 from .locks import TaskLost, open_locks
 from .log import say, warn
 from .mcp import McpClient
@@ -148,7 +157,7 @@ def _configure_log(env: dict[str, str | None], command: str) -> None:
     kind = env.get("PLATFORM_LOG") or "text"
     if kind not in ("text", "json"):
         raise AgentError(f"PLATFORM_LOG must be text or json, not {kind!r}")
-    secrets = [env.get("LITELLM_API_KEY") or ""]
+    secrets = [env.get("LITELLM_API_KEY") or "", env.get("JIRA_API_TOKEN") or ""]
     for name in ("PLATFORM_DATABASE_URL", "PLATFORM_REDIS_URL"):
         password = urlsplit(env.get(name) or "").password or ""
         # In a URL, a password can be written in another way.
@@ -245,7 +254,13 @@ def watch_issues(
         source = _github_source(env, repo, agent_name)
         for event in source.read_requests():
             say(f"Approved: {_describe(event)}")
-        for reason in source.refused.values():
+        refused = list(source.refused.values())
+        if jira := _jira(env):
+            tickets = _jira_source(env, repo, agent_name, jira, lambda request_id: False)
+            for ticket in tickets.approved():
+                say(f"Approved: ticket {ticket.key} for '{agent_name}': {_printable(ticket.title)}")
+            refused += tickets.refused.values()
+        for reason in refused:
             say(f"Refused: {reason}")
         say("Dry run: nothing was published.")
         return
@@ -255,6 +270,8 @@ def watch_issues(
             say(f"{requests.publish_again()} requests will be published again.")
     said: set[str] = set()
     say(f"Reading the issues of {repo} with the label '{AGENT_LABEL}'.")
+    if jira := _jira(env):
+        say(f"Reading the tickets of the project {jira.project} of Jira with the same label.")
     try:
         while True:
             try:
@@ -281,13 +298,41 @@ def _take_issues(
         queue.publish(event)
         say(f"Published: {_describe(event)}")
 
+    def explain(reasons: Iterable[str]) -> None:
+        for reason in reasons:
+            # Each reason once, and not in every read.
+            if reason not in said:
+                say(f"Refused: {reason}")
+                said.add(reason)
+
     with open_requests(database_url) as requests:
         take_requests(source, requests, publish)
-    for reason in source.refused.values():
-        # Each reason once, and not in every read.
-        if reason not in said:
-            say(f"Refused: {reason}")
-            said.add(reason)
+        explain(source.refused.values())
+        # The last one, so that a problem in Jira does not stop the issues of GitHub.
+        if jira := _jira(env):
+            tickets = _jira_source(env, repo, agent_name, jira, requests.is_known)
+            take_requests(tickets, requests, publish)
+            explain(tickets.refused.values())
+            requests.answer_ends(JIRA, tickets.reply_end)
+
+
+def _jira(env: dict[str, str | None]) -> Jira | None:
+    """Nothing when Jira is not used."""
+    if not env.get("JIRA_URL"):
+        return None
+    names = ("JIRA_URL", "JIRA_EMAIL", "JIRA_API_TOKEN", "JIRA_PROJECT")
+    return Jira(*(_require(env, name) for name in names))
+
+
+def _jira_source(
+    env: dict[str, str | None], repo: str, agent_name: str, jira: Jira, is_known: Callable[[str], bool]
+) -> JiraSource:
+    token = installation_token(env, repo, permissions=READ_PERMISSIONS)
+
+    def writer() -> Repository:
+        return _repository(env, repo, installation_token(env, repo, permissions=COMMENT_PERMISSIONS), None)
+
+    return JiraSource(jira, _repository(env, repo, token, None), agent_name, writer, is_known)
 
 
 def _github_source(env: dict[str, str | None], repo: str, agent_name: str) -> GitHubSource:
@@ -656,6 +701,7 @@ def _steps(
         planner=load_named_agent(DEFINITIONS_DIR, PLANNER),
         comments=comments,
         before_step=before_step,
+        app_login=lambda: app_login(env, repo),
     )
 
 

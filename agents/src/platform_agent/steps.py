@@ -14,6 +14,7 @@ from .errors import AgentError, Refused, ServiceError
 from .formatting import SETTINGS_FILE, PythonFormatter
 from .github import Comment, File, Issue, PullRequest, Repository
 from .guardrails import MAX_REVIEWS, check_contents, check_issue, check_text
+from .locks import TaskLost
 from .planner import (
     Plan,
     check_plan,
@@ -345,6 +346,8 @@ class Steps:
         if LABEL not in published.labels:
             try:
                 self.repository.add_label(published, LABEL)
+            except TaskLost:
+                raise
             except AgentError as error:
                 # The pull request is complete without it.
                 print(f"Warning: the label '{LABEL}' was not added: {error}")

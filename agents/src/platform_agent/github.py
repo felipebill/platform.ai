@@ -1,7 +1,7 @@
 """What the agent reads from and writes to GitHub, always through the gateway."""
 
 import json
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -74,16 +74,29 @@ class IssueComment:
     url: str
 
 
+def task_key(repo: str, number: int) -> str:
+    """The name of the work on an issue, for the lock. GitHub ignores the case of the repository."""
+    return f"github:{repo.lower()}#{number}"
+
+
 class Repository:
     """The default branch, or the commit in `commit` once it is set."""
 
-    def __init__(self, client: McpClient, repo: str) -> None:
+    def __init__(self, client: McpClient, repo: str, before_write: Callable[[], None] | None = None) -> None:
+        """`before_write` raises an error when this run is not allowed to write any more."""
         self.client = client
+        self.before_write = before_write
         self.owner, _, self.name = repo.partition("/")
         self.commit: str | None = None
 
     def _call(self, tool: str, **arguments: object) -> str:
         return self.client.call_tool(f"github-{tool}", {"owner": self.owner, "repo": self.name, **arguments})
+
+    def _write(self, tool: str, **arguments: object) -> str:
+        """Every call that changes something on GitHub comes through here."""
+        if self.before_write:
+            self.before_write()
+        return self._call(tool, **arguments)
 
     def issue(self, number: int) -> Issue:
         data = json.loads(self._call("issue_read", method="get", issue_number=number))
@@ -181,7 +194,7 @@ class Repository:
     def create_branch(self, branch: str) -> bool:
         """Whether it was created now. It is not an error if it was already there."""
         try:
-            self._call("create_branch", branch=branch)
+            self._write("create_branch", branch=branch)
         except McpError as error:
             if "Reference already exists" not in str(error):
                 raise
@@ -205,15 +218,15 @@ class Repository:
     def commit_files(self, branch: str, message: str, files: dict[str, str]) -> None:
         """Commit all the files at once: either all of them arrive, or none."""
         contents = [{"path": path, "content": content} for path, content in files.items()]
-        self._call("push_files", branch=branch, message=message, files=contents)
+        self._write("push_files", branch=branch, message=message, files=contents)
 
     def create_pull_request(self, branch: str, base: str, title: str, body: str) -> PullRequest:
-        reply = json.loads(self._call("create_pull_request", head=branch, base=base, title=title, body=body))
+        reply = json.loads(self._write("create_pull_request", head=branch, base=base, title=title, body=body))
         number = int(reply["url"].rsplit("/", 1)[1])
         return PullRequest(number, reply["url"], body, branch, commit="", labels=frozenset())
 
     def update_body(self, pull_request: PullRequest, body: str) -> None:
-        self._call("update_pull_request", pullNumber=pull_request.number, body=body)
+        self._write("update_pull_request", pullNumber=pull_request.number, body=body)
 
     def issue_comments(self, number: int) -> list[IssueComment]:
         """All of them, from the oldest to the newest."""
@@ -229,12 +242,12 @@ class Repository:
         return found
 
     def comment(self, issue_number: int, text: str) -> None:
-        self._call("add_issue_comment", issue_number=issue_number, body=text)
+        self._write("add_issue_comment", issue_number=issue_number, body=text)
 
     def add_label(self, pull_request: PullRequest, label: str) -> None:
         # The tool replaces the whole list, so the existing labels are sent again.
         labels = sorted(pull_request.labels | {label})
-        self._call("issue_write", method="update", issue_number=pull_request.number, labels=labels)
+        self._write("issue_write", method="update", issue_number=pull_request.number, labels=labels)
 
 
 def _pull_request(data: dict[str, Any]) -> PullRequest:

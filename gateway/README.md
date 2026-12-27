@@ -138,6 +138,15 @@ The first start creates two topics: `agent.tasks`, with the tasks that wait, and
 docker compose exec kafka ./kafka-topics.sh --bootstrap-server localhost:9092 --describe
 ```
 
+`agent.tasks.failed` has the tasks that the agents [gave up on](../agents/README.md#look-at-the-failed-tasks). To read them with their reasons:
+
+```bash
+docker compose exec kafka ./kafka-console-consumer.sh --bootstrap-server localhost:9092 \
+  --topic agent.tasks.failed --from-beginning --timeout-ms 10000 --formatter-property print.headers=true
+```
+
+It ends with a `TimeoutException` when there is nothing more to read.
+
 ## Everyday commands
 
 These commands ignore Kafka and Redis, unless you write `--profile events` after `docker compose`.

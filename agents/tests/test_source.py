@@ -49,7 +49,8 @@ def messages(topic, count):
     found, deadline = [], time.time() + 20
     while time.time() < deadline:
         message = consumer.poll(0.2)
-        if message and not message.error():
+        # A message without a value is false.
+        if message is not None and not message.error():
             found.append(message)
             if len(found) == count:
                 deadline = min(deadline, time.time() + 1)

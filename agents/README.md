@@ -145,7 +145,7 @@ platform-agent source
 The first command only shows the issues. The second one reads them every 60 seconds until you press Ctrl+C. It needs Kafka, from the [profile `events`](../gateway/README.md#kafka-and-redis) of the gateway.
 
 - **An issue is approved** when it is open, was written by the owner of the repository and has the label `agent`. So add the label only when the work can start. Any other issue is left out, with the reason. The worker will check it again before it starts.
-- **Each issue is published once**, also after a restart. The table `requests` of Postgres remembers it, so removing the label and adding it again does not start the issue again. For that, use `run`.
+- **Each issue is published once**, also after a restart. The table `requests` of Postgres remembers it, so removing the label and adding it again does not start the issue again. For that, [send it back](#look-at-the-failed-tasks) if it failed, or use `run`.
 - **If GitHub, Postgres or Kafka stops**, the process says so and tries again in the next read. What was not published waits in Postgres.
 - **It needs no public address**, because it asks GitHub. Its token can only read issues.
 - **If the data of Kafka is lost**, start it once with `--publish-again`. It publishes again every request that did not end.
@@ -168,12 +168,28 @@ This starts one source and two workers, with the settings of `agents/.env`. From
 
 - **The cost adds up.** Each run has its own [limit](#guardrails), and four can run at once. The budget of the virtual key limits all of them together.
 - **There is no plan to approve.** The label is the approval, and you review the pull request. For a plan first, use `run --plan` without the label.
-- **A run that fails is tried again**, up to 3 times, from the step where it stopped. All the attempts share the limit of the run. After the last one, the reason is commented on the issue. A refusal is not tried again.
+- **A run that fails is tried again**, up to 3 times, from the step where it stopped. All the attempts share the limit of the run. After the last one, the task [waits for you](#look-at-the-failed-tasks). A refusal is not tried again.
 - **A worker that disappears is replaced.** Another one continues its runs after about a minute.
 - **When you stop a worker**, it ends the current step, for up to 2 minutes, and saves it. The next start continues from there, and this does not count as an attempt.
 - **An issue is never worked on twice at the same time**, because of the [lock](#keep-two-runs-away-from-the-same-issue).
 
 After a change in the code or in the definitions, run `docker compose up -d --build` again. To run one worker without Docker, use `platform-agent worker`, with `PLATFORM_REDIS_URL` set.
+
+### Look at the failed tasks
+
+After 3 attempts, the agent gives up on a task, so that it does not spend more or delay the others. It comments the reason on the issue. To see all of them, and to try one again:
+
+```bash
+platform-agent failed
+platform-agent send-back 12-1f3a9c07
+```
+
+The first command shows the run, the issue and the reason of each one. The second one puts a task in the queue again, with 3 new attempts.
+
+- **Correct the cause first.** The same run continues from the step where it stopped, so the same problem would stop it again.
+- **The limit of the cost is still the same.** It counts all the attempts, also the ones before you sent the task back. For a run that reached its limit, or whose issue changed, use `run` to start over.
+- **A refusal is in the list too**, such as an issue that lost its label. Nothing is commented on the issue. If you approve it again, send it back.
+- **Other programs can read the failures** in the topic `agent.tasks.failed` of Kafka. Each message is the original task, and its headers have the reason, the run and the number of attempts. A message that is not a valid task is only there, because it has no run. See [how to read them](../gateway/README.md#kafka-and-redis).
 
 ### See what the agents did
 

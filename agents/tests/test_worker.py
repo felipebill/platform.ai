@@ -23,7 +23,7 @@ from platform_agent.worker import StopRequested, Worker, run_until_it_ends
 from test_checkpoints import DATABASE_URL, saved  # noqa: F401 - a fixture
 from test_locks import REDIS_URL, client, event, lose  # noqa: F401 - a fixture
 from test_run import PROPOSAL, gateway, read  # noqa: F401 - a fixture
-from test_source import KAFKA, requests, topic  # noqa: F401 - fixtures
+from test_source import KAFKA, messages, requests, topic  # noqa: F401 - fixtures
 
 needs_services = pytest.mark.skipif(not (DATABASE_URL and REDIS_URL), reason="a service is not set")
 needs_kafka = pytest.mark.skipif(not KAFKA, reason="TEST_KAFKA_SERVERS is not set")
@@ -52,15 +52,15 @@ def open_claim(found):
         yield current
 
 
-def run(found, execute, stop=None):
-    return run_until_it_ends(found, open_claim, execute, stop or threading.Event())
+def run(found, execute, stop=None, give_up=lambda *_: None):
+    return run_until_it_ends(found, open_claim, execute, give_up, stop or threading.Event())
 
 
 @needs_services
 def test_a_request_runs_once_and_is_confirmed(requests, request_event):  # noqa: F811
     ran = []
 
-    def execute(found, current, is_last):
+    def execute(found, current):
         ran.append(found)
         return "finished"
 
@@ -72,27 +72,49 @@ def test_a_request_runs_once_and_is_confirmed(requests, request_event):  # noqa:
 
 
 @needs_services
-@pytest.mark.parametrize("error", [AgentError("no"), TemporaryError("GitHub is down"), KeyError("a bug")])
-def test_a_failure_is_tried_three_times_in_the_same_run(requests, request_event, error, capsys):  # noqa: F811
-    seen = []
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (AgentError("no"), "no"),
+        (TemporaryError("GitHub is down"), "GitHub is down"),
+        (KeyError("a secret"), "unexpected KeyError. The details are in the log of the worker"),
+    ],
+)
+def test_a_failure_is_tried_three_times_in_the_same_run(
+    requests,  # noqa: F811
+    request_event,
+    error,
+    reason,
+    capsys,
+):
+    seen, given_up = [], []
 
-    def execute(found, current, is_last):
-        seen.append((current.attempt.run_id, is_last))
+    def give_up(found, current, why):
+        # The request did not end yet, so another worker would do this if this one stopped here.
+        assert requests.state(found.request_id) == ("running", 3)
+        given_up.append((found, str(why)))
+
+    def execute(found, current):
+        seen.append(current.attempt.run_id)
         raise error
 
-    assert run(request_event, execute)
-    assert len({run_id for run_id, _ in seen}) == 1
-    assert [is_last for _, is_last in seen] == [False, False, True]
+    assert run(request_event, execute, give_up=give_up)
+    assert len(seen) == 3
+    assert len(set(seen)) == 1
+    assert given_up == [(request_event, reason)]
+    [failure] = requests.failed()
+    assert (failure.event, failure.run_id, failure.attempts) == (request_event, seen[0], 3)
+    assert failure.reason == reason
     assert requests.state(request_event.request_id) == ("failed", 3)
     assert "failed after 3 attempts" in capsys.readouterr().out
 
 
 @needs_services
 def test_a_refusal_is_not_tried_again(requests, request_event):  # noqa: F811
-    def execute(found, current, is_last):
+    def execute(found, current):
         raise Refused("issue #1 is closed")
 
-    assert run(request_event, execute)
+    assert run(request_event, execute, give_up=lambda *_: pytest.fail("a refusal is not a failure"))
     assert requests.state(request_event.request_id) == ("failed", 1)
 
 
@@ -100,8 +122,48 @@ def test_a_refusal_is_not_tried_again(requests, request_event):  # noqa: F811
 def test_a_request_that_kills_its_workers_does_not_run_forever(requests, request_event):  # noqa: F811
     for _ in range(3):
         requests.start(request_event.request_id, request_event.task_key, "1-a")
-    assert run(request_event, lambda *_: pytest.fail("it ran again"))
+    reasons = []
+
+    def give_up(found, current, error):
+        reasons.append(str(error))
+
+    assert run(request_event, lambda *_: pytest.fail("it ran again"), give_up=give_up)
+    assert reasons == ["it did not end in 3 attempts"]
     assert requests.state(request_event.request_id)[0] == "failed"
+
+
+@needs_services
+def test_a_task_that_was_sent_back_gets_new_attempts_in_the_same_run(requests, request_event):  # noqa: F811
+    runs = []
+
+    def fail(found, current):
+        runs.append((current.attempt.run_id, current.attempt.tries))
+        raise AgentError("no")
+
+    requests.publish_next(lambda _: None)
+    assert run(request_event, fail)
+    requests.send_back(runs[0][0])
+    assert requests.failed() == []
+    # It is published again, and only once.
+    published = []
+    while requests.publish_next(published.append):
+        pass
+    assert published == [request_event]
+    assert run(request_event, fail)
+    assert [tries for _, tries in runs] == [1, 2, 3, 1, 2, 3]
+    assert len({run_id for run_id, _ in runs}) == 1
+    assert requests.failed()[0].attempts == 6
+
+
+@needs_services
+def test_only_a_failed_task_can_be_sent_back(requests, request_event):  # noqa: F811
+    attempt = requests.start(request_event.request_id, request_event.task_key, "1-a")
+    for state in ("running", "finished"):
+        assert requests.state(request_event.request_id)[0] == state
+        with pytest.raises(AgentError, match="there is no failed task with the run 1-a"):
+            requests.send_back("1-a")
+        if state == "running":
+            requests.end(attempt, "finished")
 
 
 @needs_services
@@ -109,8 +171,7 @@ def test_a_stop_does_not_use_an_attempt(requests, request_event):  # noqa: F811
     for _ in range(5):
         stop = threading.Event()
 
-        def execute(found, current, is_last, stop=stop):
-            assert not is_last
+        def execute(found, current, stop=stop):
             stop.set()
             raise StopRequested
 
@@ -133,7 +194,7 @@ def test_a_worker_waits_for_the_lock_of_another_one(requests, request_event, cli
 
 @needs_services
 def test_a_lost_lock_starts_another_attempt(requests, request_event, client):  # noqa: F811
-    def execute(found, current, is_last):
+    def execute(found, current):
         if current.attempt.number == 1:
             lose(client, found.task_key)
         current.check()
@@ -155,14 +216,26 @@ def test_a_service_that_is_down_does_not_use_an_attempt(capsys):
         raise TemporaryError("Redis is down")
         yield
 
-    assert not run_until_it_ends(event("1", "k"), no_service, lambda *_: pytest.fail("it ran"), stop)
+    assert not run_until_it_ends(
+        event("1", "k"), no_service, lambda *_: pytest.fail("it ran"), lambda *_: None, stop
+    )
     assert len(tries) == 5
     assert "Redis is down. Trying again" in capsys.readouterr().out
 
 
 @needs_services
 def test_a_request_that_nobody_recorded_is_ignored(requests, capsys):  # noqa: F811
-    assert run(event("unknown", "test:unknown"), lambda *_: pytest.fail("it ran"))
+    tries = []
+
+    def give_up(found, current, error):
+        assert current is None
+        tries.append(str(error))
+        if len(tries) == 1:
+            raise TemporaryError("Kafka is down")
+
+    assert run(event("unknown", "test:unknown"), lambda *_: pytest.fail("it ran"), give_up=give_up)
+    # Nothing else remembers it, so it is not confirmed until Kafka has it.
+    assert tries == ["the request unknown is not recorded"] * 2
     assert "ignored: the request unknown is not recorded" in capsys.readouterr().out
 
 
@@ -189,7 +262,7 @@ def test_a_worker_can_start_while_another_process_uses_the_table(requests, reque
 class Running:
     """A worker in a thread, with what it did."""
 
-    def __init__(self, topic, work, parallel=2, **settings):  # noqa: F811
+    def __init__(self, topic, work, parallel=2, reject=None, **settings):  # noqa: F811
         self.done = []
         self.stop = threading.Event()
 
@@ -200,7 +273,14 @@ class Running:
 
         settings = {name.replace("_", "."): value for name, value in settings.items()}
         self.worker = Worker(
-            run, self.stop, parallel=parallel, servers=KAFKA, topic=topic, group=topic, settings=settings
+            run,
+            reject or (lambda *_: None),
+            self.stop,
+            parallel=parallel,
+            servers=KAFKA,
+            topic=topic,
+            group=topic,
+            settings=settings,
         )
         self.thread = threading.Thread(target=self.worker.work, daemon=True)
         self.thread.start()
@@ -308,14 +388,25 @@ def test_what_was_not_confirmed_goes_to_the_next_worker(topic):  # noqa: F811
 @needs_kafka
 def test_an_invalid_message_does_not_stop_the_worker(topic, capsys):  # noqa: F811
     producer = Producer({"bootstrap.servers": KAFKA})
-    for value in (b"not json", b'{"version": 2}', None):
+    values = [b"not json", b'{"version": 2}', None]
+    rejected = []
+
+    def reject(message, reason):
+        rejected.append(message.value())
+        if len(rejected) == 1:
+            raise TemporaryError("Kafka is busy")
+        assert "is not a request" in reason
+
+    for value in values:
         producer.produce(topic, value, key="same")
     producer.flush(10)
     ids = publish(topic, "same")
-    running = Running(topic, lambda found: True)
+    running = Running(topic, lambda found: True, reject=reject)
     wait_for(lambda: running.done == ids)
     running.end()
-    assert capsys.readouterr().out.count("is not a request") == 3
+    # The first one is read again, because it was not kept the first time.
+    assert rejected == [values[0], *values]
+    assert capsys.readouterr().out.count("Ignored: message") == 3
     assert confirmed(topic) == 4
 
 
@@ -349,8 +440,25 @@ def work(gateway, requests, client, monkeypatch, tmp_path):  # noqa: F811
     monkeypatch.setattr(cli.signal, "signal", lambda *_: None)
     results = []
 
+    class FakeQueue:
+        """The topic of the failed tasks, and the one of the tasks."""
+
+        def __init__(self, servers, name="agent.tasks"):
+            self.name = name
+
+        def publish(self, event):
+            FakeQueue.sent.append(event)
+
+        def publish_failed(self, value, key, reason, **details):
+            assert self.name == "agent.tasks.failed"
+            FakeQueue.failed.append((RequestEvent.from_json(value), key.decode(), reason, details))
+
+    FakeQueue.sent, FakeQueue.failed = [], []
+    monkeypatch.setattr(cli, "TaskQueue", FakeQueue)
+    cli.queue = FakeQueue
+
     class OneTask:
-        def __init__(self, run, stop, **_):
+        def __init__(self, run, reject, stop, **_):
             self.run, self.stop = run, stop
 
         def work(self):
@@ -361,7 +469,7 @@ def work(gateway, requests, client, monkeypatch, tmp_path):  # noqa: F811
     monkeypatch.setattr("sys.argv", ["platform-agent", "worker"])
     cli.results, cli.one_task = results, OneTask
     yield found
-    del cli.results, cli.one_task
+    del cli.results, cli.one_task, cli.queue
 
 
 @needs_services
@@ -396,8 +504,97 @@ def test_the_last_failure_is_explained_on_the_issue(gateway, work, requests):  #
     cli.main()
     assert requests.state(work.request_id) == ("failed", 3)
     [(_, comment)] = gateway.comments
+    assert "gave up on this issue after 3 attempts" in comment
     assert "stopped in the step `publish`" in comment
+    # The attempts share the cost, and none of them paid again.
+    assert "It made 3 calls to the model" in comment
     assert len(gateway.prompts) == 2
+    [failure] = requests.failed()
+    assert f"`platform-agent send-back {failure.run_id}`" in comment
+    details = {"run_id": failure.run_id, "attempts": 3}
+    assert cli.queue.failed == [(work, work.task_key, failure.reason, details)]
+
+
+@needs_services
+def test_a_failed_task_is_listed_and_sent_back(gateway, work, requests, monkeypatch, capsys):  # noqa: F811
+    requests.publish_next(lambda _: None)
+    gateway.failing_tool = "create_branch"
+    cli.main()
+    [failure] = requests.failed()
+    capsys.readouterr()
+
+    monkeypatch.setattr("sys.argv", ["platform-agent", "failed"])
+    cli.main()
+    output = capsys.readouterr().out
+    assert f"{failure.run_id}  " in output
+    assert "github me/app 12 for 'coder'" in output
+    assert "1 failed tasks." in output
+
+    monkeypatch.setattr("sys.argv", ["platform-agent", "send-back", failure.run_id])
+    cli.main()
+    assert cli.queue.sent == [work]
+    assert "is in the queue again" in capsys.readouterr().out
+    with pytest.raises(SystemExit, match="there is no failed task"):
+        cli.main()
+
+    gateway.failing_tool = None
+    monkeypatch.setattr("sys.argv", ["platform-agent", "worker"])
+    cli.main()
+    assert requests.state(work.request_id) == ("finished", 4)
+    assert len(gateway.pulls) == 1
+    # It went on from the step that failed.
+    assert len(gateway.prompts) == 2
+
+
+@needs_services
+def test_a_task_that_was_sent_back_has_the_same_limit_of_cost(gateway, work, requests, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("platform_agent.spending.MAX_RUN_MODEL_CALLS", 1)
+    cli.main()
+    assert "limit of 1 calls" in requests.failed()[0].reason
+    calls = len(gateway.requests)
+    requests.send_back(requests.failed()[0].run_id)
+    cli.main()
+    assert requests.state(work.request_id) == ("failed", 6)
+    assert len(gateway.requests) == calls
+
+
+@needs_services
+def test_a_task_waits_in_the_record_when_kafka_is_down(gateway, work, requests, monkeypatch, capsys):  # noqa: F811
+    requests.publish_next(lambda _: None)
+    attempt = requests.start(work.request_id, work.task_key, "12-a")
+    requests.end(attempt, "failed", "no")
+
+    def fail(*_):
+        raise TemporaryError("Kafka is down")
+
+    monkeypatch.setattr(cli.queue, "publish", fail)
+    monkeypatch.setattr("sys.argv", ["platform-agent", "send-back", "12-a"])
+    cli.main()
+    assert "`platform-agent source` will put it in the queue" in capsys.readouterr().out
+    published = []
+    requests.publish_next(published.append)
+    assert published == [work]
+
+
+@needs_services
+def test_a_crash_of_every_worker_is_explained_on_the_issue(gateway, work, requests):  # noqa: F811
+    for _ in range(3):
+        requests.start(work.request_id, work.task_key, "12-a")
+    cli.main()
+    [(_, comment)] = gateway.comments
+    assert "gave up on this issue after 3 attempts" in comment
+    assert "it did not end in 3 attempts" in comment
+    assert "stopped in the step `read`" in comment
+
+
+@needs_kafka
+def test_a_failed_task_keeps_its_message_and_gets_a_reason(topic):  # noqa: F811
+    queue = TaskQueue(KAFKA, topic)
+    queue.publish_failed(b"\xff", b"key", "não", run_id="1-a", attempts=3)
+    queue.publish_failed(None, None, "empty")
+    found = sorted(messages(topic, 2), key=lambda message: message.value() is None)
+    assert [(message.value(), message.key()) for message in found] == [(b"\xff", b"key"), (None, None)]
+    assert dict(found[0].headers()) == {"reason": "não".encode(), "run_id": b"1-a", "attempts": b"3"}
 
 
 @needs_services

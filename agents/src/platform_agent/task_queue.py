@@ -1,4 +1,4 @@
-"""The tasks that wait for a worker, in Kafka (ADR 0005)."""
+"""The tasks that wait for a worker, and the ones that failed, in Kafka (ADR 0005)."""
 
 from confluent_kafka import KafkaException, Producer
 
@@ -6,6 +6,7 @@ from .errors import TemporaryError
 from .events import RequestEvent
 
 TASKS = "agent.tasks"
+FAILED_TASKS = "agent.tasks.failed"
 DEFAULT_SERVERS = "127.0.0.1:9092"
 PUBLISH_SECONDS = 10
 
@@ -27,7 +28,18 @@ class TaskQueue:
         )
 
     def publish(self, event: RequestEvent) -> None:
-        """Returns only after Kafka has the message. The task key keeps the order of each issue."""
+        """The task key keeps the order of each issue."""
+        self._send(event.to_json().encode(), event.task_key.encode())
+
+    def publish_failed(self, value: bytes | None, key: bytes | None, reason: str, **details: object) -> None:
+        """The message stays as it was, also when it is not a request. The headers say what happened."""
+        headers = {"reason": reason, **details}
+        self._send(value, key, [(name, str(text).encode()) for name, text in headers.items()])
+
+    def _send(
+        self, value: bytes | None, key: bytes | None, headers: list[tuple[str, bytes]] | None = None
+    ) -> None:
+        """Returns only after Kafka has the message."""
         errors: list[object] = []
         delivered: list[bool] = []
 
@@ -36,10 +48,7 @@ class TaskQueue:
 
         try:
             self.producer.produce(
-                self.topic,
-                value=event.to_json().encode(),
-                key=event.task_key.encode(),
-                on_delivery=on_delivery,
+                self.topic, value=value, key=key, headers=headers or [], on_delivery=on_delivery
             )
             self.producer.flush(PUBLISH_SECONDS + 5)
         except KafkaException as error:

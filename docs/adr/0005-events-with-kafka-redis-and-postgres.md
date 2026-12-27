@@ -65,7 +65,7 @@ A run that waits for a person is recorded as `waiting for a person`, and its mes
 - **Order:** the requests of one issue are delivered in order, because they have the same key. There is no order between issues.
 - **Attempts:** the calls and the steps already try again after a temporary failure ([#37](https://github.com/felipebill/platform.ai/issues/37)). If the run still stops, the worker tries the task again after a pause, for at most 3 attempts, without confirming the message. This keeps the order. A worker that disappears also uses an attempt.
 - **Spending:** all the attempts of a request are the same run, so they share its limit of US$ 2.00.
-- **Failed tasks:** after the last attempt, or at once for a message that cannot be read, the task goes to `agent.tasks.failed` with the reason. A person can send it back. A refusal by our guardrails is final and goes nowhere.
+- **Failed tasks:** after the last attempt, or at once for a message that cannot be read, the task goes to `agent.tasks.failed` with the reason. A person can send it back, which gives it 3 new attempts in the same run, with the same limit. A refusal by our guardrails is not published there. Postgres has the list of what failed, and the topic is a copy for other programs. If Kafka is down at that moment, the copy is missing.
 
 ### What we tested
 

@@ -10,7 +10,7 @@ You write an issue, an agent opens a pull request, and you review it. Every mode
 
 ### Components
 
-Solid boxes work today. Dashed boxes are planned, in the version shown.
+The source adapter reads approved requests from GitHub and Jira and puts them in Kafka.
 
 ```mermaid
 flowchart TB
@@ -21,25 +21,29 @@ flowchart TB
         repo[Repository<br/>issues and pull requests]
     end
 
-    subgraph events [Events, v0.5.0]
-        source[Source adapter<br/>GitHub first]
+    jira[Jira<br/>tickets]
+
+    subgraph events [Events]
+        source[Source adapter]
         kafka[[Kafka<br/>waiting tasks]]
     end
 
     subgraph runtime [Agents]
-        worker[Workers, v0.5.0<br/>up to two tasks each]
+        worker[Workers<br/>two tasks each by default]
         langgraph[LangGraph<br/>steps, retries and pauses]
         agent[Agents<br/>read, write and review]
     end
 
-    redis[(Redis, v0.5.0<br/>one worker per issue)]
+    redis[(Redis<br/>one worker per issue)]
     postgres[(Postgres<br/>keys and spend<br/>checkpoints and conversations)]
     litellm{{LiteLLM gateway<br/>keys, budget, tools}}
     openai[OpenAI<br/>models]
 
     app -->|one-hour token| agent
     person -->|writes issues, reviews| repo
+    person -->|writes tickets| jira
     repo -->|approved issue| source
+    jira -->|approved ticket| source
     source -->|publishes| kafka
     kafka -->|delivers| worker
     worker -->|locks the issue| redis
@@ -50,9 +54,6 @@ flowchart TB
     litellm -->|keys and spend| postgres
     litellm -->|prompts| openai
     litellm -->|MCP tools| repo
-
-    classDef planned stroke-dasharray: 6 4
-    class source,kafka,worker,redis planned
 ```
 
 | Component | Role | Status |
@@ -62,11 +63,12 @@ flowchart TB
 | LiteLLM | Single entry point to models and tools, with keys, budgets and cost tracking | Works |
 | OpenAI | Models, reached only by the gateway | Works |
 | Agents | Plan, write and review the change. Our own code checks and publishes it | Works |
-| Postgres | Keys and spend of the gateway, checkpoints and conversations of the runs. Later, the record of finished tasks | Works |
+| Postgres | Gateway keys and spending, run checkpoints and conversations, and request and attempt records | Works |
 | LangGraph | Order of the steps, state, retries and human approval | Works |
-| Kafka | Holds the tasks until a worker is free | v0.5.0 |
-| Workers | Take tasks from the queue and run the agents, several in parallel | v0.5.0 |
-| Redis | Lock that keeps two workers away from the same issue | v0.5.0 |
+| Source adapter | Reads approved requests from GitHub and Jira and publishes tasks to Kafka | Works |
+| Kafka | Holds the tasks until a worker is free | Works |
+| Workers | Take tasks from the queue and run the agents, several in parallel | Works |
+| Redis | Lock that keeps two workers away from the same issue | Works |
 
 ### Current agent graph
 
@@ -119,7 +121,7 @@ flowchart TD
 
 ### From an issue to a merge
 
-The complete flow, as planned for v0.5.0. Today you start the agent with a command, and it goes from reading the issue to opening the pull request without the queue and the lock.
+This diagram shows the event-driven flow for a GitHub issue, from approval through the Kafka queue and Redis lock to a pull request you can review and merge.
 
 ```mermaid
 sequenceDiagram

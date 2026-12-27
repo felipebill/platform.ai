@@ -18,21 +18,32 @@ from .locks import Lock, Locks, TaskLost
 # A request in one of these does not run again, unless a person sends it back.
 End = Literal["finished", "waiting for a person", "failed"]
 
+# Only when a column is missing, because a change in the table waits for everybody who uses it.
 _TABLE = """
 SELECT pg_advisory_xact_lock(47);
-CREATE TABLE IF NOT EXISTS requests (
-    request_id text PRIMARY KEY,
-    task_key text NOT NULL,
-    event text NOT NULL,
-    published_at timestamptz,  -- empty while Kafka may not have it
-    state text NOT NULL DEFAULT 'waiting'
-        CHECK (state IN ('waiting', 'running', 'finished', 'waiting for a person', 'failed')),
-    attempt integer NOT NULL DEFAULT 0,
-    reason text NOT NULL DEFAULT '',
-    created_at timestamptz NOT NULL DEFAULT now(),
-    updated_at timestamptz NOT NULL DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS requests_task_key ON requests (task_key);
+DO $$ BEGIN
+IF NOT EXISTS (
+    SELECT FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'requests' AND column_name = 'given_back'
+) THEN
+    CREATE TABLE IF NOT EXISTS requests (
+        request_id text PRIMARY KEY,
+        task_key text NOT NULL,
+        event text NOT NULL,
+        published_at timestamptz,  -- empty while Kafka may not have it
+        state text NOT NULL DEFAULT 'waiting'
+            CHECK (state IN ('waiting', 'running', 'finished', 'waiting for a person', 'failed')),
+        attempt integer NOT NULL DEFAULT 0,
+        reason text NOT NULL DEFAULT '',
+        created_at timestamptz NOT NULL DEFAULT now(),
+        updated_at timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS requests_task_key ON requests (task_key);
+    ALTER TABLE requests ADD COLUMN run_id text;
+    -- The attempts that ended because the worker was asked to stop. They do not count for the limit.
+    ALTER TABLE requests ADD COLUMN given_back integer NOT NULL DEFAULT 0;
+END IF;
+END $$;
 """
 
 # Another process can publish at the same time, and takes a different row.
@@ -46,10 +57,16 @@ _STOP_OTHERS = """
 UPDATE requests SET state = 'waiting', updated_at = now()
 WHERE task_key = %s AND request_id <> %s AND state = 'running'
 """
+# All the attempts continue the same run, so the id of the first one stays.
 _START = """
-UPDATE requests SET state = 'running', attempt = attempt + 1, updated_at = now()
+UPDATE requests
+SET state = 'running', attempt = attempt + 1, run_id = coalesce(run_id, %s), updated_at = now()
 WHERE request_id = %s AND state IN ('waiting', 'running')
-RETURNING attempt
+RETURNING attempt, run_id, attempt - given_back
+"""
+_GIVE_BACK = """
+UPDATE requests SET state = 'waiting', given_back = given_back + 1, updated_at = now()
+WHERE request_id = %s AND attempt = %s AND state = 'running'
 """
 _END = """
 UPDATE requests SET state = %s, reason = %s, updated_at = now()
@@ -62,6 +79,9 @@ class Attempt:
     request_id: str
     task_key: str
     number: int
+    run_id: str
+    # The number of this one, without the ones that were given back.
+    tries: int
 
 
 class Requests:
@@ -109,19 +129,22 @@ class Requests:
             raise AgentError(f"the request {request_id} is not recorded")
         return found
 
-    def start(self, request_id: str, task_key: str) -> Attempt | None:
-        """Start a new attempt, which ends the ones before it. Nothing when the request already ended."""
+    def start(self, request_id: str, task_key: str, new_run_id: str) -> Attempt | None:
+        """Start a new attempt, which ends the ones before it. Nothing when the request already ended.
+
+        Only the first attempt uses `new_run_id`.
+        """
         with _explained(), self.connection.transaction():
             # Two workers without the lock could stop each other at the same time.
             self.connection.execute("SELECT pg_advisory_xact_lock(47, hashtext(%s))", (task_key,))
-            started = self.connection.execute(_START, (request_id,)).fetchone()
+            started = self.connection.execute(_START, (new_run_id, request_id)).fetchone()
             if started:
                 self.connection.execute(_STOP_OTHERS, (task_key, request_id))
         if started is None:
             # Explains a request that nobody recorded.
             self.state(request_id)
             return None
-        return Attempt(request_id, task_key, started[0])
+        return Attempt(request_id, task_key, *started)
 
     def check(self, attempt: Attempt) -> None:
         """Before each write."""
@@ -134,6 +157,11 @@ class Requests:
             ended = self.connection.execute(_END, (state, reason, attempt.request_id, attempt.number))
         if ended.rowcount == 0:
             raise _lost(attempt)
+
+    def give_back(self, attempt: Attempt) -> None:
+        """This worker stops, and the request waits for another one."""
+        with _explained():
+            self.connection.execute(_GIVE_BACK, (attempt.request_id, attempt.number))
 
 
 @dataclass(frozen=True)
@@ -152,15 +180,20 @@ class Claim:
     def end(self, state: End, reason: str = "") -> None:
         self.requests.end(self.attempt, state, reason)
 
+    def give_back(self) -> None:
+        self.requests.give_back(self.attempt)
+
 
 @contextmanager
-def claim(locks: Locks, requests: Requests, request_id: str, task_key: str) -> Iterator[Claim | None]:
+def claim(
+    locks: Locks, requests: Requests, request_id: str, task_key: str, new_run_id: str
+) -> Iterator[Claim | None]:
     """Lock the task and start an attempt. Gives nothing when the request already ended.
 
     Without a call to `end`, the request can start again with a new attempt.
     """
     with locks.hold(task_key) as lock:
-        attempt = requests.start(request_id, task_key)
+        attempt = requests.start(request_id, task_key, new_run_id)
         yield Claim(lock, requests, attempt) if attempt else None
 
 

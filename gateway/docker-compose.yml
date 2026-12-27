@@ -97,8 +97,12 @@ services:
           - -ec
           - |
             create() { ./kafka-topics.sh --bootstrap-server localhost:9092 --create --if-not-exists "$$@"; }
-            create --topic agent.tasks --partitions 6
+            # Tasks in the same partition wait for each other, so many partitions make it rare.
+            create --topic agent.tasks --partitions 60
             create --topic agent.tasks.failed --partitions 1
+            # The topic had 6 before.
+            tasks() { ./kafka-topics.sh --bootstrap-server localhost:9092 --topic agent.tasks "$$@"; }
+            tasks --describe | grep -q "PartitionCount: 60" || tasks --alter --partitions 60
     # Makes "docker compose exec kafka ./kafka-topics.sh" work, also in Git Bash.
     working_dir: /opt/kafka/bin
     volumes:

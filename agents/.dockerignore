@@ -1,0 +1,6 @@
+# Only what the image needs. The keys in .env must never reach it.
+*
+!pyproject.toml
+!src
+!definitions
+**/__pycache__

@@ -97,6 +97,16 @@ jobs:
           cd agents
           "$RUNNER_TEMP/venv/bin/pytest"
 
+      - name: Build the image of the workers
+        working-directory: agents
+        run: |
+          # Compose needs the file to exist. The example has no secrets.
+          cp .env.example .env
+          export GITHUB_APP_PRIVATE_KEY_PATH=/dev/null
+          docker compose config --quiet
+          docker compose build --quiet
+          docker run --rm --read-only platform-ai-agent graph > /dev/null
+
   gateway:
     name: gateway
     runs-on: ubuntu-24.04

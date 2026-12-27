@@ -131,11 +131,11 @@ Two runs on the same issue would pay twice and could write over each other. With
 - **It is checked before each write to GitHub.** A run that lost the lock stops without writing, also without a comment, because another run may be working on the issue. You can continue it later.
 - **It is optional.** Without `PLATFORM_REDIS_URL` there is no lock, and a dry run never needs it.
 
-The workers of v0.5.0 will also record each request and its attempts in the table `requests` of Postgres. [ADR 0005](../docs/adr/0005-events-with-kafka-redis-and-postgres.md) explains why a lock is not enough.
+The workers also record each request and its attempts in the table `requests` of Postgres. [ADR 0005](../docs/adr/0005-events-with-kafka-redis-and-postgres.md) explains why a lock is not enough.
 
 ### Put the approved issues in the queue
 
-This is the first part of the runs without a person at the terminal. It finds the approved issues and puts them in Kafka. The workers that take them from there come with [#48](https://github.com/felipebill/platform.ai/issues/48).
+This is the first part of the runs without a person at the terminal. It finds the approved issues and puts them in Kafka, and [the workers](#run-the-workers) take them from there.
 
 ```bash
 platform-agent source --dry-run
@@ -149,6 +149,31 @@ The first command only shows the issues. The second one reads them every 60 seco
 - **If GitHub, Postgres or Kafka stops**, the process says so and tries again in the next read. What was not published waits in Postgres.
 - **It needs no public address**, because it asks GitHub. Its token can only read issues.
 - **If the data of Kafka is lost**, start it once with `--publish-again`. It publishes again every request that did not end.
+
+### Run the workers
+
+A worker takes the tasks from Kafka and does the same as `platform-agent run`, without anybody at the terminal. In this folder, with the [services of the gateway](../gateway/README.md#kafka-and-redis) and their profile `events` running:
+
+```bash
+docker compose up -d --build
+docker compose logs -f
+```
+
+This starts one source and two workers, with the settings of `agents/.env`. From then on, **an issue starts by itself when it receives the label `agent`**, and the result is a pull request. To stop everything, run `docker compose down`.
+
+| Setting in `agents/.env` | Default | What it changes |
+|---|---|---|
+| `PLATFORM_WORKERS` | 2 | How many workers start |
+| `PLATFORM_PARALLEL_RUNS` | 2 | How many runs each worker has at the same time, up to 4 |
+
+- **The cost adds up.** Each run has its own [limit](#guardrails), and four can run at once. The budget of the virtual key limits all of them together.
+- **There is no plan to approve.** The label is the approval, and you review the pull request. For a plan first, use `run --plan` without the label.
+- **A run that fails is tried again**, up to 3 times, from the step where it stopped. All the attempts share the limit of the run. After the last one, the reason is commented on the issue. A refusal is not tried again.
+- **A worker that disappears is replaced.** Another one continues its runs after about a minute.
+- **When you stop a worker**, it ends the current step, for up to 2 minutes, and saves it. The next start continues from there, and this does not count as an attempt.
+- **An issue is never worked on twice at the same time**, because of the [lock](#keep-two-runs-away-from-the-same-issue).
+
+After a change in the code or in the definitions, run `docker compose up -d --build` again. To run one worker without Docker, use `platform-agent worker`, with `PLATFORM_REDIS_URL` set.
 
 ### See what the agents did
 

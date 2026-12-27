@@ -129,14 +129,14 @@ def test_a_request_is_recorded_once(requests, key):
     assert not requests.add(event(f"{key}/1", key))
     assert requests.state(f"{key}/1") == ("waiting", 0)
     with pytest.raises(AgentError, match="is not recorded"):
-        requests.start(f"{key}/2", key)
+        requests.start(f"{key}/2", key, "1-a")
 
 
 @needs_postgres
 def test_a_new_attempt_ends_the_one_before(requests, key, request_id):
-    first = requests.start(request_id, key)
+    first = requests.start(request_id, key, "1-a")
     requests.check(first)
-    second = requests.start(request_id, key)
+    second = requests.start(request_id, key, "1-a")
     assert (first.number, second.number) == (1, 2)
     requests.check(second)
     with pytest.raises(TaskLost, match="attempt 1 of .* is not the current one"):
@@ -148,22 +148,22 @@ def test_a_new_attempt_ends_the_one_before(requests, key, request_id):
 
 @needs_postgres
 def test_another_request_of_the_same_issue_ends_the_attempt(requests, key, request_id):
-    first = requests.start(request_id, key)
+    first = requests.start(request_id, key, "1-a")
     requests.add(event(f"{key}/2", key))
-    second = requests.start(f"{key}/2", key)
+    second = requests.start(f"{key}/2", key, "1-a")
     with pytest.raises(TaskLost):
         requests.check(first)
     requests.end(second, "finished")
     # The first one was not done, so it runs later.
     assert requests.state(request_id) == ("waiting", 1)
-    assert requests.start(request_id, key).number == 2
+    assert requests.start(request_id, key, "1-a").number == 2
 
 
 @needs_postgres
 @pytest.mark.parametrize("state", ["finished", "waiting for a person", "failed"])
 def test_a_request_that_ended_never_runs_again(requests, key, request_id, state):
-    requests.end(requests.start(request_id, key), state, "why")
-    assert requests.start(request_id, key) is None
+    requests.end(requests.start(request_id, key, "1-a"), state, "why")
+    assert requests.start(request_id, key, "1-a") is None
     # A copy of the message does not change it.
     assert not requests.add(event(request_id, key))
     assert requests.state(request_id) == (state, 1)
@@ -175,7 +175,7 @@ def test_two_attempts_at_the_same_time_get_different_numbers(requests, key, requ
 
     def start():
         with open_requests(DATABASE_URL) as mine:
-            numbers.append(mine.start(request_id, key).number)
+            numbers.append(mine.start(request_id, key, "1-a").number)
 
     threads = [threading.Thread(target=start) for _ in range(5)]
     for thread in threads:
@@ -195,7 +195,7 @@ def test_two_workers_with_the_same_task_run_it_once(key, request_id):
         with open_locks(REDIS_URL) as locks, open_requests(DATABASE_URL) as mine:
             while True:
                 try:
-                    with claim(locks, mine, request_id, key) as current:
+                    with claim(locks, mine, request_id, key, "1-a") as current:
                         if current:
                             ran.append(name)
                             time.sleep(0.3)
@@ -217,9 +217,9 @@ def test_two_workers_with_the_same_task_run_it_once(key, request_id):
 @needs_postgres
 def test_a_worker_that_froze_cannot_write_after_another_one_started(client, requests, key, request_id):
     frozen = Locks(client, seconds=0.2, renew_every=60)
-    with claim(frozen, requests, request_id, key) as old:
+    with claim(frozen, requests, request_id, key, "1-a") as old:
         time.sleep(0.3)
-        with claim(Locks(client), requests, request_id, key) as new:
+        with claim(Locks(client), requests, request_id, key, "1-a") as new:
             assert new.attempt.number == 2
             with pytest.raises(TaskLost):
                 old.check()
@@ -233,22 +233,22 @@ def test_a_worker_that_froze_cannot_write_after_another_one_started(client, requ
 @needs_redis
 @needs_postgres
 def test_a_claim_needs_the_lock_and_the_attempt(client, requests, key, request_id):
-    with claim(Locks(client), requests, request_id, key) as current:
+    with claim(Locks(client), requests, request_id, key, "1-a") as current:
         current.check()
         lose(client, key)
         with pytest.raises(TaskLost, match="the lock of"):
             current.check()
-    with claim(Locks(client), requests, request_id, key) as current:
-        requests.start(request_id, key)
+    with claim(Locks(client), requests, request_id, key, "1-a") as current:
+        requests.start(request_id, key, "1-a")
         with pytest.raises(TaskLost, match="attempt 2 of"):
             current.check()
 
 
 @needs_postgres
 def test_a_worker_that_fails_leaves_the_request_for_another_attempt(requests, key, request_id):
-    requests.start(request_id, key)
+    requests.start(request_id, key, "1-a")
     with open_requests(DATABASE_URL) as after_a_restart:
-        assert after_a_restart.start(request_id, key).number == 2
+        assert after_a_restart.start(request_id, key, "1-a").number == 2
 
 
 def test_a_database_that_is_not_running_is_explained():

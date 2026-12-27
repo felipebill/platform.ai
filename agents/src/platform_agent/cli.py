@@ -4,24 +4,28 @@ import argparse
 import json
 import os
 import re
+import signal
 import sys
+import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from dotenv import dotenv_values
 
-from .attempts import open_requests
+from .attempts import Claim, End, claim, open_requests
 from .conversation import Event, EventStore, Recorder, open_conversations
 from .definitions import load_named_agent
 from .errors import AgentError, Refused, ServiceError
 from .events import RequestEvent
-from .github import Repository, task_key
+from .github import SOURCE, Repository, task_key
 from .github_app import COMMENT_PERMISSIONS, READ_ISSUES_PERMISSIONS, installation_token
 from .github_source import GitHubSource
 from .graph import (
     BaseCheckpointSaver,
+    find_saved_state,
     mermaid,
     new_run_id,
     next_step,
@@ -38,6 +42,7 @@ from .runtime import Gateway
 from .spending import RunBudget, open_model_calls
 from .steps import STATE_VERSION, RunState, Steps
 from .task_queue import DEFAULT_SERVERS, TaskQueue
+from .worker import StopRequested, Worker, run_until_it_ends
 
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 DEFINITIONS_DIR = Path(__file__).resolve().parents[2] / "definitions"
@@ -70,6 +75,10 @@ def main() -> None:
     source_parser.add_argument(
         "--publish-again", action="store_true", help="after Kafka lost its data, publish what did not end"
     )
+    worker_parser = commands.add_parser("worker", help="run the agents for the issues in the queue")
+    worker_parser.add_argument(
+        "--parallel", type=int, choices=range(1, 5), default=2, help="runs at the same time (default: 2)"
+    )
     log_parser = commands.add_parser("log", help="print the conversation of a run")
     log_parser.add_argument("run", help="id of the run")
     log_parser.add_argument("--short", action="store_true", help="print only one headline per event")
@@ -97,6 +106,8 @@ def main() -> None:
                 dry_run=args.dry_run,
                 publish_again=args.publish_again,
             )
+        elif args.command == "worker":
+            work(env, args.parallel)
         elif args.command == "log":
             print_conversation(env, args.run, short=args.short)
         elif args.command == "clean":
@@ -137,7 +148,7 @@ def run(
     }
     # First, because a wrong name must not need a database.
     load_named_agent(DEFINITIONS_DIR, agent_name)
-    database_url = _require(env, "PLATFORM_DATABASE_URL")
+    database_url = _database_url(env)
     with (
         open_checkpoints(database_url) as checkpoints,
         open_model_calls(database_url) as calls,
@@ -150,7 +161,7 @@ def run(
 
 
 def continue_run(env: dict[str, str | None], run_id: str) -> None:
-    database_url = _require(env, "PLATFORM_DATABASE_URL")
+    database_url = _database_url(env)
     with (
         open_checkpoints(database_url) as checkpoints,
         open_model_calls(database_url) as calls,
@@ -200,7 +211,7 @@ def watch_issues(
             print(f"Refused: {reason}")
         print("Dry run: nothing was published.")
         return
-    database_url = _require(env, "PLATFORM_DATABASE_URL")
+    database_url = _database_url(env)
     if publish_again:
         with open_requests(database_url) as requests:
             print(f"{requests.publish_again()} requests will be published again.")
@@ -251,6 +262,104 @@ def _github_source(env: dict[str, str | None], repo: str, agent_name: str) -> Gi
     return GitHubSource(_repository(env, repo, token, None), agent_name, comments)
 
 
+def work(env: dict[str, str | None], parallel: int) -> None:
+    database_url = _database_url(env)
+    redis_url = _require(env, "PLATFORM_REDIS_URL")
+    stop = threading.Event()
+
+    def ask_to_stop(*_: object) -> None:
+        if stop.is_set():
+            # The second time, the person does not want to wait. The steps that ended are saved.
+            print("Stopped without waiting. Another worker continues in about a minute.", flush=True)
+            os._exit(1)
+        print("Stopping after the current steps. Press Ctrl+C again to stop now.", flush=True)
+        stop.set()
+
+    signal.signal(signal.SIGINT, ask_to_stop)
+    signal.signal(signal.SIGTERM, ask_to_stop)
+
+    @contextmanager
+    def open_claim(event: RequestEvent) -> Iterator[Claim | None]:
+        with (
+            open_locks(redis_url) as locks,
+            open_requests(database_url) as requests,
+            claim(locks, requests, event.request_id, event.task_key, new_run_id(_issue(event)[1])) as current,
+        ):
+            yield current
+
+    def execute(event: RequestEvent, current: Claim, is_last: bool) -> End:
+        def before_step() -> None:
+            if stop.is_set():
+                raise StopRequested
+            # Without the lock, the rest of the run would be paid for nothing.
+            current.check()
+
+        return _run_request(env, event, current, before_step, is_last=is_last)
+
+    def run_event(event: RequestEvent) -> bool:
+        return run_until_it_ends(event, open_claim, execute, stop)
+
+    servers = env.get("PLATFORM_KAFKA_SERVERS") or DEFAULT_SERVERS
+    print(f"Waiting for tasks, up to {parallel} at the same time.", flush=True)
+    Worker(run_event, stop, parallel=parallel, servers=servers).work()
+    print("Stopped.")
+
+
+def _run_request(
+    env: dict[str, str | None],
+    event: RequestEvent,
+    current: Claim,
+    before_step: Callable[[], None],
+    *,
+    is_last: bool,
+) -> End:
+    """Start the run of a request, or continue it from where the attempt before stopped."""
+    run_id = current.attempt.run_id
+    database_url = _database_url(env)
+    with (
+        open_checkpoints(database_url) as checkpoints,
+        open_model_calls(database_url) as calls,
+        open_conversations(database_url) as events,
+    ):
+        repo, number = _issue(event)
+        saved = find_saved_state(checkpoints, run_id)
+        state: RunState = saved or {
+            "version": STATE_VERSION,
+            "run_id": run_id,
+            "repo": repo,
+            "agent": event.agent,
+            "number": number,
+            "dry_run": False,
+            # The label is the approval, and a person still reviews the pull request.
+            "plan_first": False,
+        }
+        if state.get("version") != STATE_VERSION:
+            raise Refused(f"run {run_id} is from another version, which cannot be continued")
+        steps = _steps(env, state, RunBudget(calls, run_id), events, current.check, before_step)
+        if saved and next_step(steps, checkpoints, run_id) is None:
+            # The worker stopped after the last step, and before it could record the end.
+            return "finished"
+        try:
+            run_graph(steps, checkpoints, run_id, None if saved else state)
+        except AgentError as error:
+            _record_error(steps, checkpoints, run_id, error)
+            if is_last and not isinstance(error, Refused | TaskLost):
+                _try_to_comment_failure(env, steps, checkpoints, run_id, error)
+            raise
+        return "waiting for a person" if next_step(steps, checkpoints, run_id) else "finished"
+
+
+def _issue(event: RequestEvent) -> tuple[str, int]:
+    """The repository and the number of the issue. GitHub is the only source with a worker for now."""
+    try:
+        source, repo, number = json.loads(event.task_key)
+        if source == SOURCE and task_key(repo, int(number)) == event.task_key:
+            return repo, int(number)
+    except (ValueError, TypeError, AttributeError):
+        pass
+    raise AgentError("its task is not an issue of GitHub")
+
+
 def _describe(event: RequestEvent) -> str:
     title = event.text.partition("\n")[0].removeprefix("# ")
     return f"{' '.join(json.loads(event.task_key))} for '{event.agent}': {title}"
@@ -263,7 +372,7 @@ def _seconds(value: str) -> int:
 
 
 def print_conversation(env: dict[str, str | None], run_id: str, *, short: bool = False) -> None:
-    with open_conversations(_require(env, "PLATFORM_DATABASE_URL")) as conversations:
+    with open_conversations(_database_url(env)) as conversations:
         events = conversations.events(run_id)
     if not events:
         raise AgentError(f"there is no conversation of run {run_id}")
@@ -307,7 +416,7 @@ def clean(env: dict[str, str | None]) -> None:
     days = env.get("PLATFORM_CONVERSATION_DAYS") or DEFAULT_CONVERSATION_DAYS
     if not re.fullmatch(r"[1-9]\d{0,4}", days):
         raise AgentError(f"PLATFORM_CONVERSATION_DAYS must be a number of days from 1 to 99999, not {days!r}")
-    with open_conversations(_require(env, "PLATFORM_DATABASE_URL")) as conversations:
+    with open_conversations(_database_url(env)) as conversations:
         deleted = conversations.delete_older(int(days))
     print(f"Deleted the conversations of {deleted} runs without activity in the last {days} days.")
 
@@ -334,10 +443,7 @@ def _run_and_explain(
         raise
     except AgentError as error:
         _record_error(steps, checkpoints, run_id, error)
-        try:
-            _comment_failure(env, steps, checkpoints, run_id, error)
-        except AgentError as problem:
-            print(f"Warning: the reason was not commented on the issue: {problem}")
+        _try_to_comment_failure(env, steps, checkpoints, run_id, error)
         raise
 
 
@@ -347,6 +453,19 @@ def _record_error(steps: Steps, checkpoints: BaseCheckpointSaver, run_id: str, e
     except AgentError as problem:
         # The run already stopped, and its own error is the one to show.
         print(f"Warning: the error is not in the conversation: {problem}")
+
+
+def _try_to_comment_failure(
+    env: dict[str, str | None],
+    steps: Steps,
+    checkpoints: BaseCheckpointSaver,
+    run_id: str,
+    error: AgentError,
+) -> None:
+    try:
+        _comment_failure(env, steps, checkpoints, run_id, error)
+    except AgentError as problem:
+        print(f"Warning: the reason was not commented on the issue: {problem}")
 
 
 def _comment_failure(
@@ -375,12 +494,13 @@ def _steps(
     budget: RunBudget,
     events: EventStore,
     before_write: Callable[[], None] | None = None,
+    before_step: Callable[[], None] | None = None,
 ) -> Steps:
     """What a run needs and is never saved, so it is created again to continue."""
     agent = load_named_agent(DEFINITIONS_DIR, state["agent"])
     gateway = Gateway(_base_url(env), _require(env, "LITELLM_API_KEY"))
     repo = state["repo"]
-    secrets = (gateway.key, _require(env, "PLATFORM_DATABASE_URL"))
+    secrets = (gateway.key, _database_url(env))
     recorder = Recorder(events, state["run_id"], repo, secrets)
     comments = None
     if state["plan_first"] and not state["dry_run"]:
@@ -396,6 +516,7 @@ def _steps(
         reviewer=load_named_agent(DEFINITIONS_DIR, REVIEWER),
         planner=load_named_agent(DEFINITIONS_DIR, PLANNER),
         comments=comments,
+        before_step=before_step,
     )
 
 
@@ -408,6 +529,16 @@ def _repository(
 
 def _base_url(env: dict[str, str | None]) -> str:
     return (env.get("LITELLM_BASE_URL") or DEFAULT_BASE_URL).rstrip("/")
+
+
+def _database_url(env: dict[str, str | None]) -> str:
+    url = _require(env, "PLATFORM_DATABASE_URL")
+    # In a container the database has another address, and the same user and password.
+    if address := env.get("PLATFORM_DATABASE_ADDRESS"):
+        parts = urlsplit(url)
+        user, at, _ = parts.netloc.rpartition("@")
+        url = parts._replace(netloc=f"{user}{at}{address}").geturl()
+    return url
 
 
 def _require(env: dict[str, str | None], name: str) -> str:

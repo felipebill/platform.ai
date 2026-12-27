@@ -5,6 +5,7 @@ and dictionaries, because it is saved after each step. Tokens and keys stay in `
 """
 
 import json
+from collections.abc import Callable
 from dataclasses import asdict
 from typing import Any, TypedDict
 
@@ -84,13 +85,18 @@ class Steps:
         reviewer: Agent,
         planner: Agent,
         comments: Repository | None = None,
+        before_step: Callable[[], None] | None = None,
     ) -> None:
-        """`comments` has a token that writes to issues, and only a run that asks for approval needs it."""
+        """`comments` has a token that writes to issues, and only a run that asks for approval needs it.
+
+        `before_step` raises an error when the run has to stop. The steps before it are already saved.
+        """
         self.repository = repository
         self.agent = agent
         self.reviewer = reviewer
         self.planner = planner
         self.comments = comments
+        self.before_step = before_step
         self.gateway = gateway
         self.budget = budget
         self.recorder = recorder

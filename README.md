@@ -2,7 +2,7 @@
 
 POC of an AI agent platform whose end goal is to **build itself**: you write an issue, an agent implements it through the platform, and you review the pull request.
 
-> **Status:** early stage. Everything runs locally. Agents plan, write and review a change, and turn an issue into a pull request.
+> **Status:** early stage. Everything runs locally. Add a label to an issue or to a ticket of Jira, and the agents write and review the change and open a pull request.
 
 ## Architecture
 
@@ -178,7 +178,7 @@ sequenceDiagram
 | [v0.2.0](https://github.com/felipebill/platform.ai/milestone/2) | Seed agent: reads an issue and opens a PR | Human, with Claude Code |
 | [v0.3.0](https://github.com/felipebill/platform.ai/milestone/3) | Agents in YAML, with a loop and answers to the review | The agent, with human help |
 | [v0.4.0](https://github.com/felipebill/platform.ai/milestone/4) | Agents that work together, with LangGraph and checkpoints | Human, with Claude Code, and the agent |
-| [v0.5.0](https://github.com/felipebill/platform.ai/milestone/5) | Runs started by events, with Kafka, Redis and parallel workers | The agent, with human help |
+| [v0.5.0](https://github.com/felipebill/platform.ai/milestone/5) | Runs started by events, with Kafka, Redis and parallel workers | Human, with Claude Code, and the agent |
 | [v0.6.0](https://github.com/felipebill/platform.ai/milestone/9) | Experiments that compare agents, prompts and flows on the same tasks | The agent, with human help |
 | [v0.7.0](https://github.com/felipebill/platform.ai/milestone/6) | RAG over the repository itself | The agent, with human help |
 | [v0.8.0](https://github.com/felipebill/platform.ai/milestone/7) | A local page to follow the runs in the graph and approve steps | The agent, with human help |
@@ -196,7 +196,11 @@ Follow the setup instructions in [`agents/README.md`](agents/README.md). With th
 platform-agent run --issue N
 ```
 
-Replace `N` with the issue number. The agent accepts only open issues written by the repository owner and labeled `agent`.
+Replace `N` with the issue number. The agent accepts only open issues written by the repository owner, or copied from an approved ticket of Jira, and labeled `agent`.
+
+To start an issue only by adding the label, without the terminal, [run the workers](agents/README.md#run-the-workers).
+
+The last two deliveries, made at the same time, took less than two minutes each and cost US$ 0.09 and US$ 0.17. The provider had 45% of their input tokens in its cache, which costs less. See [what the agents delivered](docs/deliveries.md).
 
 ## Repository layout
 

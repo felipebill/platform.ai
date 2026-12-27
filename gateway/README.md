@@ -132,7 +132,7 @@ docker compose --profile events up -d --wait
 
 Both are published on `127.0.0.1` only and have no password, so any program on this machine can use them.
 
-The first start creates two topics: `agent.tasks`, with the tasks that wait, and `agent.tasks.failed`. Check them with:
+The first start creates two topics: `agent.tasks`, with the tasks that wait, and `agent.tasks.failed`. `agent.tasks` has 60 partitions, because tasks in the same partition wait for each other. Check them with:
 
 ```bash
 docker compose exec kafka ./kafka-topics.sh --bootstrap-server localhost:9092 --describe

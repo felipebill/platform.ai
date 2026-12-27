@@ -52,6 +52,8 @@ def build(steps: Steps | None, checkpoints: BaseCheckpointSaver | None = None) -
         action = getattr(steps, name) if steps is not None else _diagram_only
         if metadata is PERSON:
             action = _wait_for_person(action)
+        if steps is not None and steps.before_step:
+            action = _after(steps.before_step, action)
         graph.add_node(name, action, metadata=metadata, retry_policy=retry)
 
     add_step("read", CODE, RETRY)
@@ -87,6 +89,14 @@ def build(steps: Steps | None, checkpoints: BaseCheckpointSaver | None = None) -
     )
     graph.add_edge("publish", END)
     return graph.compile(checkpointer=checkpoints)
+
+
+def _after(check: Callable[[], None], step: Callable[[RunState], RunState]) -> Callable[[RunState], RunState]:
+    def action(state: RunState) -> RunState:
+        check()
+        return step(state)
+
+    return action
 
 
 def _wait_for_person(step: Callable[[RunState], RunState | None]) -> Callable[[RunState], RunState]:
@@ -153,10 +163,16 @@ def new_run_id(number: int) -> str:
 
 
 def saved_state(checkpoints: BaseCheckpointSaver, run_id: str) -> RunState:
-    saved = checkpoints.get_tuple(_config(run_id))
-    if saved is None:
+    state = find_saved_state(checkpoints, run_id)
+    if state is None:
         raise AgentError(f"there is no saved run {run_id}")
-    return saved.checkpoint["channel_values"]
+    return state
+
+
+def find_saved_state(checkpoints: BaseCheckpointSaver, run_id: str) -> RunState | None:
+    """Nothing when the run stopped before it saved anything."""
+    saved = checkpoints.get_tuple(_config(run_id))
+    return saved.checkpoint["channel_values"] if saved else None
 
 
 def next_step(steps: Steps, checkpoints: BaseCheckpointSaver, run_id: str) -> str | None:

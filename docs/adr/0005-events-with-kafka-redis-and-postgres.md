@@ -81,7 +81,7 @@ We ran Kafka 4.4.0, Redis 8.8.6 and the Python client `confluent-kafka` 2.16.2, 
 
 ### The settings
 
-- **Kafka** 4.4 with one node, in KRaft mode. The topic `agent.tasks` has 6 partitions, and `agent.tasks.failed` has 1. The messages have no secrets, but they have the text of the issue.
+- **Kafka** 4.4 with one node, in KRaft mode. The topic `agent.tasks` has 6 partitions (60 since [#48](https://github.com/felipebill/platform.ai/issues/48), where two issues in the same partition waited for each other), and `agent.tasks.failed` has 1. The messages have no secrets, but they have the text of the issue.
 - **Consumer group** with the new protocol of Kafka, and confirmation by hand. When a request is read for the first time, the oldest messages come first, so nothing published before the first worker is lost.
 - **Redis** 8.8 with one node. A lock has a random value, and only the worker that knows it can renew or remove it.
 - **Workers** run up to 2 tasks each, from different partitions.

@@ -97,6 +97,13 @@ jobs:
           cd agents
           "$RUNNER_TEMP/venv/bin/pytest"
 
+      - name: Build the image of the workers
+        working-directory: agents
+        run: |
+          docker build --quiet --tag platform-ai-agent .
+          docker run --rm --read-only platform-ai-agent graph > /dev/null
+          GITHUB_APP_PRIVATE_KEY_PATH=/dev/null docker compose --env-file .env.example config --no-env-resolution --quiet
+
   gateway:
     name: gateway
     runs-on: ubuntu-24.04

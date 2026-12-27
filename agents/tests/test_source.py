@@ -97,7 +97,7 @@ def test_an_approved_issue_is_published_once(gateway, requests, published, capsy
     assert requests.state(events[0].request_id) == ("waiting", 0)
     assert capsys.readouterr().out.count("Published: github me/app 12 for 'coder': Explain how to run") == 1
     # Not even after it ended, while it is still open.
-    requests.end(requests.start(events[0].request_id, events[0].task_key), "finished")
+    requests.end(requests.start(events[0].request_id, events[0].task_key, "1-a"), "finished")
     cli.main()
     assert len(events) == 2
 
@@ -163,8 +163,8 @@ def test_what_did_not_end_can_be_published_again(gateway, requests, published): 
     gateway.approved = [issue(1), issue(2), issue(3)]
     cli.main()
     first, second, _ = events
-    requests.end(requests.start(first.request_id, first.task_key), "finished")
-    requests.start(second.request_id, second.task_key)
+    requests.end(requests.start(first.request_id, first.task_key, "1-a"), "finished")
+    requests.start(second.request_id, second.task_key, "1-a")
     cli.sys.argv.append("--publish-again")
     cli.main()
     assert events[3:] == events[1:3]
@@ -265,9 +265,9 @@ def test_a_stop_in_the_middle_never_loses_the_request(requests, topic):
         found = [RequestEvent.from_json(message.value()) for message in messages(topic, 2)]
         assert len(found) == 2
         assert found[0] == found[1]
-        attempt = after_a_restart.start(found[0].request_id, found[0].task_key)
+        attempt = after_a_restart.start(found[0].request_id, found[0].task_key, "1-a")
         after_a_restart.end(attempt, "finished")
-        assert after_a_restart.start(found[1].request_id, found[1].task_key) is None
+        assert after_a_restart.start(found[1].request_id, found[1].task_key, "1-a") is None
 
 
 @needs_postgres

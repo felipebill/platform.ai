@@ -13,8 +13,10 @@ You write an issue, and an agent reads it and opens a pull request with the prop
 | [#39](https://github.com/felipebill/platform.ai/issues/39) | [#93](https://github.com/felipebill/platform.ai/pull/93) | The `reviewer` agent | 2 | US$ 0.1425 | Pointed out a line that was too long, and asked for higher limits |
 | [#64](https://github.com/felipebill/platform.ai/issues/64) | [#106](https://github.com/felipebill/platform.ai/pull/106) | Diagram of the graph, drawn from the code | 1 | US$ 0.1620 | Continued the run after a lost connection |
 | [#112](https://github.com/felipebill/platform.ai/issues/112) | [#113](https://github.com/felipebill/platform.ai/pull/113) | Tool and file in each line of the log | 1 | US$ 0.4778 | Approved the plan |
+| [#130](https://github.com/felipebill/platform.ai/issues/130) | [#132](https://github.com/felipebill/platform.ai/pull/132) | Event services shown as working in the README | 1 | US$ 0.0914 | None |
+| [#131](https://github.com/felipebill/platform.ai/issues/131) | [#133](https://github.com/felipebill/platform.ai/pull/133) | The option `--version` | 1 | US$ 0.1711 | None |
 
-Total: 9 deliveries, 14 runs and US$ 1.85.
+Total: 11 deliveries, 16 runs and US$ 2.12.
 
 ## The first delivery made by more than one agent
 
@@ -29,6 +31,24 @@ Since v0.4.0, another agent reviews each change before the pull request is opene
 | Review 2 | `reviewer` | US$ 0.0887 | Approved |
 
 The person asked for no change in the pull request. The two reviews were 38% of the cost.
+
+## The first deliveries started by an event
+
+In v0.5.0 a person only added the label `agent`, and two workers did the rest at the same time. [#130](https://github.com/felipebill/platform.ai/issues/130) was an issue on GitHub. [#131](https://github.com/felipebill/platform.ai/issues/131) started as a ticket in Jira, and the App copied it.
+
+| | #130, from GitHub | #131, from Jira |
+|---|---|---|
+| Issue ready to pull request | 1 min 32 s | 1 min 8 s |
+| Cost of `coder` | US$ 0.0530 | US$ 0.0832 |
+| Cost of `reviewer` | US$ 0.0385 | US$ 0.0879 |
+| Rounds of review | 1 | 1 |
+| Input tokens | 51,071 | 115,680 |
+| Input tokens from the cache | 40% | 48% |
+
+- An issue is ready when it has the label. For #131, that is when the App created the copy.
+- The source looks for new requests every 60 seconds, and that wait is part of the time of #130.
+- The review was 48% of the cost of both.
+- The ticket in Jira received the link to the issue, and then the link to the pull request.
 
 ## What the agent still needs from a person
 

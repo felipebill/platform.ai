@@ -100,9 +100,12 @@ jobs:
       - name: Build the image of the workers
         working-directory: agents
         run: |
-          docker build --quiet --tag platform-ai-agent .
+          # Compose needs the file to exist. The example has no secrets.
+          cp .env.example .env
+          export GITHUB_APP_PRIVATE_KEY_PATH=/dev/null
+          docker compose config --quiet
+          docker compose build --quiet
           docker run --rm --read-only platform-ai-agent graph > /dev/null
-          GITHUB_APP_PRIVATE_KEY_PATH=/dev/null docker compose --env-file .env.example config --no-env-resolution --quiet
 
   gateway:
     name: gateway

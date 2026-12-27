@@ -13,9 +13,10 @@ from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from confluent_kafka import Message
 from dotenv import dotenv_values
 
-from .attempts import Claim, End, claim, open_requests
+from .attempts import Claim, End, Failure, claim, open_requests
 from .conversation import Event, EventStore, Recorder, open_conversations
 from .definitions import load_named_agent
 from .errors import AgentError, Refused, ServiceError
@@ -33,7 +34,7 @@ from .graph import (
     run_graph,
     saved_state,
 )
-from .guardrails import AGENT_LABEL
+from .guardrails import AGENT_LABEL, MAX_TASK_ATTEMPTS
 from .intake import take_requests
 from .locks import TaskLost, open_locks
 from .mcp import McpClient
@@ -41,7 +42,7 @@ from .reporting import failure_comment
 from .runtime import Gateway
 from .spending import RunBudget, open_model_calls
 from .steps import STATE_VERSION, RunState, Steps
-from .task_queue import DEFAULT_SERVERS, TaskQueue
+from .task_queue import DEFAULT_SERVERS, FAILED_TASKS, TaskQueue
 from .worker import StopRequested, Worker, run_until_it_ends
 
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
@@ -79,6 +80,9 @@ def main() -> None:
     worker_parser.add_argument(
         "--parallel", type=int, choices=range(1, 5), default=2, help="runs at the same time (default: 2)"
     )
+    commands.add_parser("failed", help="list the tasks that the workers gave up on")
+    send_back_parser = commands.add_parser("send-back", help="put a failed task in the queue again")
+    send_back_parser.add_argument("run", help="id of the run, shown by `platform-agent failed`")
     log_parser = commands.add_parser("log", help="print the conversation of a run")
     log_parser.add_argument("run", help="id of the run")
     log_parser.add_argument("--short", action="store_true", help="print only one headline per event")
@@ -108,6 +112,10 @@ def main() -> None:
             )
         elif args.command == "worker":
             work(env, args.parallel)
+        elif args.command == "failed":
+            print_failed(env)
+        elif args.command == "send-back":
+            send_back(env, args.run)
         elif args.command == "log":
             print_conversation(env, args.run, short=args.short)
         elif args.command == "clean":
@@ -287,31 +295,45 @@ def work(env: dict[str, str | None], parallel: int) -> None:
         ):
             yield current
 
-    def execute(event: RequestEvent, current: Claim, is_last: bool) -> End:
+    def execute(event: RequestEvent, current: Claim) -> End:
         def before_step() -> None:
             if stop.is_set():
                 raise StopRequested
             # Without the lock, the rest of the run would be paid for nothing.
             current.check()
 
-        return _run_request(env, event, current, before_step, is_last=is_last)
-
-    def run_event(event: RequestEvent) -> bool:
-        return run_until_it_ends(event, open_claim, execute, stop)
+        return _run_request(env, event, current, before_step)
 
     servers = env.get("PLATFORM_KAFKA_SERVERS") or DEFAULT_SERVERS
+    failed_tasks = TaskQueue(servers, FAILED_TASKS)
+
+    def give_up(event: RequestEvent, current: Claim | None, error: AgentError) -> None:
+        value, key = event.to_json().encode(), event.task_key.encode()
+        if current is None:
+            # Nothing else remembers this one, so an error here must reach the worker.
+            failed_tasks.publish_failed(value, key, str(error))
+            return
+        _try_to_comment_giving_up(env, event, current, error)
+        try:
+            run_id, attempts = current.attempt.run_id, current.attempt.number
+            failed_tasks.publish_failed(value, key, str(error), run_id=run_id, attempts=attempts)
+        except ServiceError as problem:
+            # `platform-agent failed` still shows it, because Postgres has the record.
+            print(f"Warning: {problem}", flush=True)
+
+    def reject(message: Message, reason: str) -> None:
+        failed_tasks.publish_failed(message.value(), message.key(), reason)
+
+    def run_event(event: RequestEvent) -> bool:
+        return run_until_it_ends(event, open_claim, execute, give_up, stop)
+
     print(f"Waiting for tasks, up to {parallel} at the same time.", flush=True)
-    Worker(run_event, stop, parallel=parallel, servers=servers).work()
+    Worker(run_event, reject, stop, parallel=parallel, servers=servers).work()
     print("Stopped.")
 
 
 def _run_request(
-    env: dict[str, str | None],
-    event: RequestEvent,
-    current: Claim,
-    before_step: Callable[[], None],
-    *,
-    is_last: bool,
+    env: dict[str, str | None], event: RequestEvent, current: Claim, before_step: Callable[[], None]
 ) -> End:
     """Start the run of a request, or continue it from where the attempt before stopped."""
     run_id = current.attempt.run_id
@@ -343,10 +365,62 @@ def _run_request(
             run_graph(steps, checkpoints, run_id, None if saved else state)
         except AgentError as error:
             _record_error(steps, checkpoints, run_id, error)
-            if is_last and not isinstance(error, Refused | TaskLost):
-                _try_to_comment_failure(env, steps, checkpoints, run_id, error)
             raise
         return "waiting for a person" if next_step(steps, checkpoints, run_id) else "finished"
+
+
+def _try_to_comment_giving_up(
+    env: dict[str, str | None], event: RequestEvent, current: Claim, error: AgentError
+) -> None:
+    """The source only publishes issues that the owner approved, so a comment is welcome there."""
+    run_id = current.attempt.run_id
+    database_url = _database_url(env)
+    try:
+        repo, number = _issue(event)
+        with open_checkpoints(database_url) as checkpoints, open_model_calls(database_url) as calls:
+            is_saved = find_saved_state(checkpoints, run_id) is not None
+            step = (next_step(None, checkpoints, run_id) or "publish") if is_saved else "read"
+            budget = RunBudget(calls, run_id)
+        # A worker that disappeared used an attempt too, and the check of the next one is not an attempt.
+        attempts = min(current.attempt.tries, MAX_TASK_ATTEMPTS)
+        text = failure_comment(
+            error, run_id=run_id, step=step, calls=budget.calls, cost=budget.cost, attempts=attempts
+        )
+        token = installation_token(env, repo, permissions=COMMENT_PERMISSIONS)
+        _repository(env, repo, token, current.check).comment(number, text)
+    except AgentError as problem:
+        print(f"Warning: the reason was not commented on the issue: {problem}", flush=True)
+
+
+def print_failed(env: dict[str, str | None]) -> None:
+    with open_requests(_database_url(env)) as requests:
+        failures = requests.failed()
+    for failure in failures:
+        print(_describe_failure(failure))
+    print(f"{len(failures)} failed tasks." if failures else "No task failed.")
+
+
+def _describe_failure(failure: Failure) -> str:
+    return (
+        f"{failure.run_id}  {failure.at.astimezone():%Y-%m-%d %H:%M}, attempts: {failure.attempts}\n"
+        f"  {_printable(_describe(failure.event))}\n"
+        f"  Reason: {_printable(failure.reason)}\n"
+    )
+
+
+def send_back(env: dict[str, str | None], run_id: str) -> None:
+    queue = TaskQueue(env.get("PLATFORM_KAFKA_SERVERS") or DEFAULT_SERVERS)
+    with open_requests(_database_url(env)) as requests:
+        requests.send_back(run_id)
+        try:
+            # Also what the source could not publish before.
+            while requests.publish_next(queue.publish):
+                pass
+        except ServiceError as error:
+            print(f"Warning: {error}")
+            print(f"Run {run_id} is recorded, and `platform-agent source` will put it in the queue.")
+            return
+    print(f"Run {run_id} is in the queue again. A worker continues it from where it stopped.")
 
 
 def _issue(event: RequestEvent) -> tuple[str, int]:
@@ -408,8 +482,12 @@ def _headline(number: int, event: Event, tool: str) -> str:
     spent += f", US$ {event.cost:.4f}" if event.cost is not None else ""
     details = f": {tool}" if tool else ""
     when = event.created_at.astimezone()
-    line = f"#{number} {when:%Y-%m-%d %H:%M:%S} {event.kind} ({who}{spent}){details}"
-    return "".join(char if char.isprintable() and char != "\\" else repr(char)[1:-1] for char in line)
+    return _printable(f"#{number} {when:%Y-%m-%d %H:%M:%S} {event.kind} ({who}{spent}){details}")
+
+
+def _printable(text: str) -> str:
+    """In one line, and without characters that could change the terminal."""
+    return "".join(char if char.isprintable() and char != "\\" else repr(char)[1:-1] for char in text)
 
 
 def clean(env: dict[str, str | None]) -> None:

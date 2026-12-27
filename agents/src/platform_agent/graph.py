@@ -175,7 +175,7 @@ def find_saved_state(checkpoints: BaseCheckpointSaver, run_id: str) -> RunState 
     return saved.checkpoint["channel_values"] if saved else None
 
 
-def next_step(steps: Steps, checkpoints: BaseCheckpointSaver, run_id: str) -> str | None:
+def next_step(steps: Steps | None, checkpoints: BaseCheckpointSaver, run_id: str) -> str | None:
     """The step where the run stopped, or nothing when it finished."""
     waiting = build(steps, checkpoints).get_state(_config(run_id)).next
     return waiting[0] if waiting else None

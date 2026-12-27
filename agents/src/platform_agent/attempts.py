@@ -7,6 +7,7 @@ decides whether a request still has to run and whether a worker can still write.
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Literal
 
 import psycopg
@@ -72,6 +73,21 @@ _END = """
 UPDATE requests SET state = %s, reason = %s, updated_at = now()
 WHERE request_id = %s AND attempt = %s AND state = 'running'
 """
+# The attempts of before do not count for the limit again. The run is the same, so its cost does.
+_SEND_BACK = """
+UPDATE requests
+SET state = 'waiting', published_at = NULL, reason = '', given_back = attempt, updated_at = now()
+WHERE run_id = %s AND state = 'failed'
+"""
+
+
+@dataclass(frozen=True)
+class Failure:
+    event: RequestEvent
+    run_id: str
+    attempts: int
+    reason: str
+    at: datetime
 
 
 @dataclass(frozen=True)
@@ -119,6 +135,22 @@ class Requests:
                 WHERE published_at IS NOT NULL AND state IN ('waiting', 'running')
             """
             return self.connection.execute(query).rowcount
+
+    def failed(self) -> list[Failure]:
+        """The requests that will not run again, unless a person sends them back. The newest is the last."""
+        with _explained():
+            query = """
+                SELECT event, run_id, attempt, reason, updated_at FROM requests
+                WHERE state = 'failed' ORDER BY updated_at
+            """
+            rows = self.connection.execute(query).fetchall()
+        return [Failure(RequestEvent.from_json(event), *others) for event, *others in rows]
+
+    def send_back(self, run_id: str) -> None:
+        """The request waits to be published again, and its run continues."""
+        with _explained():
+            if self.connection.execute(_SEND_BACK, (run_id,)).rowcount == 0:
+                raise AgentError(f"there is no failed task with the run {run_id}")
 
     def state(self, request_id: str) -> tuple[str, int]:
         """The state, and the number of the last attempt."""

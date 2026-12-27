@@ -133,6 +133,23 @@ Two runs on the same issue would pay twice and could write over each other. With
 
 The workers of v0.5.0 will also record each request and its attempts in the table `requests` of Postgres. [ADR 0005](../docs/adr/0005-events-with-kafka-redis-and-postgres.md) explains why a lock is not enough.
 
+### Put the approved issues in the queue
+
+This is the first part of the runs without a person at the terminal. It finds the approved issues and puts them in Kafka. The workers that take them from there come with [#48](https://github.com/felipebill/platform.ai/issues/48).
+
+```bash
+platform-agent source --dry-run
+platform-agent source
+```
+
+The first command only shows the issues. The second one reads them every 60 seconds until you press Ctrl+C. It needs Kafka, from the [profile `events`](../gateway/README.md#kafka-and-redis) of the gateway.
+
+- **An issue is approved** when it is open, was written by the owner of the repository and has the label `agent`. So add the label only when the work can start. Any other issue is left out, with the reason. The worker will check it again before it starts.
+- **Each issue is published once**, also after a restart. The table `requests` of Postgres remembers it, so removing the label and adding it again does not start the issue again. For that, use `run`.
+- **If GitHub, Postgres or Kafka stops**, the process says so and tries again in the next read. What was not published waits in Postgres.
+- **It needs no public address**, because it asks GitHub. Its token can only read issues.
+- **If the data of Kafka is lost**, start it once with `--publish-again`. It publishes again every request that did not end.
+
 ### See what the agents did
 
 Everything that an agent received and answered is recorded in Postgres, also in a dry run or in a run that failed: messages, tool calls and their results, errors, and your answer to a plan.
@@ -264,5 +281,5 @@ The helpers keep identifier components separate even when they contain punctuati
 
 | Command, from `agents/` | What it does |
 |---|---|
-| `pytest` | Runs the tests, without network access. The ones that need Postgres or Redis are skipped, and run in the CI |
+| `pytest` | Runs the tests, without network access. The ones that need Postgres, Redis or Kafka are skipped, and run in the CI |
 | `ruff check .. && ruff format ..` | Checks and formats all the Python code |

@@ -6,8 +6,11 @@ from dataclasses import dataclass
 from typing import Any
 
 from .errors import AgentError
+from .events import make_task_key
 from .guardrails import is_from_owner
 from .mcp import McpClient, McpError
+
+SOURCE = "github"
 
 
 @dataclass(frozen=True)
@@ -76,7 +79,7 @@ class IssueComment:
 
 def task_key(repo: str, number: int) -> str:
     """The name of the work on an issue, for the lock. GitHub ignores the case of the repository."""
-    return f"github:{repo.lower()}#{number}"
+    return make_task_key(SOURCE, repo.lower(), str(number))
 
 
 class Repository:
@@ -99,15 +102,28 @@ class Repository:
         return self._call(tool, **arguments)
 
     def issue(self, number: int) -> Issue:
-        data = json.loads(self._call("issue_read", method="get", issue_number=number))
-        return Issue(
-            number=data["number"],
-            title=data["title"],
-            body=data.get("body") or "",
-            state=data["state"],
-            author=data["user"]["login"],
-            labels=frozenset(data.get("labels") or []),
-        )
+        return _issue(json.loads(self._call("issue_read", method="get", issue_number=number)))
+
+    def open_issues(self, label: str) -> list[Issue]:
+        """From the oldest to the newest."""
+        found = []
+        cursor: dict[str, str] = {}
+        while True:
+            reply = json.loads(
+                self._call(
+                    "list_issues",
+                    state="OPEN",
+                    labels=[label],
+                    orderBy="CREATED_AT",
+                    direction="ASC",
+                    perPage=100,
+                    **cursor,
+                )
+            )
+            found += map(_issue, reply["issues"])
+            if not reply["pageInfo"]["hasNextPage"]:
+                return found
+            cursor = {"after": reply["pageInfo"]["endCursor"]}
 
     def files(self) -> dict[str, File]:
         """Every file, by path."""
@@ -248,6 +264,18 @@ class Repository:
         # The tool replaces the whole list, so the existing labels are sent again.
         labels = sorted(pull_request.labels | {label})
         self._write("issue_write", method="update", issue_number=pull_request.number, labels=labels)
+
+
+def _issue(data: dict[str, Any]) -> Issue:
+    return Issue(
+        number=data["number"],
+        title=data["title"],
+        body=data.get("body") or "",
+        state=data["state"],
+        # GitHub gives no author when the account was deleted.
+        author=(data.get("user") or {}).get("login") or "",
+        labels=frozenset(data.get("labels") or []),
+    )
 
 
 def _pull_request(data: dict[str, Any]) -> PullRequest:

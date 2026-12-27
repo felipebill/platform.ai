@@ -5,17 +5,21 @@ import json
 import os
 import re
 import sys
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
 from dotenv import dotenv_values
 
+from .attempts import open_requests
 from .conversation import Event, EventStore, Recorder, open_conversations
 from .definitions import load_named_agent
-from .errors import AgentError, Refused
+from .errors import AgentError, Refused, ServiceError
+from .events import RequestEvent
 from .github import Repository, task_key
-from .github_app import COMMENT_PERMISSIONS, installation_token
+from .github_app import COMMENT_PERMISSIONS, READ_ISSUES_PERMISSIONS, installation_token
+from .github_source import GitHubSource
 from .graph import (
     BaseCheckpointSaver,
     mermaid,
@@ -25,12 +29,15 @@ from .graph import (
     run_graph,
     saved_state,
 )
+from .guardrails import AGENT_LABEL
+from .intake import take_requests
 from .locks import TaskLost, open_locks
 from .mcp import McpClient
 from .reporting import failure_comment
 from .runtime import Gateway
 from .spending import RunBudget, open_model_calls
 from .steps import STATE_VERSION, RunState, Steps
+from .task_queue import DEFAULT_SERVERS, TaskQueue
 
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 DEFINITIONS_DIR = Path(__file__).resolve().parents[2] / "definitions"
@@ -52,6 +59,17 @@ def main() -> None:
     run_parser.add_argument("--dry-run", action="store_true", help="write nothing to GitHub")
     continue_parser = commands.add_parser("continue", help="continue a run that stopped or waits for you")
     continue_parser.add_argument("run", help="id of the run, printed when it started")
+    source_parser = commands.add_parser("source", help="put the approved issues in the queue of the workers")
+    source_parser.add_argument("--repo", default=DEFAULT_REPO, help="default: %(default)s")
+    source_parser.add_argument("--agent", default="coder", help="agent definition (default: %(default)s)")
+    source_parser.add_argument(
+        "--every", type=_seconds, default=60, metavar="SECONDS", help="time between two reads (default: 60)"
+    )
+    source_parser.add_argument("--once", action="store_true", help="read the issues once and stop")
+    source_parser.add_argument("--dry-run", action="store_true", help="only show the approved issues")
+    source_parser.add_argument(
+        "--publish-again", action="store_true", help="after Kafka lost its data, publish what did not end"
+    )
     log_parser = commands.add_parser("log", help="print the conversation of a run")
     log_parser.add_argument("run", help="id of the run")
     log_parser.add_argument("--short", action="store_true", help="print only one headline per event")
@@ -69,6 +87,16 @@ def main() -> None:
         env = {**dotenv_values(ENV_FILE), **os.environ}
         if args.command == "continue":
             continue_run(env, args.run)
+        elif args.command == "source":
+            watch_issues(
+                env,
+                args.repo,
+                args.agent,
+                every=args.every,
+                once=args.once,
+                dry_run=args.dry_run,
+                publish_again=args.publish_again,
+            )
         elif args.command == "log":
             print_conversation(env, args.run, short=args.short)
         elif args.command == "clean":
@@ -151,6 +179,87 @@ def _lock(env: dict[str, str | None], state: RunState) -> Iterator[Callable[[], 
         return
     with open_locks(url) as locks, locks.hold(task_key(state["repo"], state["number"])) as lock:
         yield lock.check
+
+
+def watch_issues(
+    env: dict[str, str | None],
+    repo: str,
+    agent_name: str,
+    *,
+    every: int = 60,
+    once: bool = False,
+    dry_run: bool = False,
+    publish_again: bool = False,
+) -> None:
+    load_named_agent(DEFINITIONS_DIR, agent_name)
+    if dry_run:
+        source = _github_source(env, repo, agent_name)
+        for event in source.read_requests():
+            print(f"Approved: {_describe(event)}")
+        for reason in source.refused.values():
+            print(f"Refused: {reason}")
+        print("Dry run: nothing was published.")
+        return
+    database_url = _require(env, "PLATFORM_DATABASE_URL")
+    if publish_again:
+        with open_requests(database_url) as requests:
+            print(f"{requests.publish_again()} requests will be published again.")
+    said: set[str] = set()
+    print(f"Reading the issues of {repo} with the label '{AGENT_LABEL}'.", flush=True)
+    try:
+        while True:
+            try:
+                _take_issues(env, repo, agent_name, database_url, said)
+            except ServiceError as error:
+                if once:
+                    raise
+                # Everything is created again the next time, so it does not matter which service stopped.
+                print(f"Warning: {error}. Trying again in {every} seconds.", flush=True)
+            if once:
+                return
+            time.sleep(every)
+    except KeyboardInterrupt:
+        print("Stopped. The next start goes on from here.")
+
+
+def _take_issues(
+    env: dict[str, str | None], repo: str, agent_name: str, database_url: str, said: set[str]
+) -> None:
+    source = _github_source(env, repo, agent_name)
+    queue = TaskQueue(env.get("PLATFORM_KAFKA_SERVERS") or DEFAULT_SERVERS)
+
+    def publish(event: RequestEvent) -> None:
+        queue.publish(event)
+        print(f"Published: {_describe(event)}", flush=True)
+
+    with open_requests(database_url) as requests:
+        take_requests(source, requests, publish)
+    for reason in source.refused.values():
+        # Each reason once, and not in every read.
+        if reason not in said:
+            print(f"Refused: {reason}", flush=True)
+            said.add(reason)
+
+
+def _github_source(env: dict[str, str | None], repo: str, agent_name: str) -> GitHubSource:
+    # A token lasts one hour, so each read asks for its own.
+    token = installation_token(env, repo, permissions=READ_ISSUES_PERMISSIONS)
+
+    def comments() -> Repository:
+        return _repository(env, repo, installation_token(env, repo, permissions=COMMENT_PERMISSIONS), None)
+
+    return GitHubSource(_repository(env, repo, token, None), agent_name, comments)
+
+
+def _describe(event: RequestEvent) -> str:
+    title = event.text.partition("\n")[0].removeprefix("# ")
+    return f"{' '.join(json.loads(event.task_key))} for '{event.agent}': {title}"
+
+
+def _seconds(value: str) -> int:
+    if not value.isdecimal() or int(value) < 10:
+        raise argparse.ArgumentTypeError("must be a number of seconds, at least 10")
+    return int(value)
 
 
 def print_conversation(env: dict[str, str | None], run_id: str, *, short: bool = False) -> None:

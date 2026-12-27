@@ -12,6 +12,7 @@ import pytest
 from platform_agent import cli
 from platform_agent.attempts import claim, open_requests
 from platform_agent.errors import AgentError, ServiceError, TemporaryError
+from platform_agent.events import RequestEvent
 from platform_agent.github import task_key
 from platform_agent.locks import Lock, Locks, TaskBusy, TaskLost, open_locks
 from test_checkpoints import DATABASE_URL, continue_run, stop
@@ -41,8 +42,14 @@ def key():
 
 @pytest.fixture
 def request_id(requests, key):
-    requests.add(f"{key}/1", key)
+    requests.add(event(f"{key}/1", key))
     return f"{key}/1"
+
+
+def event(request_id, key):
+    return RequestEvent(
+        version=1, source="test", request_id=request_id, task_key=key, author="me", text="x", agent="coder"
+    )
 
 
 def lose(client, key):
@@ -55,7 +62,7 @@ def test_only_one_worker_has_the_lock(client, key):
     locks = Locks(client)
     with locks.hold(key) as lock:
         lock.check()
-        with pytest.raises(TaskBusy, match="another run is working on test:"), locks.hold(key):
+        with pytest.raises(TaskBusy, match="another run is working on the task test:"), locks.hold(key):
             pytest.fail("two workers have the lock")
         with locks.hold(f"{key}-other"):
             pass
@@ -113,13 +120,13 @@ def test_a_redis_that_is_not_running_is_explained():
 
 
 def test_the_name_of_the_task_ignores_the_case_of_the_repository():
-    assert task_key("Me/App", 12) == task_key("me/app", 12) == "github:me/app#12"
+    assert task_key("Me/App", 12) == task_key("me/app", 12) == '["github","me/app","12"]'
 
 
 @needs_postgres
 def test_a_request_is_recorded_once(requests, key):
-    assert requests.add(f"{key}/1", key)
-    assert not requests.add(f"{key}/1", key)
+    assert requests.add(event(f"{key}/1", key))
+    assert not requests.add(event(f"{key}/1", key))
     assert requests.state(f"{key}/1") == ("waiting", 0)
     with pytest.raises(AgentError, match="is not recorded"):
         requests.start(f"{key}/2", key)
@@ -142,7 +149,7 @@ def test_a_new_attempt_ends_the_one_before(requests, key, request_id):
 @needs_postgres
 def test_another_request_of_the_same_issue_ends_the_attempt(requests, key, request_id):
     first = requests.start(request_id, key)
-    requests.add(f"{key}/2", key)
+    requests.add(event(f"{key}/2", key))
     second = requests.start(f"{key}/2", key)
     with pytest.raises(TaskLost):
         requests.check(first)
@@ -158,7 +165,7 @@ def test_a_request_that_ended_never_runs_again(requests, key, request_id, state)
     requests.end(requests.start(request_id, key), state, "why")
     assert requests.start(request_id, key) is None
     # A copy of the message does not change it.
-    assert not requests.add(request_id, key)
+    assert not requests.add(event(request_id, key))
     assert requests.state(request_id) == (state, 1)
 
 
@@ -267,7 +274,7 @@ def locked_run(gateway, monkeypatch, client):  # noqa: F811
 @needs_redis
 def test_a_command_does_not_work_on_an_issue_that_is_taken(gateway, locked_run, client):  # noqa: F811
     client.set(locked_run, "a worker")
-    with pytest.raises(SystemExit, match="another run is working on github:me/app#12"):
+    with pytest.raises(SystemExit, match='another run is working on the task ."github","me/app","12"'):
         cli.main()
     assert gateway.prompts == []
     client.delete(locked_run)
@@ -292,7 +299,7 @@ def test_a_run_that_lost_the_lock_writes_nothing(
             client.set(locked_run, wrong_value)
 
     gateway.before_answer[1] = lose_it
-    run_id = stop(capsys, "the lock of github:me/app#12 was lost")
+    run_id = stop(capsys, 'the lock of the task ."github","me/app","12". was lost')
     assert gateway.writes == []
     assert gateway.comments == []
     # It did not take the lock of the other worker away.

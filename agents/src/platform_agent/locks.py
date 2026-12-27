@@ -64,7 +64,7 @@ class Lock:
     def check(self) -> None:
         """Before each write. It also renews the lock, so the write has all the time of the lock to finish."""
         if not self.renew():
-            raise TaskLost(f"the lock of {self.task_key} was lost, so nothing else was written")
+            raise TaskLost(f"the lock of the task {self.task_key} was lost, so nothing else was written")
 
     def _run(self, script: str, *arguments: int) -> bool:
         with _explained():
@@ -86,7 +86,7 @@ class Locks:
         lock = Lock(self.client, task_key, self.seconds)
         if not lock.acquire():
             raise TaskBusy(
-                f"another run is working on {task_key}. If it was killed, its lock ends in up to "
+                f"another run is working on the task {task_key}. If it was killed, its lock ends in up to "
                 f"{self.seconds:g} seconds"
             )
         stop = threading.Event()

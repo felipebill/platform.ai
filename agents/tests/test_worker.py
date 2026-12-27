@@ -24,7 +24,7 @@ from platform_agent.worker import StopRequested, Worker, run_until_it_ends
 from test_checkpoints import DATABASE_URL, saved  # noqa: F401 - a fixture
 from test_locks import REDIS_URL, client, event, lose  # noqa: F401 - a fixture
 from test_run import PROPOSAL, gateway, read  # noqa: F401 - a fixture
-from test_source import KAFKA, messages, requests, topic  # noqa: F401 - fixtures
+from test_source import CLIENT, KAFKA, messages, requests, topic  # noqa: F401 - fixtures
 
 needs_services = pytest.mark.skipif(not (DATABASE_URL and REDIS_URL), reason="a service is not set")
 needs_kafka = pytest.mark.skipif(not KAFKA, reason="TEST_KAFKA_SERVERS is not set")
@@ -318,7 +318,7 @@ def wait_for(condition, seconds=30):
 
 def confirmed(topic):  # noqa: F811
     """How many messages the group confirmed."""
-    consumer = Consumer({"bootstrap.servers": KAFKA, "group.id": topic})
+    consumer = Consumer({**CLIENT, "group.id": topic})
     places = consumer.committed([TopicPartition(topic, partition) for partition in range(6)], timeout=10)
     consumer.close()
     return sum(max(place.offset, 0) for place in places)
@@ -391,7 +391,7 @@ def test_what_was_not_confirmed_goes_to_the_next_worker(topic):  # noqa: F811
 
 @needs_kafka
 def test_an_invalid_message_does_not_stop_the_worker(topic, capsys):  # noqa: F811
-    producer = Producer({"bootstrap.servers": KAFKA})
+    producer = Producer(CLIENT)
     values = [b"not json", b'{"version": 2}', None]
     rejected = []
 

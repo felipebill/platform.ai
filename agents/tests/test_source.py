@@ -22,6 +22,8 @@ from test_checkpoints import DATABASE_URL
 from test_run import ISSUE, gateway  # noqa: F401 - a fixture
 
 KAFKA = os.environ.get("TEST_KAFKA_SERVERS")
+# Docker publishes Kafka only in IPv4, and "localhost" can also be an IPv6 address.
+CLIENT = {"bootstrap.servers": KAFKA, "broker.address.family": "v4"}
 needs_kafka = pytest.mark.skipif(not KAFKA, reason="TEST_KAFKA_SERVERS is not set")
 needs_postgres = pytest.mark.skipif(not DATABASE_URL, reason="TEST_DATABASE_URL is not set")
 
@@ -36,7 +38,7 @@ def requests():
 @pytest.fixture
 def topic():
     name = f"test.{uuid.uuid4()}"
-    admin = AdminClient({"bootstrap.servers": KAFKA})
+    admin = AdminClient(CLIENT)
     admin.create_topics([NewTopic(name, 6, 1)])[name].result(10)
     yield name
     admin.delete_topics([name])[name].result(10)
@@ -44,7 +46,7 @@ def topic():
 
 def messages(topic, count):
     """Waits for `count` messages, and a moment more for one that should not be there."""
-    consumer = Consumer({"bootstrap.servers": KAFKA, "group.id": topic, "auto.offset.reset": "earliest"})
+    consumer = Consumer({**CLIENT, "group.id": topic, "auto.offset.reset": "earliest"})
     consumer.subscribe([topic])
     found, deadline = [], time.time() + 20
     while time.time() < deadline:

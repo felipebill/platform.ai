@@ -228,7 +228,9 @@ def test_prints_the_conversation(gateway, saved, capsys, monkeypatch):  # noqa: 
     monkeypatch.setattr("sys.argv", ["platform-agent", "log", run_id])
     cli.main()
     printed = capsys.readouterr().out
-    assert re.search(r"^#3 .* message \(code, coder, 100 tokens, US\$ 0\.0025\)$", printed, re.MULTILINE)
+    tokens = "100 tokens: 90 in, 45 of them from the cache, 10 out, 4 of them reasoning"
+    assert re.search(rf"^#3 .* message \(code, coder, {tokens}, US\$ 0\.0025\)$", printed, re.MULTILINE)
+    assert "3 calls to the model, with 300 tokens. From the cache: 135 of 270 input tokens (50%)." in printed
     assert re.search(r"^#\d+ .* error \(publish\)$", printed, re.MULTILINE)
     monkeypatch.setattr("sys.argv", ["platform-agent", "log", "12-nothing"])
     with pytest.raises(SystemExit, match="there is no conversation of run 12-nothing"):

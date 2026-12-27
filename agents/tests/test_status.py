@@ -5,6 +5,7 @@ from platform_agent import cli
 from platform_agent.github import task_key
 from platform_agent.locks import Lock
 from platform_agent.spending import open_model_calls
+from platform_agent.tokens import Tokens
 from test_checkpoints import DATABASE_URL
 from test_locks import REDIS_URL, client, event  # noqa: F401 - a fixture
 from test_source import requests  # noqa: F401 - a fixture
@@ -41,9 +42,9 @@ def test_the_tasks_are_shown_by_state_with_their_cost(requests, client, status):
     found = [add(requests, number, state) for number, state in enumerate(states, 1)]
     with open_model_calls(DATABASE_URL) as calls:
         calls.connection.execute("DELETE FROM model_calls WHERE run_id IN ('1-a', '2-a')")
-        calls.add("1-a", "coder", "model", 10, 0.25)
-        calls.add("1-a", "reviewer", "model", 10, 0.05)
-        calls.add("2-a", "coder", "model", 10, None)
+        calls.add("1-a", "coder", "model", Tokens(10), 0.25)
+        calls.add("1-a", "reviewer", "model", Tokens(10), 0.05)
+        calls.add("2-a", "coder", "model", Tokens(10), None)
     # The computer was turned off during the last one.
     lock = Lock(client, found[4].task_key, 10)
     assert lock.acquire()

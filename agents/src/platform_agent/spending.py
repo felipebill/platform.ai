@@ -6,13 +6,16 @@ call to the model is recorded here as soon as it is answered.
 
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
+from dataclasses import astuple
 
 import psycopg
 
 from .errors import AgentError, ServiceError
 from .guardrails import MAX_COST, MAX_MODEL_CALLS, MAX_RUN_COST, MAX_RUN_MODEL_CALLS
+from .tokens import Tokens
 
 _TABLE = """
+SELECT pg_advisory_xact_lock(123);
 CREATE TABLE IF NOT EXISTS model_calls (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     run_id text NOT NULL,
@@ -23,6 +26,21 @@ CREATE TABLE IF NOT EXISTS model_calls (
     created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS model_calls_run_id ON model_calls (run_id);
+-- Only when they are missing, because a change waits for everybody who uses the table.
+DO $$ BEGIN
+IF NOT EXISTS (
+    SELECT FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'model_calls'
+        AND column_name = 'input_tokens'
+) THEN
+    -- Empty when the gateway did not say, and in the rows from before these columns.
+    ALTER TABLE model_calls
+        ADD COLUMN input_tokens integer,
+        ADD COLUMN output_tokens integer,
+        ADD COLUMN cached_tokens integer,  -- a part of the input
+        ADD COLUMN reasoning_tokens integer;  -- a part of the output
+END IF;
+END $$;
 """
 
 
@@ -32,12 +50,14 @@ class ModelCalls:
     def __init__(self, connection: psycopg.Connection) -> None:
         self.connection = connection
 
-    def add(self, run_id: str, agent: str, model: str, tokens: int, cost: float | None) -> None:
+    def add(self, run_id: str, agent: str, model: str, tokens: Tokens, cost: float | None) -> None:
+        query = """
+            INSERT INTO model_calls (run_id, agent, model, tokens, input_tokens, output_tokens,
+                cached_tokens, reasoning_tokens, cost)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+        """
         with _explained():
-            self.connection.execute(
-                "INSERT INTO model_calls (run_id, agent, model, tokens, cost) VALUES (%s, %s, %s, %s, %s)",
-                (run_id, agent, model, tokens, cost),
-            )
+            self.connection.execute(query, (run_id, agent, model, *astuple(tokens), cost))
 
     def total(self, run_id: str) -> tuple[int, float]:
         """The number of calls, and their cost."""
@@ -69,7 +89,7 @@ class RunBudget:
         calls = sum(limits.get("max_model_calls", MAX_MODEL_CALLS) for limits in agents)
         return self.cost + cost <= MAX_RUN_COST and self.calls + calls <= MAX_RUN_MODEL_CALLS
 
-    def add(self, agent: str, model: str, tokens: int, cost: float | None) -> None:
+    def add(self, agent: str, model: str, tokens: Tokens, cost: float | None) -> None:
         self.calls += 1
         self.cost += cost or 0
         self.model_calls.add(self.run_id, agent, model, tokens, cost)

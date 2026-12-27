@@ -119,6 +119,13 @@ class FakeGateway(ThreadingHTTPServer):
         self.model_errors = []
         self.comments = []
         self.before_answer = {}
+        self.usage = {
+            "prompt_tokens": 90,
+            "completion_tokens": 10,
+            "total_tokens": 100,
+            "prompt_tokens_details": {"cached_tokens": 45},
+            "completion_tokens_details": {"reasoning_tokens": 4},
+        }
 
     def say(self, author, body):
         url = f"https://github.com/me/app/issues/12#issuecomment-{len(self.conversation) + 1}"
@@ -211,7 +218,7 @@ class Handler(BaseHTTPRequestHandler):
                     "message": message,
                 }
             ],
-            "usage": {"prompt_tokens": 90, "completion_tokens": 10, "total_tokens": 100},
+            "usage": self.server.usage,
         }
 
     def tool(self, name, arguments):

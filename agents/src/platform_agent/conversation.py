@@ -8,7 +8,7 @@ happens, and never changes. Another place to keep them only needs the methods of
 import uuid
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol
 
@@ -18,6 +18,7 @@ from psycopg.types.json import Jsonb
 
 from .errors import ServiceError
 from .hiding import hide_secrets
+from .tokens import Tokens
 
 Kind = Literal["message", "tool_call", "tool_result", "error", "decision"]
 
@@ -38,6 +39,21 @@ CREATE TABLE IF NOT EXISTS conversation_events (
     created_at timestamptz NOT NULL,
     UNIQUE (run_id, position)
 );
+-- Only when they are missing, because a change waits for everybody who uses the table.
+DO $$ BEGIN
+IF NOT EXISTS (
+    SELECT FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'conversation_events'
+        AND column_name = 'input_tokens'
+) THEN
+    -- Empty when the gateway did not say, and in the rows from before these columns.
+    ALTER TABLE conversation_events
+        ADD COLUMN input_tokens integer,
+        ADD COLUMN output_tokens integer,
+        ADD COLUMN cached_tokens integer,  -- a part of the input
+        ADD COLUMN reasoning_tokens integer;  -- a part of the output
+END IF;
+END $$;
 CREATE OR REPLACE FUNCTION refuse_change() RETURNS trigger LANGUAGE plpgsql AS
 $$ BEGIN RAISE EXCEPTION 'an event of a conversation never changes'; END $$;
 CREATE OR REPLACE TRIGGER conversation_events_never_change
@@ -47,9 +63,11 @@ CREATE OR REPLACE TRIGGER conversation_events_never_change
 # The database gives the position, so a run that continues goes on from where it stopped.
 _INSERT = """
 INSERT INTO conversation_events
-    (id, run_id, position, step, agent, organization, repository, kind, content, tokens, cost, created_at)
+    (id, run_id, position, step, agent, organization, repository, kind, content, tokens, input_tokens,
+    output_tokens, cached_tokens, reasoning_tokens, cost, created_at)
 SELECT %(id)s, %(run_id)s, coalesce(max(position), 0) + 1, %(step)s, %(agent)s, %(organization)s,
-    %(repository)s, %(kind)s, %(content)s, %(tokens)s, %(cost)s, %(created_at)s
+    %(repository)s, %(kind)s, %(content)s, %(tokens)s, %(input_tokens)s,
+    %(output_tokens)s, %(cached_tokens)s, %(reasoning_tokens)s, %(cost)s, %(created_at)s
 FROM conversation_events WHERE run_id = %(run_id)s
 ON CONFLICT (id) DO NOTHING
 """
@@ -74,9 +92,19 @@ class Event:
     kind: Kind
     content: dict[str, Any]
     tokens: int = 0
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    cached_tokens: int | None = None
+    reasoning_tokens: int | None = None
     cost: float | None = None
     id: uuid.UUID = field(default_factory=uuid.uuid4)
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+    @property
+    def used(self) -> Tokens:
+        return Tokens(
+            self.tokens, self.input_tokens, self.output_tokens, self.cached_tokens, self.reasoning_tokens
+        )
 
 
 class EventStore(Protocol):
@@ -94,7 +122,7 @@ class PostgresEvents:
 
     def events(self, run_id: str) -> list[Event]:
         """The conversation of a run, in order."""
-        columns = "run_id, step, agent, organization, repository, kind, content, tokens, cost, id, created_at"
+        columns = ", ".join(field.name for field in fields(Event))
         query = f"SELECT {columns} FROM conversation_events WHERE run_id = %s ORDER BY position"  # noqa: S608
         with _explained(), self.connection.cursor(row_factory=class_row(Event)) as cursor:
             return cursor.execute(query, (run_id,)).fetchall()
@@ -130,7 +158,7 @@ class Recorder:
         *,
         step: str,
         agent: str = "",
-        tokens: int = 0,
+        tokens: Tokens = Tokens(),  # noqa: B008 - it never changes
         cost: float | None = None,
         same_as: str = "",
     ) -> None:
@@ -145,7 +173,11 @@ class Recorder:
                 repository=self.repository,
                 kind=kind,
                 content=self._clean(content),
-                tokens=tokens,
+                tokens=tokens.total,
+                input_tokens=tokens.input,
+                output_tokens=tokens.output,
+                cached_tokens=tokens.cached,
+                reasoning_tokens=tokens.reasoning,
                 cost=cost,
                 **identity,
             )
@@ -177,7 +209,13 @@ class AgentRecorder:
     step: str
     agent: str
 
-    def add(self, kind: Kind, content: dict[str, Any], tokens: int = 0, cost: float | None = None) -> None:
+    def add(
+        self,
+        kind: Kind,
+        content: dict[str, Any],
+        tokens: Tokens = Tokens(),  # noqa: B008 - it never changes
+        cost: float | None = None,
+    ) -> None:
         self.recorder.add(kind, content, step=self.step, agent=self.agent, tokens=tokens, cost=cost)
 
     def error(self, error: Exception) -> None:

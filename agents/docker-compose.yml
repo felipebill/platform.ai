@@ -3,7 +3,6 @@ name: platform-ai-agents
 # The agents without a terminal: the source puts the approved issues in the queue, and the workers run them.
 # Start the services of ../gateway first, with "--profile events". README.md explains the settings.
 x-agent: &agent
-  build: .
   image: platform-ai-agent
   restart: unless-stopped
   init: true
@@ -26,10 +25,13 @@ x-agent: &agent
 services:
   source:
     <<: *agent
+    # Only one service builds the image. Two builds at once with the same name can fail.
+    build: .
     command: ["source"]
 
   worker:
     <<: *agent
+    pull_policy: never
     command: ["worker", "--parallel", "${PLATFORM_PARALLEL_RUNS:-2}"]
     deploy:
       replicas: ${PLATFORM_WORKERS:-2}

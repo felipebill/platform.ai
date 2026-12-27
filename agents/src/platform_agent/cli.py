@@ -10,6 +10,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager, nullcontext
+from importlib.metadata import version
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -68,6 +69,7 @@ DEFAULT_CONVERSATION_DAYS = "90"
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="platform-agent", description="Coding agent of platform.ai")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {version('platform-agent')}")
     commands = parser.add_subparsers(dest="command", required=True)
     run_parser = commands.add_parser("run", help="work on an issue and open a pull request")
     run_parser.add_argument("--issue", type=int, required=True, help="number of the issue")

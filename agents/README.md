@@ -30,6 +30,8 @@ Start the [gateway](../gateway/README.md) first and create the virtual key. On W
 
 ## Run
 
+Run `platform-agent --version` to see the installed version without a `.env` file or the gateway.
+
 With the gateway running and the virtual environment active:
 
 ```bash

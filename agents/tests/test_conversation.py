@@ -13,8 +13,9 @@ from datetime import UTC, datetime, timedelta
 import psycopg
 import pytest
 from platform_agent import cli
-from platform_agent.conversation import HIDDEN, Event, Recorder, open_conversations
+from platform_agent.conversation import Event, Recorder, open_conversations
 from platform_agent.errors import ServiceError
+from platform_agent.hiding import HIDDEN
 from test_checkpoints import DATABASE_URL, KEY, TOKEN, continue_run, saved, stop  # noqa: F401 - a fixture
 from test_run import PROPOSAL, FakeEvents, gateway, read  # noqa: F401 - a fixture
 
@@ -147,6 +148,7 @@ def test_a_key_in_a_file_or_in_an_error_is_never_saved(gateway, capsys):  # noqa
         ("ghs_123456_abc.def-ghijklmnop end", f"{HIDDEN} end"),
         ("github_pat_11ABCDEFG0abcdefghijkl", HIDDEN),
         ("postgresql://user:p4ss@host/db", f"postgresql://{HIDDEN}@host/db"),
+        ("redis://:p4ss@host/0", f"redis://{HIDDEN}@host/0"),
         ("https://example.com/a:b", "https://example.com/a:b"),
         (PRIVATE_KEY.replace("\n", "\\n") + " end", f"{HIDDEN} end"),
         ("-----BEGIN PRIVATE KEY-----\nMIIcut", HIDDEN),

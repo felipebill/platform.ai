@@ -5,7 +5,6 @@ tool result, error and decision of a person is one event. An event is written as
 happens, and never changes. Another place to keep them only needs the methods of `EventStore`.
 """
 
-import re
 import uuid
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
@@ -18,21 +17,9 @@ from psycopg.rows import class_row
 from psycopg.types.json import Jsonb
 
 from .errors import ServiceError
+from .hiding import hide_secrets
 
-HIDDEN = "[hidden]"
 Kind = Literal["message", "tool_call", "tool_result", "error", "decision"]
-
-# The keys and tokens that we know by their shape. The ones of the run are also hidden by their value.
-_SECRETS = re.compile(
-    r"-----BEGIN [A-Z ]*PRIVATE KEY-----(?:.*?-----END [A-Z ]*PRIVATE KEY-----|.*)"
-    r"|\bsk-[\w-]{16,}"
-    r"|\bgh[opsur]_[\w.-]{16,}"
-    r"|\bgithub_pat_\w{16,}"
-    r"|\bxox[a-z]-[\w-]{10,}"
-    r"|\bAKIA[0-9A-Z]{16}\b"
-    r"|(?<=://)[^\s:/@]+:[^\s/@]+(?=@)",
-    re.DOTALL,
-)
 
 _TABLE = """
 SELECT pg_advisory_xact_lock(85);
@@ -172,9 +159,7 @@ class Recorder:
 
     def _clean(self, value: Any) -> Any:
         if isinstance(value, str):
-            for secret in sorted(filter(None, self.secrets), key=len, reverse=True):
-                value = value.replace(secret, HIDDEN)
-            value = _SECRETS.sub(HIDDEN, value)
+            value = hide_secrets(value, self.secrets)
             # Postgres refuses these two, and a model can write them.
             return value.replace("\0", "\ufffd").encode("utf-8", "replace").decode("utf-8")
         if isinstance(value, dict):

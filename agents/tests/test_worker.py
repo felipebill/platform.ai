@@ -3,6 +3,7 @@
 The tests need TEST_DATABASE_URL, an empty database, TEST_REDIS_URL and TEST_KAFKA_SERVERS. The CI sets them.
 """
 
+import json
 import os
 import threading
 import time
@@ -106,7 +107,10 @@ def test_a_failure_is_tried_three_times_in_the_same_run(
     assert (failure.event, failure.run_id, failure.attempts) == (request_event, seen[0], 3)
     assert failure.reason == reason
     assert requests.state(request_event.request_id) == ("failed", 3)
-    assert "failed after 3 attempts" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert f"[{seen[0]}] failed after 3 attempts" in output
+    # Who corrects a mistake in our code needs all of it.
+    assert output.count("Traceback") == (3 if isinstance(error, KeyError) else 0)
 
 
 @needs_services
@@ -472,6 +476,53 @@ def work(gateway, requests, client, monkeypatch, tmp_path):  # noqa: F811
     del cli.results, cli.one_task, cli.queue
 
 
+def run_of(requests, found):  # noqa: F811
+    query = "SELECT run_id FROM requests WHERE request_id = %s"
+    return requests.connection.execute(query, (found.request_id,)).fetchone()[0]
+
+
+@needs_services
+def test_the_path_of_a_request_has_one_id_from_the_issue_to_the_pull_request(
+    gateway,  # noqa: F811
+    work,
+    requests,  # noqa: F811
+    monkeypatch,
+    capsys,
+):
+    monkeypatch.setenv("PLATFORM_LOG", "json")
+    monkeypatch.setenv("LITELLM_API_KEY", "sk-virtual-key")
+    # An answer of the model with secrets in it.
+    gateway.answers = [
+        read("README.md"),
+        {**PROPOSAL, "summary": "Use sk-virtual-key and ghs_0123456789abcdefgh."},
+    ]
+    cli.main()
+    run_id = run_of(requests, work)
+    output = capsys.readouterr().out
+    lines = [json.loads(line) for line in output.splitlines()]
+    steps = [line for line in lines if "step" in line]
+    # Also the lines of the threads of the graph.
+    assert {line["step"] for line in steps} >= {"read", "code", "check", "review", "publish"}
+    ids = {"request_id": work.request_id, "task_key": work.task_key, "run_id": run_id, "attempt": 1}
+    for line in steps:
+        assert line.items() >= ids.items()
+    assert "sk-virtual-key" not in output
+    assert "ghs_0123456789abcdefgh" not in output
+    assert "Use [hidden] and [hidden]" in output
+    assert any(line["message"].startswith("Pull request opened: ") for line in lines)
+    # The same id in the issue and in the pull request.
+    assert f"`{run_id}`" in gateway.comments[0][1]
+    assert f"run `{run_id}`" in gateway.pulls[0]["body"]
+
+
+@needs_services
+def test_a_start_that_cannot_be_announced_does_not_stop_the_work(gateway, work, requests, capsys):  # noqa: F811
+    gateway.failing_tool = "add_issue_comment"
+    cli.main()
+    assert requests.state(work.request_id) == ("finished", 1)
+    assert "Warning: the start was not commented on the issue" in capsys.readouterr().out
+
+
 @needs_services
 def test_a_worker_opens_the_pull_request(gateway, work, requests):  # noqa: F811
     cli.main()
@@ -494,7 +545,9 @@ def test_the_next_attempt_continues_from_the_checkpoint(gateway, work, requests)
     assert requests.state(work.request_id) == ("finished", 2)
     # The agent did not work again, and nothing was commented, because it was not the last attempt.
     assert len(gateway.prompts) == 2
-    assert gateway.comments == []
+    [(token, comment)] = gateway.comments
+    assert token == "Bearer ghs_comment"
+    assert f"`coder` started to work on this issue, in the run `{run_of(requests, work)}`" in comment
     assert len(gateway.pulls) == 1
 
 
@@ -503,7 +556,7 @@ def test_the_last_failure_is_explained_on_the_issue(gateway, work, requests):  #
     gateway.failing_tool = "create_branch"
     cli.main()
     assert requests.state(work.request_id) == ("failed", 3)
-    [(_, comment)] = gateway.comments
+    [_, (_, comment)] = gateway.comments
     assert "gave up on this issue after 3 attempts" in comment
     assert "stopped in the step `publish`" in comment
     # The attempts share the cost, and none of them paid again.

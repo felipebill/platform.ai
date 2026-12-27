@@ -12,6 +12,7 @@ from pydantic import Field
 from .errors import AgentError
 from .github import Comment, Issue, IssueComment
 from .guardrails import MAX_CHANGES, check_paths, check_text, is_from_owner
+from .log import say
 from .reviewer import bullet
 from .runtime import Answer
 
@@ -108,5 +109,5 @@ def find_decision(comments: Iterable[IssueComment], code: str, owner: str) -> De
         if approved or text:
             decision = Decision(approved, text, comment.url)
         else:
-            print(f"This refusal needs a reason, so it does not count: {comment.url}", flush=True)
+            say(f"This refusal needs a reason, so it does not count: {comment.url}")
     return decision

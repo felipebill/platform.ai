@@ -16,6 +16,7 @@ from .formatting import SETTINGS_FILE, PythonFormatter
 from .github import Comment, File, Issue, PullRequest, Repository
 from .guardrails import MAX_REVIEWS, check_contents, check_issue, check_text
 from .locks import TaskLost
+from .log import say, warn
 from .planner import (
     Plan,
     check_plan,
@@ -86,10 +87,12 @@ class Steps:
         planner: Agent,
         comments: Repository | None = None,
         before_step: Callable[[], None] | None = None,
+        on_start: Callable[[], None] | None = None,
     ) -> None:
         """`comments` has a token that writes to issues, and only a run that asks for approval needs it.
 
         `before_step` raises an error when the run has to stop. The steps before it are already saved.
+        `on_start` is called once the issue is known to be approved, and must not raise an error.
         """
         self.repository = repository
         self.agent = agent
@@ -97,6 +100,7 @@ class Steps:
         self.planner = planner
         self.comments = comments
         self.before_step = before_step
+        self.on_start = on_start
         self.gateway = gateway
         self.budget = budget
         self.recorder = recorder
@@ -104,16 +108,19 @@ class Steps:
     def read(self, state: RunState) -> RunState:
         """Read the issue and its open pull request, and refuse what the owner did not approve."""
         issue = self._approved_issue(state["number"])
-        print(f"Issue #{issue.number}: {issue.title}", flush=True)
+        say(f"Issue #{issue.number}: {issue.title}")
 
         pull_request = self.repository.open_pull_request(branch_prefix(issue))
         if pull_request:
-            print(f"Updating the open pull request: {pull_request.url}", flush=True)
+            say(f"Updating the open pull request: {pull_request.url}")
         self._read_from(pull_request)
         files = self.repository.files()
         review = self.repository.review(pull_request, files) if pull_request else []
         for comment in review:
-            print(f"  review of {comment.place}", flush=True)
+            say(f"  review of {comment.place}")
+        if self.on_start:
+            # At the end, so that a step that is tried again does not call it twice.
+            self.on_start()
         return {
             "issue": _plain(issue),
             "pull_request": _plain(pull_request) if pull_request else None,
@@ -158,9 +165,9 @@ class Steps:
     def ask(self, state: RunState) -> RunState:
         """Show the plan to the person, on the issue."""
         plan = state["plans"][-1]
-        print(f"\n{describe_plan(plan)}\n")
+        say(f"\n{describe_plan(plan)}\n")
         if state["dry_run"]:
-            print("Dry run: nothing was written to GitHub.")
+            say("Dry run: nothing was written to GitHub.")
             return {"approved": False}
         if self.comments is None:
             raise AgentError("this run cannot comment on the issue")
@@ -168,7 +175,7 @@ class Steps:
         written = self.repository.issue_comments(state["number"])
         if not any(comment.text.startswith(plan_mark(plan["code"])) for comment in written):
             self.comments.comment(state["number"], plan_comment(plan, state["run_id"]))
-        print(f"The plan was commented on issue #{state['number']}.")
+        say(f"The plan was commented on issue #{state['number']}.")
         return {"approved": False}
 
     def approve(self, state: RunState) -> RunState | None:
@@ -180,7 +187,7 @@ class Steps:
         decision = find_decision(comments, plan["code"], self.repository.owner)
         if decision is None:
             return None
-        print(f"The plan was {'approved' if decision.approved else 'rejected'}: {decision.url}", flush=True)
+        say(f"The plan was {'approved' if decision.approved else 'rejected'}: {decision.url}")
         answer = {"approved": decision.approved, "text": decision.text, "url": decision.url}
         self.recorder.add(
             "decision",
@@ -227,11 +234,11 @@ class Steps:
             if not is_correction:
                 raise
             # The change from before it passed the guardrails, so it is not lost.
-            print(f"The correction did not finish: {error}")
+            say(f"The correction did not finish: {error}")
             summary = "The correction did not finish, so nothing was changed after this review."
             answer = Proposal(title=state["proposal"]["title"], summary=summary, changes=[])
             return {"answer": answer.model_dump(), "contents": {}}
-        print(f"\n{answer.title}\n\n{answer.summary}\n")
+        say(f"\n{answer.title}\n\n{answer.summary}\n")
         _print_usage(usage)
         return {
             "answer": answer.model_dump(),
@@ -246,19 +253,19 @@ class Steps:
         after = self._apply_guardrails(answer, state, contents, PythonFormatter(state["format_settings"]))
         before = state.get("after", {})
         for change in answer.changes:
-            print(f"  {change.action:<6}  {change.path}\n          {change.reason}")
+            say(f"  {change.action:<6}  {change.path}\n          {change.reason}")
         # A correction shows only what is new in it.
         new = {path: text for path, text in after.items() if before.get(path) != text}
         if new:
-            print(f"\n{diff({**contents, **before}, new)}\n")
+            say(f"\n{diff({**contents, **before}, new)}\n")
         elif after:
-            print("The change stays as it was.")
+            say("The change stays as it was.")
         else:
-            print("Nothing is missing, so nothing is published.")
+            say("Nothing is missing, so nothing is published.")
         # A correction can also undo everything, and then nothing is left to review.
         needs_review = bool(answer.changes) and bool(after)
         if state["dry_run"] and not needs_review:
-            print("Dry run: nothing was written to GitHub.")
+            say("Dry run: nothing was written to GitHub.")
 
         rounds = state.get("rounds", [])
         if rounds:
@@ -279,7 +286,7 @@ class Steps:
         proposal = state["proposal"]
         changes = diff(state["originals"], state["after"])
         rounds, usages = state["rounds"], state["usages"]
-        print(f"Review {len(rounds) + 1} of up to {MAX_REVIEWS}", flush=True)
+        say(f"Review {len(rounds) + 1} of up to {MAX_REVIEWS}")
         problems, failure = [], ""
         try:
             verdict, usage = run_agent(
@@ -306,11 +313,11 @@ class Steps:
         except AgentError as error:
             # The change already passed the guardrails, and a person reviews it anyway.
             failure = str(error)
-            print(f"The review did not finish: {failure}")
+            say(f"The review did not finish: {failure}")
         else:
             problems = [problem.model_dump() for problem in verdict.problems]
             usages = [*usages, asdict(usage)]
-            print(f"\n{list_problems(problems)}\n" if problems else "\nApproved, without problems.\n")
+            say(f"\n{list_problems(problems)}\n" if problems else "\nApproved, without problems.\n")
             _print_usage(usage)
 
         rounds = [*rounds, {"problems": problems, "failure": failure, "answer": ""}]
@@ -321,7 +328,7 @@ class Steps:
             and self.budget.has_room_for(self.agent.limits, self.reviewer.limits)
         )
         if state["dry_run"] and not needs_correction:
-            print("Dry run: nothing was written to GitHub.")
+            say("Dry run: nothing was written to GitHub.")
         return {"rounds": rounds, "usages": usages, "needs_correction": needs_correction}
 
     def publish(self, state: RunState) -> RunState:
@@ -348,7 +355,7 @@ class Steps:
             seen=_files(state),
             current=pull_request,
         )
-        print(f"Pull request {'updated' if pull_request else 'opened'}: {published.url}")
+        say(f"Pull request {'updated' if pull_request else 'opened'}: {published.url}")
         if LABEL not in published.labels:
             try:
                 self.repository.add_label(published, LABEL)
@@ -356,7 +363,7 @@ class Steps:
                 raise
             except AgentError as error:
                 # The pull request is complete without it.
-                print(f"Warning: the label '{LABEL}' was not added: {error}")
+                warn(f"the label '{LABEL}' was not added: {error}")
         return {"url": published.url}
 
     def _check_issue_is_the_same(self, state: RunState) -> None:
@@ -462,10 +469,9 @@ def _join(proposal: dict[str, Any] | None, answer: Proposal, after: dict[str, st
 
 
 def _print_usage(usage: Usage) -> None:
-    print(
+    say(
         f"Model: {usage.model}. Calls: {usage.calls}, and {usage.tool_calls} to tools. "
         f"Tokens: {usage.tokens}. Cost: {usage.cost_text}.",
-        flush=True,
     )
 
 

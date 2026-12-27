@@ -156,10 +156,10 @@ A worker takes the tasks from Kafka and does the same as `platform-agent run`, w
 
 ```bash
 docker compose up -d --build
-docker compose logs -f
+platform-agent status
 ```
 
-This starts one source and two workers, with the settings of `agents/.env`. From then on, **an issue starts by itself when it receives the label `agent`**, and the result is a pull request. To stop everything, run `docker compose down`.
+This starts one source and two workers, with the settings of `agents/.env`. From then on, **an issue starts by itself when it receives the label `agent`**. The agent comments there when it starts, and the result is a pull request. To stop everything, run `docker compose down`.
 
 | Setting in `agents/.env` | Default | What it changes |
 |---|---|---|
@@ -174,6 +174,35 @@ This starts one source and two workers, with the settings of `agents/.env`. From
 - **An issue is never worked on twice at the same time**, because of the [lock](#keep-two-runs-away-from-the-same-issue).
 
 After a change in the code or in the definitions, run `docker compose up -d --build` again. To run one worker without Docker, use `platform-agent worker`, with `PLATFORM_REDIS_URL` set.
+
+### Follow the workers
+
+```bash
+platform-agent status
+```
+
+```text
+STATE                 RUN               TRIES        COST  SINCE             TASK
+running               12-1f3a9c07           1  US$ 0.0412  2026-12-27 10:02  github me/app 12 for 'coder': Explain how to run
+waiting               -                     0  US$ 0.0000  2026-12-27 10:03  github me/app 14 for 'coder': Add a license
+finished              9-77c01b2e            1  US$ 0.0935  2026-12-27 09:40  github me/app 9 for 'coder': Correct the links
+
+1 running, 1 waiting, 1 finished. Cost of all: US$ 0.1347
+```
+
+- **`stopped`** is a task whose worker disappeared. It continues when a worker is running again. This needs `PLATFORM_REDIS_URL`.
+- **The last 10 finished tasks** are shown. Use `--all` for the others.
+- **The cost** is of the whole run, with all its attempts. Runs that you start with `platform-agent run` are not here.
+
+**The id of the run follows a request from the issue to the pull request.** It is in the comment that announces the start, in each line of the log, in the text of the pull request and in the comment of a failure. `platform-agent log RUN` shows [the conversation](#see-what-the-agents-did) of the same run.
+
+In the containers, the log has one JSON object per line, with the time, the level, the message and the ids: `request_id`, `task_key`, `run_id`, `attempt` and `step`. To see one run:
+
+```bash
+docker compose logs --no-log-prefix worker | grep 12-1f3a9c07
+```
+
+Keys, tokens and passwords are replaced by `[hidden]`, and long messages are cut. For text instead of JSON, change `PLATFORM_LOG` in `docker-compose.yml`.
 
 ### Look at the failed tasks
 

@@ -12,6 +12,7 @@ from contextlib import contextmanager
 import redis
 
 from .errors import AgentError, TemporaryError
+from .log import warn
 
 # How long the lock stays after its worker disappears, and how often a live worker renews it.
 LOCK_SECONDS = 60
@@ -47,6 +48,7 @@ class Lock:
     def __init__(self, client: redis.Redis, task_key: str, seconds: float) -> None:
         self.client = client
         self.task_key = task_key
+        self.key = f"platform:lock:{task_key}"
         self.milliseconds = int(seconds * 1000)
         # Only who knows it can renew or release the lock.
         self.token = secrets.token_hex(16)
@@ -61,6 +63,11 @@ class Lock:
     def release(self) -> None:
         self._run(_RELEASE)
 
+    def is_held(self) -> bool:
+        """Whether anybody has it."""
+        with _explained():
+            return bool(self.client.exists(self.key))
+
     def check(self) -> None:
         """Before each write. It also renews the lock, so the write has all the time of the lock to finish."""
         if not self.renew():
@@ -68,8 +75,7 @@ class Lock:
 
     def _run(self, script: str, *arguments: int) -> bool:
         with _explained():
-            key = f"platform:lock:{self.task_key}"
-            return bool(self.client.eval(script, 1, key, self.token, *arguments))
+            return bool(self.client.eval(script, 1, self.key, self.token, *arguments))
 
 
 class Locks:
@@ -101,7 +107,10 @@ class Locks:
                 lock.release()
             except TemporaryError as error:
                 # The run already ended, and the lock ends by itself.
-                print(f"Warning: the lock of {task_key} was not released: {error}")
+                warn(f"the lock of {task_key} was not released: {error}")
+
+    def is_held(self, task_key: str) -> bool:
+        return Lock(self.client, task_key, self.seconds).is_held()
 
     def _keep(self, lock: Lock, stop: threading.Event) -> None:
         while not stop.wait(self.renew_every):

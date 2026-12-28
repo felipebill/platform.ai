@@ -15,6 +15,7 @@ from .guardrails import AGENT_LABEL, is_from_owner
 from .hiding import hide_secrets
 from .jira import Jira, JiraError, JiraTemporaryError, Ticket
 from .log import warn
+from .writes import Write
 
 SOURCE = "jira"
 
@@ -119,6 +120,7 @@ class JiraSource:
         mark = _mark(ticket)
         for issue in self.repository.open_issues(AGENT_LABEL):
             if is_copy(issue, self.repository.owner) and issue.body.rstrip().endswith(mark):
+                self.repository.confirm(Write("issue", _texts(ticket)[0]), self._url(issue.number))
                 return issue.number
         title, body = _texts(ticket)
         return self.writer().create_issue(title, f"{body}\n\n{mark}".strip(), [AGENT_LABEL])

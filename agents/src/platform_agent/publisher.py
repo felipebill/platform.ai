@@ -4,10 +4,11 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from .errors import AgentError
-from .github import Comment, File, Issue, PullRequest, Repository
+from .github import Comment, File, Issue, PullRequest, Repository, text_of
 from .reviewer import list_problems
 from .runtime import Usage
 from .spending import RunBudget
+from .writes import Write
 
 BASE_BRANCH = "main"
 LABEL = "agent-authored"
@@ -52,6 +53,7 @@ def publish(
     if published := repository.pull_request_from(branch):
         if not published.is_open:
             raise AgentError(f"{published.url} was closed. To start over, use `platform-agent run`")
+        repository.confirm(Write("pull request", branch, published.number), published.url)
         return published
     if latest:
         raise AgentError(f"{latest.url} was opened during the run. Nothing was written, so run it again")
@@ -59,6 +61,8 @@ def publish(
     is_new = repository.create_branch(branch)
     if is_new or not repository.has_files(branch, after):
         repository.commit_files(branch, message, after)
+    else:
+        repository.confirm_commit(branch)
     body = f"Closes #{issue.number}.\n\n{text}"
     return repository.create_pull_request(branch, BASE_BRANCH, title, body)
 
@@ -102,8 +106,12 @@ def _update(
     # The branch and not `latest`, because the list of GitHub can take a moment to show a commit.
     if not repository.has_files(current.branch, after):
         repository.commit_files(current.branch, message, after)
+    else:
+        repository.confirm_commit(current.branch)
     if _mark(run_id) not in latest.body:
         repository.update_body(current, f"{latest.body}\n\n{text}")
+    else:
+        repository.confirm(text_of(current), current.url)
     return latest
 
 

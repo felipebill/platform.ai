@@ -85,6 +85,39 @@ class FakeCancellations:
         pass
 
 
+class FakeWrites:
+    """The table of the writes, in memory."""
+
+    def __init__(self):
+        self.rows = []
+
+    def newest(self, values):
+        same = ("run_id", "repository", "kind", "target", "key")
+        found = [n for n, row in enumerate(self.rows) if all(row[name] == values[name] for name in same)]
+        return found[-1] if found else None
+
+    def find(self, values):
+        number = self.newest(values)
+        return None if number is None or self.rows[number]["state"] == "done" else number
+
+    def start(self, values):
+        number = self.newest(values)
+        if number is None or (values["key"] and self.rows[number]["state"] == "done"):
+            number = len(self.rows)
+            self.rows.append({**values, "attempts": 0})
+        self.rows[number].update(state="started", attempts=self.rows[number]["attempts"] + 1)
+        return number
+
+    def end(self, number, state, result, error, pull_request):
+        row = self.rows[number]
+        row.update(
+            state=state,
+            result=result,
+            error=error or row.get("error", ""),
+            pull_request=pull_request or row["pull_request"],
+        )
+
+
 class FakeEvents:
     """The table of the conversations, in memory."""
 
@@ -145,6 +178,7 @@ class FakeGateway(ThreadingHTTPServer):
         url = f"https://github.com/me/app/issues/12#issuecomment-{len(self.conversation) + 1}"
         user = {"login": author} if author else None
         self.conversation.append({"user": user, "body": body, "html_url": url})
+        return url
 
     def list_pulls(self, state="open", head=None, **_):
         return [
@@ -245,11 +279,11 @@ class Handler(BaseHTTPRequestHandler):
                 return {**text(error), "isError": True}
         if name == "github-add_issue_comment":
             github.comments.append((self.server.headers_seen[-1], arguments["body"]))
-            github.say("platform-agent[bot]", arguments["body"])
+            link = github.say("platform-agent[bot]", arguments["body"])
             if github.interrupt and github.interrupt[0] == "add_issue_comment":
                 error, github.interrupt = github.interrupt[1], None
                 return {**text(error), "isError": True}
-            return text("{}")
+            return text(json.dumps({"id": "1", "url": link}))
         if arguments.get("method") == "get_comments":
             # One in each page.
             page = arguments["page"]
@@ -324,6 +358,7 @@ def push_files(github, branch, files, message, **_):
     changed = {file["path"]: file["content"] for file in files}
     github.commits[commit] = {**github.commits[github.branches[branch]], **changed}
     github.branches[branch] = commit
+    return {"ref": f"refs/heads/{branch}", "object": {"sha": commit}}
 
 
 def create_pull_request(github, head, base, title, body, **_):
@@ -374,6 +409,8 @@ def gateway(monkeypatch, tmp_path):
     server.model_calls = FakeModelCalls()
     monkeypatch.setattr(cli, "open_model_calls", lambda url: nullcontext(server.model_calls))
     monkeypatch.setattr(cli, "open_cancellations", lambda url: nullcontext(FakeCancellations()))
+    server.record = FakeWrites()
+    monkeypatch.setattr(cli, "open_writes", lambda url: nullcontext(server.record))
     server.events = FakeEvents()
     monkeypatch.setattr(cli, "open_conversations", lambda url: nullcontext(server.events))
     # The same retries, without waiting.

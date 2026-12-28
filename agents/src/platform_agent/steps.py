@@ -13,7 +13,7 @@ from .coder import Proposal, check_proposal, check_write_limits, diff, task_for
 from .conversation import AgentRecorder, Recorder
 from .errors import AgentError, Cancelled, NoTimeError, Refused, ServiceError
 from .formatting import SETTINGS_FILE, PythonFormatter
-from .github import Comment, File, Issue, PullRequest, Repository
+from .github import Comment, File, Issue, PullRequest, Repository, comment_on, label_of
 from .guardrails import MAX_REVIEWS, check_contents, check_issue, check_text
 from .locks import TaskLost
 from .log import say, warn
@@ -176,8 +176,12 @@ class Steps:
             raise AgentError("this run cannot comment on the issue")
         # This step can run again after the comment was written.
         written = self.repository.issue_comments(state["number"])
-        if not any(comment.text.startswith(plan_mark(plan["code"])) for comment in written):
-            self.comments.comment(state["number"], plan_comment(plan, state["run_id"]))
+        text = plan_comment(plan, state["run_id"])
+        links = [comment.url for comment in written if comment.text.startswith(plan_mark(plan["code"]))]
+        if links:
+            self.comments.confirm(comment_on(state["number"], text), links[0])
+        else:
+            self.comments.comment(state["number"], text)
         say(f"The plan was commented on issue #{state['number']}.")
         return {"approved": False}
 
@@ -367,6 +371,8 @@ class Steps:
             except AgentError as error:
                 # The pull request is complete without it.
                 warn(f"the label '{LABEL}' was not added: {error}")
+        else:
+            self.repository.confirm(label_of(published, LABEL), published.url)
         return {"url": published.url}
 
     def _check_issue_is_the_same(self, state: RunState) -> None:

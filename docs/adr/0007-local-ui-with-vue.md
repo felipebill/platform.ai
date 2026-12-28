@@ -78,7 +78,7 @@ We built the pages of v0.7.0 and v0.8.0 in Vue 3.5.47 with sample data, and a sm
 
 ## What stays out
 
-- **A visual editor of the graph.** The order of the steps is code, with its tests.
+- **An editor of the pipeline, in v0.7.0.** Until now the order of the steps is code. A page to choose the agents, the supervisors, the gates and the approvals is wanted, and it first needs a decision about the pipeline as a file: which steps are fixed, how it is validated, and what happens to the runs that already started. That is another ADR, and nothing here prevents it.
 - **Keys, models and budgets.** They stay in the page of LiteLLM, and we link to it.
 - **The review of the final code and the merge.** They stay on GitHub.
 - **A chat with the agents.** The work starts from an issue.
@@ -91,7 +91,7 @@ We built the pages of v0.7.0 and v0.8.0 in Vue 3.5.47 with sample data, and a sm
 | Pages made by Python, with Jinja and [htmx](https://four.htmx.org/announcements/2026-08-28-htmx-4.0.0-is-released) | No Node and fewer moving parts, and enough for the lists. The graph that changes while it is open and the form of an agent with its diff need more code in the browser. The owner of the project also prefers Vue, and maintains it |
 | React | The same architecture, with more libraries for graphs. Nothing in these pages needs them |
 | Nuxt | Adds a server in Node. We already have one in Python, and there is nothing to index |
-| [Vue Flow](https://github.com/bcakmakoglu/vue-flow) for the graph | Made for graphs that people move and edit. Ours is read, and has 8 steps |
+| [Vue Flow](https://github.com/bcakmakoglu/vue-flow) for the graph | Made for graphs that people move freely. Ours is read, and has 8 steps. The editor of the pipeline can also be a column, where a step is added between two others, and that works on a phone |
 | Mermaid in the page | Good for the README. The steps are not buttons, and it is larger than the rest of the UI |
 | [LangGraph Studio](https://docs.langchain.com/oss/python/langgraph/studio) | It shows the graph and the state. But it needs an account and a key of LangSmith, its page is on their site, and it connects to their development server instead of our workers. It knows nothing about the queue, the budget or the pull request |
 | [LiteLLM Lens](https://docs.litellm.ai/docs/proxy/lens) | It shows the calls to models and tools of a run, and it is in beta. It does not know our steps, and cannot approve or continue a run |
@@ -108,8 +108,7 @@ We built the pages of v0.7.0 and v0.8.0 in Vue 3.5.47 with sample data, and a sm
 ## When to revisit
 
 - Somebody else uses it, or it leaves this machine: it needs a login, HTTPS and a record of who did what.
-- The graph is edited in the page, or has many more steps: a library for graphs.
-- The order of the steps becomes a file that experiments change: the visual editor can be discussed again.
+- A pipeline has branches that a column cannot show: a library for graphs.
 
 ## Consequences
 

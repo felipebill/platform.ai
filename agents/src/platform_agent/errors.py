@@ -12,6 +12,14 @@ class Refused(AgentError):
     """A guardrail stopped the run on purpose."""
 
 
+class RunLimitError(AgentError):
+    """The run used all it can, with all its attempts. Trying again would stop in the same place."""
+
+
+class NoTimeError(RunLimitError):
+    """The time ended, so nothing else starts, not even the publishing of what is ready."""
+
+
 class ServiceError(AgentError):
     """Another service failed. Its text can have internal details, so it is never published."""
 

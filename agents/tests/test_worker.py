@@ -108,7 +108,7 @@ def test_a_failure_is_tried_three_times_in_the_same_run(
     assert failure.reason == reason
     assert requests.state(request_event.request_id) == ("failed", 3)
     output = capsys.readouterr().out
-    assert f"[{seen[0]}] failed after 3 attempts" in output
+    assert f"[{seen[0]}] failed in attempt 3" in output
     # Who corrects a mistake in our code needs all of it.
     assert output.count("Traceback") == (3 if isinstance(error, KeyError) else 0)
 
@@ -605,9 +605,15 @@ def test_a_task_that_was_sent_back_has_the_same_limit_of_cost(gateway, work, req
     cli.main()
     assert "limit of 1 calls" in requests.failed()[0].reason
     calls = len(gateway.requests)
+    # Another attempt would stop in the same place, so there was only one.
+    assert requests.state(work.request_id) == ("failed", 1)
+    _, comment = gateway.comments[-1]
+    assert "gave up on this issue after 1 attempt." in comment
+    assert "`platform-agent run --issue 12`" in comment
+    assert "send-back" not in comment
     requests.send_back(requests.failed()[0].run_id)
     cli.main()
-    assert requests.state(work.request_id) == ("failed", 6)
+    assert requests.state(work.request_id) == ("failed", 2)
     assert len(gateway.requests) == calls
 
 

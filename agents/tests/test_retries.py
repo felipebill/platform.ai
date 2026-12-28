@@ -1,6 +1,7 @@
 """Fail in each way, and check what is tried again and what is not."""
 
 import re
+import uuid
 
 import pytest
 from platform_agent import cli, runtime, spending
@@ -9,7 +10,8 @@ from platform_agent.graph import RETRY
 from platform_agent.reporting import failure_comment
 from platform_agent.tokens import Tokens
 from test_checkpoints import DATABASE_URL, continue_run, saved, stop  # noqa: F401 - a fixture
-from test_run import PROPOSAL, gateway, read  # noqa: F401 - a fixture
+from test_review import APPROVED, REJECTED
+from test_run import PROPOSAL, FakeModelCalls, gateway, read  # noqa: F401 - a fixture
 
 BUSY = (503, {"message": "The model is busy", "type": "server_error"})
 LIMITED = (429, {"message": "Rate limit reached for requests", "type": "requests"})
@@ -122,6 +124,87 @@ def test_the_calls_are_limited_when_the_cost_is_unknown(gateway, capsys, monkeyp
     stop(capsys, "limit of 2 calls to the model, with all attempts")
 
 
+@pytest.fixture
+def clock(monkeypatch):
+    """The time of the run only passes when a test says so."""
+    now = [0.0]
+    monkeypatch.setattr(spending, "monotonic", lambda: now[0])
+
+    def wait(minutes):
+        now[0] += minutes * 60
+
+    return wait
+
+
+def test_the_time_is_checked_before_each_call(gateway, saved, clock, capsys, monkeypatch):  # noqa: F811
+    gateway.before_answer = {1: lambda: clock(20), 2: lambda: clock(11)}
+    gateway.answers = [read("README.md")] * 3
+    run_id = stop(capsys, "limit of 30 minutes of work, with all attempts")
+    assert len(gateway.prompts) == 2
+    [(_, comment)] = gateway.comments
+    assert "limit of 30 minutes of work" in comment
+    assert "`platform-agent run --issue 12`" in comment
+    assert gateway.writes == []
+
+    # Continuing does not give it more time.
+    with pytest.raises(SystemExit, match="limit of 30 minutes of work"):
+        continue_run(monkeypatch, run_id)
+    assert len(gateway.prompts) == 2
+
+
+@pytest.mark.parametrize("answer", [APPROVED, REJECTED])
+def test_nothing_is_published_after_the_time_ended(gateway, clock, capsys, answer):  # noqa: F811
+    class SlowReviewer(list):
+        def pop(self, *_):
+            clock(31)
+            return super().pop()
+
+    gateway.review_answers = SlowReviewer([answer])
+    stop(capsys, "limit of 30 minutes of work")
+    assert len(gateway.review_requests) == 1
+    assert gateway.pulls == gateway.writes == []
+    assert "stopped in the step `publish`" in gateway.comments[0][1]
+
+
+def test_a_call_that_is_tried_again_also_uses_the_time(gateway, clock, capsys, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(runtime, "CALL_RETRIES", 3)
+    monkeypatch.setattr("langchain.agents.middleware.model_retry.time.sleep", lambda _: clock(16))
+    gateway.model_errors = [BUSY] * 4
+    stop(capsys, "limit of 30 minutes of work")
+    assert len(gateway.model_errors) == 2
+
+
+def test_a_correction_starts_only_with_half_of_the_time(gateway, clock):  # noqa: F811
+    gateway.before_answer = {len(gateway.answers): lambda: clock(16)}
+    gateway.review_answers = [REJECTED]
+    cli.main()
+    assert len(gateway.pulls) == 1
+    assert len(gateway.review_requests) == 1
+
+
+def test_waiting_between_the_steps_uses_no_time(clock):
+    calls = FakeModelCalls()
+    budget = spending.RunBudget(calls, "12-a")
+    with budget.working():
+        clock(10)
+    clock(60 * 24 * 3)
+    # As in another process, after the answer of the person.
+    budget = spending.RunBudget(calls, "12-a")
+    with budget.working():
+        clock(5)
+        budget.check()
+        clock(1)
+    assert budget.seconds == calls.time("12-a") == 16 * 60
+
+
+def test_a_step_that_fails_keeps_its_time(clock):
+    calls = FakeModelCalls()
+    with pytest.raises(AgentError, match="no"), spending.RunBudget(calls, "12-a").working():
+        clock(3)
+        raise AgentError("no")
+    assert calls.time("12-a") == 3 * 60
+
+
 @pytest.mark.parametrize("change", [{"labels": []}, {"user": {"login": "stranger"}}])
 def test_never_comments_on_an_issue_that_was_not_approved(gateway, change):  # noqa: F811
     gateway.issue.update(change)
@@ -162,6 +245,16 @@ def test_the_comment_cannot_mention_anybody_or_leave_its_block():
     assert "\u202e" not in text
     assert text.count("```") == 2
     assert len(text) < 800
+
+
+@pytest.mark.skipif(not DATABASE_URL, reason="TEST_DATABASE_URL is not set")
+def test_the_time_is_added_in_the_database():
+    run_id = f"test-{uuid.uuid4()}"
+    with spending.open_model_calls(DATABASE_URL) as calls:
+        assert calls.time(run_id) == 0
+        calls.add_time(run_id, 2.5)
+        calls.add_time(run_id, 1)
+        assert calls.time(run_id) == 3.5
 
 
 @pytest.mark.skipif(not DATABASE_URL, reason="TEST_DATABASE_URL is not set")

@@ -62,6 +62,13 @@ class FakeModelCalls:
 
     def __init__(self):
         self.rows = []
+        self.seconds = {}
+
+    def add_time(self, run_id, seconds):
+        self.seconds[run_id] = self.time(run_id) + seconds
+
+    def time(self, run_id):
+        return self.seconds.get(run_id, 0)
 
     def add(self, *row):
         self.rows.append(row)

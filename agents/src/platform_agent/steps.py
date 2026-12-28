@@ -11,7 +11,7 @@ from typing import Any, TypedDict
 
 from .coder import Proposal, check_proposal, check_write_limits, diff, task_for
 from .conversation import AgentRecorder, Recorder
-from .errors import AgentError, Refused, ServiceError
+from .errors import AgentError, NoTimeError, Refused, ServiceError
 from .formatting import SETTINGS_FILE, PythonFormatter
 from .github import Comment, File, Issue, PullRequest, Repository
 from .guardrails import MAX_REVIEWS, check_contents, check_issue, check_text
@@ -231,7 +231,7 @@ class Steps:
                 budget=self.budget,
                 record=AgentRecorder(self.recorder, "code", self.agent.name),
             )
-        except (Refused, ServiceError):
+        except (Refused, ServiceError, NoTimeError):
             raise
         except AgentError as error:
             if not is_correction:
@@ -311,7 +311,7 @@ class Steps:
                 budget=self.budget,
                 record=AgentRecorder(self.recorder, "review", self.reviewer.name),
             )
-        except (Refused, ServiceError):
+        except (Refused, ServiceError, NoTimeError):
             raise
         except AgentError as error:
             # The change already passed the guardrails, and a person reviews it anyway.

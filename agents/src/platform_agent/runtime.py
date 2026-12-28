@@ -140,7 +140,7 @@ def _run(
             ToolRetryMiddleware(max_retries=CALL_RETRIES, retry_on=(TemporaryError,), on_failure="error"),
             # After the retries, so that each attempt is there.
             _Conversation(record),
-            _ModelErrors(),
+            _EachCall(budget),
         ],
         # The run saves the answer. The limits count in memory, so the agent cannot stop halfway (ADR 0004).
         checkpointer=False,
@@ -281,10 +281,15 @@ def _spent(message) -> tuple[Tokens, float | None]:
     return tokens, float(cost) if cost is not None else None
 
 
-class _ModelErrors(AgentMiddleware):
-    """The last of the list, so that the others receive our errors."""
+class _EachCall(AgentMiddleware):
+    """The last of the list, so that it sees each attempt and the others receive our errors."""
+
+    def __init__(self, budget: RunBudget) -> None:
+        super().__init__()
+        self.budget = budget
 
     def wrap_model_call(self, request, handler):
+        self.budget.check_time()
         try:
             return handler(request)
         except openai.OpenAIError as error:

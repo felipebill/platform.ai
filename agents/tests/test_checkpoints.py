@@ -17,6 +17,7 @@ from platform_agent.errors import AgentError
 from platform_agent.graph import open_checkpoints
 from platform_agent.runtime import Usage
 from platform_agent.spending import open_model_calls
+from platform_agent.writes import open_writes
 from test_run import PROPOSAL, gateway, read  # noqa: F401 - a fixture
 
 DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
@@ -38,6 +39,7 @@ def saved(request, gateway, monkeypatch):  # noqa: F811
     monkeypatch.setattr(cli, "open_model_calls", open_model_calls)
     monkeypatch.setattr(cli, "open_conversations", open_conversations)
     monkeypatch.setattr(cli, "open_cancellations", open_cancellations)
+    monkeypatch.setattr(cli, "open_writes", open_writes)
 
     def everything():
         with psycopg.connect(DATABASE_URL) as connection:

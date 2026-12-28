@@ -237,6 +237,27 @@ This stops a run for good, whoever is running it: a worker, another terminal, or
 
 The user of the computer and the time are recorded in the table `cancellations`. The comment does not show the user. Removing the label `agent` also stops a run, but only when it is about to publish, after it paid for the work.
 
+### See what was written to GitHub
+
+GitHub shows every change in the name of the App. This shows which run, step and agent made it:
+
+```bash
+platform-agent writes 12-1f3a9c07   # by a run
+platform-agent writes 15            # by all the runs of a pull request
+platform-agent writes               # the last 20
+```
+
+```text
+2026-12-27 10:04:11  pull request agent/issue-12-1f3a9c07 (12-1f3a9c07, publish, coder)
+  done: https://github.com/me/app/pull/15
+```
+
+- **Every write is there**: branches, commits, pull requests and changes to their text, labels, comments, and the issues copied from Jira. What people do on GitHub is not.
+- **The record starts before the write**, in the table `github_writes` of Postgres. If it cannot be saved, nothing is written.
+- **`unknown`** is a write whose process stopped before the answer. When the run continues, it looks on GitHub first, and completes the record without writing twice.
+- **A write that GitHub refused** has its error. Keys and tokens are replaced by `[hidden]`.
+- **Older runs have no records**, and `platform-agent clean` does not delete them.
+
 ### Look at the failed tasks
 
 After 3 attempts, the agent gives up on a task, so that it does not spend more or delay the others. It comments the reason on the issue. To see all of them, and to try one again:

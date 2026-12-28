@@ -44,6 +44,11 @@ def context(**ids: object) -> Iterator[None]:
         _context.reset(token)
 
 
+def current(name: str) -> str:
+    """What `context` says now, or nothing."""
+    return str(_context.get().get(name, ""))
+
+
 def say(text: str, level: Level = "info", *, details: str = "") -> None:
     """`details` is a longer text for who has to correct a problem, such as a traceback."""
     ids = _context.get()

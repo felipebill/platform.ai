@@ -61,6 +61,7 @@ from .status import describe_tasks, read_tasks
 from .steps import STATE_VERSION, RunState, Steps
 from .task_queue import DEFAULT_SERVERS, FAILED_TASKS, TaskQueue
 from .worker import StopRequested, Worker, run_until_it_ends
+from .writes import WriteRecorder, describe_writes, open_writes
 
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 DEFINITIONS_DIR = Path(__file__).resolve().parents[2] / "definitions"
@@ -69,6 +70,8 @@ PLANNER = "planner"
 DEFAULT_REPO = "felipebill/platform.ai"
 DEFAULT_BASE_URL = "http://127.0.0.1:4000"
 DEFAULT_CONVERSATION_DAYS = "90"
+# Without a run or a pull request.
+WRITES_SHOWN = 20
 
 
 def main() -> None:
@@ -108,6 +111,11 @@ def main() -> None:
     log_parser = commands.add_parser("log", help="print the conversation of a run")
     log_parser.add_argument("run", help="id of the run")
     log_parser.add_argument("--short", action="store_true", help="print only one headline per event")
+    writes_parser = commands.add_parser("writes", help="show what the runs wrote to GitHub")
+    writes_parser.add_argument(
+        "of", nargs="?", metavar="RUN|PULL_REQUEST", help="id of a run or number of a pull request"
+    )
+    writes_parser.add_argument("--repo", default=DEFAULT_REPO, help="default: %(default)s")
     commands.add_parser("clean", help="delete the conversations older than PLATFORM_CONVERSATION_DAYS")
     commands.add_parser("graph", help="print the workflow as Mermaid")
     args = parser.parse_args()
@@ -145,6 +153,8 @@ def main() -> None:
             cancel(env, args.run)
         elif args.command == "log":
             print_conversation(env, args.run, short=args.short)
+        elif args.command == "writes":
+            print_writes(env, args.repo, args.of)
         elif args.command == "clean":
             clean(env)
         else:
@@ -308,7 +318,8 @@ def watch_issues(
     try:
         while True:
             try:
-                _take_issues(env, repo, agent_name, database_url, said)
+                with log.context(step="source"):
+                    _take_issues(env, repo, agent_name, database_url, said)
             except ServiceError as error:
                 if once:
                     raise
@@ -489,7 +500,9 @@ def _try_to_comment_start(
     text = started_comment(run_id=current.attempt.run_id, agent=agent)
     try:
         token = installation_token(env, repo, permissions=COMMENT_PERMISSIONS)
-        _repository(env, repo, token, current.check).comment(number, text)
+        _repository(env, repo, token, current.check, run_id=current.attempt.run_id, agent=agent).comment(
+            number, text
+        )
     except AgentError as problem:
         # The work is worth more than its announcement.
         warn(f"the start was not commented on the issue: {problem}")
@@ -513,7 +526,9 @@ def _try_to_comment_giving_up(
             error, run_id=run_id, step=step, calls=budget.calls, cost=budget.cost, attempts=attempts
         )
         token = installation_token(env, repo, permissions=COMMENT_PERMISSIONS)
-        _repository(env, repo, token, current.check).comment(number, text)
+        repository = _repository(env, repo, token, current.check, run_id=run_id, agent=event.agent)
+        with log.context(step=step):
+            repository.comment(number, text)
     except AgentError as problem:
         warn(f"the reason was not commented on the issue: {problem}")
 
@@ -630,13 +645,16 @@ def _tell_cancelled(
                 return
             if state and state["dry_run"]:
                 return
-            step = next_step(None, checkpoints, run_id) if state else None
+            step = next_step(None, checkpoints, run_id) if state else "read"
+            event = cancellations.requests.find(run_id)
+            agent = event.agent if event else state["agent"]
             budget = RunBudget(calls, run_id)
             token = installation_token(env, repo, permissions=EXPLAIN_PERMISSIONS)
-            repository = _repository(env, repo, token, check_lock)
+            repository = _repository(env, repo, token, check_lock, run_id=run_id, agent=agent)
             left = what_is_left(repository, state, run_id, step)
             text = cancelled_comment(run_id=run_id, calls=budget.calls, cost=budget.cost, left=left)
-            repository.comment(number, text)
+            with log.context(step=step or "publish"):
+                repository.comment(number, text)
             cancellations.mark_told(run_id)
         say(f"It was commented on issue #{number}.")
     except AgentError as problem:
@@ -696,6 +714,21 @@ def print_conversation(env: dict[str, str | None], run_id: str, *, short: bool =
             print(f"{json.dumps(event.content, indent=2, ensure_ascii=False)}\n")
     if calls := [event for event in events if event.tokens]:
         print(_describe_tokens(calls))
+
+
+def print_writes(env: dict[str, str | None], repo: str, of: str | None) -> None:
+    with open_writes(_database_url(env)) as store:
+        if of is None:
+            writes = store.last(WRITES_SHOWN)
+        elif of.removeprefix("#").isdecimal():
+            # The id of a run always has more than its number.
+            writes = store.of_pull_request(repo, int(of.removeprefix("#")))
+        else:
+            writes = store.of_run(of)
+    if not writes:
+        raise AgentError(f"there is no record of a write of {of}" if of else "nothing was written yet")
+    for line in describe_writes(writes).splitlines():
+        print(_printable(line))
 
 
 def _describe_tokens(calls: list[Event]) -> str:
@@ -811,7 +844,11 @@ def _comment_failure(
     # The token of the run cannot write to issues, and this one can do nothing else.
     token = installation_token(env, state["repo"], permissions=COMMENT_PERMISSIONS)
     steps.recorder.hide(token)
-    _repository(env, state["repo"], token, steps.repository.before_write).comment(state["number"], text)
+    repository = _repository(
+        env, state["repo"], token, steps.repository.before_write, run_id=run_id, agent=state["agent"]
+    )
+    with log.context(step=step):
+        repository.comment(state["number"], text)
     say(f"The reason was commented on issue #{state['number']}.")
 
 
@@ -833,9 +870,16 @@ def _steps(
     if state["plan_first"] and not state["dry_run"]:
         # Now, because an App without this permission must stop the run before it pays for the plan.
         token = recorder.hide(installation_token(env, repo, permissions=COMMENT_PERMISSIONS))
-        comments = _repository(env, repo, token, before_write)
+        comments = _repository(env, repo, token, before_write, run_id=state["run_id"], agent=PLANNER)
     return Steps(
-        _repository(env, repo, recorder.hide(installation_token(env, repo)), before_write),
+        _repository(
+            env,
+            repo,
+            recorder.hide(installation_token(env, repo)),
+            before_write,
+            run_id=state["run_id"],
+            agent=agent.name,
+        ),
         agent,
         gateway,
         budget,
@@ -849,10 +893,24 @@ def _steps(
 
 
 def _repository(
-    env: dict[str, str | None], repo: str, token: str, before_write: Callable[[], None] | None
+    env: dict[str, str | None],
+    repo: str,
+    token: str,
+    before_write: Callable[[], None] | None,
+    *,
+    run_id: str = "",
+    agent: str = "",
 ) -> Repository:
+    """`run_id` and `agent` are in the record of each write. The source has none."""
     client = McpClient(_base_url(env), "github", _require(env, "LITELLM_API_KEY"), token)
-    return Repository(client, repo, before_write)
+    record = WriteRecorder(
+        lambda: open_writes(_database_url(env)),
+        repo,
+        run_id=run_id,
+        agent=agent,
+        secrets=(token, _require(env, "LITELLM_API_KEY")),
+    )
+    return Repository(client, repo, before_write, record=record)
 
 
 def _base_url(env: dict[str, str | None]) -> str:

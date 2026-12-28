@@ -2,13 +2,16 @@
 
 import json
 from collections.abc import Callable, Collection, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
+from hashlib import sha256
 from typing import Any
 
-from .errors import AgentError
+from .errors import AgentError, ServiceError
 from .events import make_task_key
 from .guardrails import is_from_owner
 from .mcp import McpClient, McpError
+from .writes import Write, WriteRecorder
 
 SOURCE = "github"
 
@@ -85,21 +88,66 @@ def task_key(repo: str, number: int) -> str:
 class Repository:
     """The default branch, or the commit in `commit` once it is set."""
 
-    def __init__(self, client: McpClient, repo: str, before_write: Callable[[], None] | None = None) -> None:
+    def __init__(
+        self,
+        client: McpClient,
+        repo: str,
+        before_write: Callable[[], None] | None = None,
+        *,
+        record: WriteRecorder,
+    ) -> None:
         """`before_write` raises an error when this run is not allowed to write any more."""
         self.client = client
         self.before_write = before_write
+        self.record = record
         self.owner, _, self.name = repo.partition("/")
         self.commit: str | None = None
 
     def _call(self, tool: str, **arguments: object) -> str:
         return self.client.call_tool(f"github-{tool}", {"owner": self.owner, "repo": self.name, **arguments})
 
-    def _write(self, tool: str, **arguments: object) -> str:
-        """Every call that changes something on GitHub comes through here."""
+    def _write(self, write: Write, tool: str, *, result: str = "", **arguments: object) -> str:
+        """Every call that changes something on GitHub comes through here, and is recorded.
+
+        `result` is for a tool whose answer has no link.
+        """
         if self.before_write:
             self.before_write()
-        return self._call(tool, **arguments)
+        number = self.record.start(write)
+        try:
+            reply = self._call(tool, **arguments)
+        except AgentError as error:
+            # The error of GitHub is the one to show.
+            with suppress(ServiceError):
+                self.record.failed(number, error)
+            raise
+        link = self._link(reply) or result
+        last = link.rpartition("/")[2]
+        is_opened = write.kind == "pull request" and last.isdecimal()
+        self.record.done(number, link, int(last) if is_opened else None)
+        return reply
+
+    def _link(self, reply: str) -> str:
+        """The page of what was written. Most tools say it, and the one that commits says the commit."""
+        try:
+            data = json.loads(reply)
+        except ValueError:
+            return ""
+        if not isinstance(data, dict):
+            return ""
+        commit = data.get("object")
+        if data.get("ref") and isinstance(commit, dict) and commit.get("sha"):
+            return f"{self._url}/commit/{commit['sha']}"
+        link = data.get("url")
+        return link if isinstance(link, str) and link.startswith("https://github.com/") else ""
+
+    @property
+    def _url(self) -> str:
+        return f"https://github.com/{self.owner}/{self.name}"
+
+    def confirm(self, write: Write, link: str) -> None:
+        """What a run wanted to write is already there. If it does not know that it did it, now it does."""
+        self.record.confirm(write, link)
 
     def issue(self, number: int) -> Issue:
         return _issue(json.loads(self._call("issue_read", method="get", issue_number=number)))
@@ -209,11 +257,13 @@ class Repository:
 
     def create_branch(self, branch: str) -> bool:
         """Whether it was created now. It is not an error if it was already there."""
+        write, link = Write("branch", branch), f"{self._url}/tree/{branch}"
         try:
-            self._write("create_branch", branch=branch)
+            self._write(write, "create_branch", result=link, branch=branch)
         except McpError as error:
             if "Reference already exists" not in str(error):
                 raise
+            self.confirm(write, link)
             return False
         return True
 
@@ -234,15 +284,27 @@ class Repository:
     def commit_files(self, branch: str, message: str, files: dict[str, str]) -> None:
         """Commit all the files at once: either all of them arrive, or none."""
         contents = [{"path": path, "content": content} for path, content in files.items()]
-        self._write("push_files", branch=branch, message=message, files=contents)
+        self._write(commit_to(branch), "push_files", branch=branch, message=message, files=contents)
+
+    def confirm_commit(self, branch: str) -> None:
+        self.confirm(commit_to(branch), f"{self._url}/commits/{branch}")
 
     def create_pull_request(self, branch: str, base: str, title: str, body: str) -> PullRequest:
-        reply = json.loads(self._write("create_pull_request", head=branch, base=base, title=title, body=body))
+        write = Write("pull request", branch)
+        reply = json.loads(
+            self._write(write, "create_pull_request", head=branch, base=base, title=title, body=body)
+        )
         number = int(reply["url"].rsplit("/", 1)[1])
         return PullRequest(number, reply["url"], body, branch, commit="", labels=frozenset())
 
     def update_body(self, pull_request: PullRequest, body: str) -> None:
-        self._write("update_pull_request", pullNumber=pull_request.number, body=body)
+        self._write(
+            text_of(pull_request),
+            "update_pull_request",
+            result=pull_request.url,
+            pullNumber=pull_request.number,
+            body=body,
+        )
 
     def issue_comments(self, number: int) -> list[IssueComment]:
         """All of them, from the oldest to the newest."""
@@ -258,19 +320,61 @@ class Repository:
         return found
 
     def comment(self, issue_number: int, text: str) -> None:
-        self._write("add_issue_comment", issue_number=issue_number, body=text)
+        write = comment_on(issue_number, text)
+        # When the answer of an attempt before got lost, only the issue can say if it is there.
+        if self.record.is_open(write):
+            for comment in self.issue_comments(issue_number):
+                if _lines(comment.text) == _lines(text):
+                    self.confirm(write, comment.url)
+                    return
+        self._write(write, "add_issue_comment", issue_number=issue_number, body=text)
 
     def create_issue(self, title: str, body: str, labels: Collection[str]) -> int:
         """Returns its number."""
         reply = json.loads(
-            self._write("issue_write", method="create", title=title, body=body, labels=sorted(labels))
+            self._write(
+                Write("issue", title),
+                "issue_write",
+                method="create",
+                title=title,
+                body=body,
+                labels=sorted(labels),
+            )
         )
         return int(reply["url"].rsplit("/", 1)[1])
 
     def add_label(self, pull_request: PullRequest, label: str) -> None:
         # The tool replaces the whole list, so the existing labels are sent again.
         labels = sorted(pull_request.labels | {label})
-        self._write("issue_write", method="update", issue_number=pull_request.number, labels=labels)
+        self._write(
+            label_of(pull_request, label),
+            "issue_write",
+            result=pull_request.url,
+            method="update",
+            issue_number=pull_request.number,
+            labels=labels,
+        )
+
+
+def commit_to(branch: str) -> Write:
+    return Write("commit", branch)
+
+
+def text_of(pull_request: PullRequest) -> Write:
+    return Write("text of the pull request", f"#{pull_request.number}", pull_request.number)
+
+
+def label_of(pull_request: PullRequest, label: str) -> Write:
+    return Write("label", f"{label} on #{pull_request.number}", pull_request.number)
+
+
+def comment_on(issue_number: int, text: str) -> Write:
+    return Write("comment", f"on #{issue_number}", key=sha256(text.encode()).hexdigest())
+
+
+def _lines(text: str) -> list[str]:
+    """GitHub can change the ends of the lines."""
+    return text.strip().splitlines()
 
 
 def _issue(data: dict[str, Any]) -> Issue:

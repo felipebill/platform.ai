@@ -89,6 +89,16 @@ def test_a_run_stops_before_its_next_call_to_the_model(gateway, work, requests, 
     assert len(gateway.comments) == 2
 
 
+def test_without_redis_the_worker_comments(gateway, work, capsys):  # noqa: F811
+    """The command cannot see that a worker has the issue, and the call that it is paying for."""
+    without_redis = {name: value for name, value in cli.os.environ.items() if name != "PLATFORM_REDIS_URL"}
+    gateway.before_answer[1] = lambda: cli.cancel(without_redis, "12-a")
+    cli.main()
+    [_, (_, comment)] = gateway.comments
+    assert "It made 1 calls to the model, which cost US$ 0.0025." in comment
+    assert "The worker comments on the issue" in capsys.readouterr().out
+
+
 def test_the_tries_of_one_call_stop_too(gateway, work, monkeypatch):  # noqa: F811
     monkeypatch.setattr("platform_agent.runtime.CALL_RETRIES", 3)
     errors = []

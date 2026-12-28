@@ -234,7 +234,7 @@ This stops a run for good, whoever is running it: a worker, another terminal, or
 
 - **A run that is working** stops before its next step, its next call to the model or its next write to GitHub. A call that already started ends first, and is paid.
 - **A run that waits**, for a worker or for the answer to its plan, never goes on.
-- **A comment on the issue** says that the run was cancelled, what it cost, and what it left on GitHub if it was already publishing. The run writes it when it stops, or the command does if nobody is running it. If the comment fails, cancel the run again.
+- **A comment on the issue** says that the run was cancelled, what it cost, and what it left on GitHub if it was already publishing. The run writes it when it stops, or the command does if nobody is running it. If the comment fails, cancel the run again. For a task of the workers, the command only comments when `PLATFORM_REDIS_URL` is set. Without it, a worker always does.
 - **It is not a failure.** The state is `cancelled`, and neither `send-back` nor `continue` starts it again. To start over, use `run`.
 - **A run that already ended does not change**, also if it failed.
 

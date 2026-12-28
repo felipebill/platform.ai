@@ -609,6 +609,10 @@ def cancel(env: dict[str, str | None], run_id: str) -> None:
                 print(f"Run {run_id} already ended, as '{ended}'. Nothing changed.")
                 return
             print(f"Run {run_id} is cancelled. It will not run again.")
+    if event and not env.get("PLATFORM_REDIS_URL"):
+        # Without the lock, a worker could still be paying for a call that the comment would not count.
+        print("The worker comments on the issue when it stops, or when it takes the task from the queue.")
+        return
     repo, number = _issue(event) if event else (state["repo"], state["number"])
     try:
         with _lock(env, {"repo": repo, "number": number, "dry_run": False}) as check_lock:

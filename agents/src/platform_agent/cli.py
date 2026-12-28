@@ -59,7 +59,7 @@ from .publisher import what_is_left
 from .reporting import cancelled_comment, failure_comment, started_comment
 from .runtime import Gateway
 from .spending import ModelCalls, RunBudget, open_model_calls
-from .status import describe_tasks, read_tasks
+from .status import _ORDER, describe_tasks, read_tasks
 from .steps import STATE_VERSION, RunState, Steps
 from .task_queue import DEFAULT_SERVERS, FAILED_TASKS, TaskQueue
 from .worker import StopRequested, Worker, run_until_it_ends
@@ -105,6 +105,9 @@ def main() -> None:
     )
     status_parser = commands.add_parser("status", help="show the tasks of the workers and their cost")
     status_parser.add_argument("--all", action="store_true", help="show all the finished tasks")
+    status_parser.add_argument(
+        "--state", choices=_ORDER, metavar="STATE", help="show only tasks in this state"
+    )
     commands.add_parser("failed", help="list the tasks that the workers gave up on")
     send_back_parser = commands.add_parser("send-back", help="put a failed task in the queue again")
     send_back_parser.add_argument("run", help="id of the run, shown by `platform-agent failed`")
@@ -150,7 +153,7 @@ def main() -> None:
         elif args.command == "worker":
             work(env, args.parallel)
         elif args.command == "status":
-            print_status(env, show_all=args.all)
+            print_status(env, show_all=args.all, state=args.state)
         elif args.command == "failed":
             print_failed(env)
         elif args.command == "send-back":
@@ -541,7 +544,7 @@ def _try_to_comment_giving_up(
         warn(f"the reason was not commented on the issue: {problem}")
 
 
-def print_status(env: dict[str, str | None], *, show_all: bool) -> None:
+def print_status(env: dict[str, str | None], *, show_all: bool, state: str | None = None) -> None:
     database_url = _database_url(env)
     redis_url = env.get("PLATFORM_REDIS_URL")
     with (
@@ -551,7 +554,7 @@ def print_status(env: dict[str, str | None], *, show_all: bool) -> None:
         open_locks(redis_url) if redis_url else nullcontext() as locks,
     ):
         tasks = read_tasks(requests.connection, locks.is_held if locks else None)
-    print(describe_tasks(tasks, lambda event: _printable(_describe(event)), show_all=show_all))
+    print(describe_tasks(tasks, lambda event: _printable(_describe(event)), show_all=show_all, state=state))
 
 
 def print_failed(env: dict[str, str | None]) -> None:

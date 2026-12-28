@@ -210,6 +210,7 @@ finished              9-77c01b2e            1  US$ 0.0935  2026-12-27 09:40  git
 ```
 
 - **`stopped`** is a task whose worker disappeared. It continues when a worker is running again. This needs `PLATFORM_REDIS_URL`.
+- Use `--state STATE` to show only tasks in that state, for example `--state failed`.
 - **The last 10 finished tasks** are shown. Use `--all` for the others.
 - **The cost** is of the whole run, with all its attempts. Runs that you start with `platform-agent run` are not here.
 

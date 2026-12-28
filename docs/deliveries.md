@@ -16,8 +16,9 @@ You write an issue, and an agent reads it and opens a pull request with the prop
 | [#44](https://github.com/felipebill/platform.ai/issues/44) | [#118](https://github.com/felipebill/platform.ai/pull/118) | The common format of the requests | 1 | US$ 0.1926 | Approved the plan |
 | [#130](https://github.com/felipebill/platform.ai/issues/130) | [#132](https://github.com/felipebill/platform.ai/pull/132) | Event services shown as working in the README | 1 | US$ 0.0914 | None |
 | [#131](https://github.com/felipebill/platform.ai/issues/131) | [#133](https://github.com/felipebill/platform.ai/pull/133) | The option `--version` | 1 | US$ 0.1711 | None |
+| [#143](https://github.com/felipebill/platform.ai/issues/143) | [#145](https://github.com/felipebill/platform.ai/pull/145) | The option `status --state` | 1 | US$ 0.3978 | None |
 
-Total: 12 deliveries, 17 runs and US$ 2.31.
+Total: 13 deliveries, 18 runs and US$ 2.71.
 
 ## The first delivery made by more than one agent
 
@@ -50,6 +51,22 @@ In v0.5.0 a person only added the label `agent`, and two workers did the rest at
 - The source looks for new requests every 60 seconds, and that wait is part of the time of #130.
 - The review was 48% of the cost of both.
 - The ticket in Jira received the link to the issue, and then the link to the pull request.
+
+## The first run that was cancelled
+
+For v0.6.0, two workers started two issues at the same time. A person cancelled one of the runs, and the other went on to its pull request:
+
+| | [#143](https://github.com/felipebill/platform.ai/issues/143), delivered | [#144](https://github.com/felipebill/platform.ai/issues/144), cancelled |
+|---|---|---|
+| Label to the end | 3 min 13 s | About 1 min |
+| Calls of `coder` | 9, for US$ 0.2155 | 5, for US$ 0.1243 |
+| Calls of `reviewer` | 10, for US$ 0.1823 | None |
+| Rounds of review | 2 | None |
+| Written to GitHub | The pull request | Only two comments on the issue |
+
+- Each agent had its own key, and the two keys spent US$ 0.5221 in the gateway, the same as the two runs.
+- That comparison found a mistake. The comment about the cancelled run said US$ 0.0738, because it was written before the last call ended. [#146](https://github.com/felipebill/platform.ai/pull/146) corrects it.
+- In #143, the reviewer found that the total included tasks that were not shown. The coder corrected it, with a test.
 
 ## What the agent still needs from a person
 

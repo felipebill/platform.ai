@@ -60,10 +60,10 @@ flowchart TB
 |---|---|---|
 | GitHub repository | Where work is requested, delivered and reviewed | Works |
 | GitHub App | Gives the agent its own identity, with short-lived tokens | Works |
-| LiteLLM | Single entry point to models and tools, with keys, budgets and cost tracking | Works |
+| LiteLLM | Single entry point to models and tools, with a key and a budget for each agent and cost tracking | Works |
 | OpenAI | Models, reached only by the gateway | Works |
 | Agents | Plan, write and review the change. Our own code checks and publishes it | Works |
-| Postgres | Gateway keys and spending, run checkpoints and conversations, and request and attempt records | Works |
+| Postgres | Gateway keys and spending, run checkpoints and conversations, and records of requests, attempts, writes to GitHub and versions of the agents | Works |
 | LangGraph | Order of the steps, state, retries and human approval | Works |
 | Source adapter | Reads approved requests from GitHub and Jira and publishes tasks to Kafka | Works |
 | Kafka | Holds the tasks until a worker is free | Works |
@@ -203,7 +203,7 @@ Replace `N` with the issue number. The agent accepts only open issues written by
 
 To start an issue only by adding the label, without the terminal, [run the workers](agents/README.md#run-the-workers).
 
-The last two deliveries, made at the same time, took less than two minutes each and cost US$ 0.09 and US$ 0.17. The provider had 45% of their input tokens in its cache, which costs less. See [what the agents delivered](docs/deliveries.md).
+The last delivery took 3 minutes, with one correction asked for by the reviewer, and cost US$ 0.40. You can [follow a run and cancel it](agents/README.md#cancel-a-run) at any moment. See [what the agents delivered](docs/deliveries.md).
 
 ## Repository layout
 

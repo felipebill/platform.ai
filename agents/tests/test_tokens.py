@@ -16,7 +16,7 @@ COLUMNS = ("input_tokens", "output_tokens", "cached_tokens", "reasoning_tokens")
 
 def test_each_call_has_its_input_and_output(gateway):  # noqa: F811
     cli.main()
-    calls = [tokens for *_, tokens, _ in gateway.model_calls.rows]
+    calls = [tokens for *_, tokens, _, _ in gateway.model_calls.rows]
     assert calls == [Tokens(100, 90, 10, 45, 4)] * 3
     assert all(call.input + call.output == call.total for call in calls)
     # The conversation has the same numbers, and the pull request still has the total.
@@ -27,7 +27,7 @@ def test_each_call_has_its_input_and_output(gateway):  # noqa: F811
 def test_what_the_gateway_did_not_send_is_not_zero(gateway):  # noqa: F811
     gateway.usage = {"prompt_tokens": 90, "completion_tokens": 0, "total_tokens": 90}
     cli.main()
-    assert {tokens for *_, tokens, _ in gateway.model_calls.rows} == {Tokens(90, 90, 0)}
+    assert {tokens for *_, tokens, _, _ in gateway.model_calls.rows} == {Tokens(90, 90, 0)}
 
 
 @pytest.mark.parametrize(

@@ -116,6 +116,10 @@ def main() -> None:
         "of", nargs="?", metavar="RUN|PULL_REQUEST", help="id of a run or number of a pull request"
     )
     writes_parser.add_argument("--repo", default=DEFAULT_REPO, help="default: %(default)s")
+    versions_parser = commands.add_parser("versions", help="show the versions of the agents")
+    versions_parser.add_argument(
+        "of", nargs="?", metavar="RUN|VERSION", help="what a run used, or the content of a version"
+    )
     commands.add_parser("clean", help="delete the conversations older than PLATFORM_CONVERSATION_DAYS")
     commands.add_parser("graph", help="print the workflow as Mermaid")
     args = parser.parse_args()
@@ -155,6 +159,8 @@ def main() -> None:
             print_conversation(env, args.run, short=args.short)
         elif args.command == "writes":
             print_writes(env, args.repo, args.of)
+        elif args.command == "versions":
+            print_versions(env, args.of)
         elif args.command == "clean":
             clean(env)
         else:
@@ -728,6 +734,38 @@ def print_writes(env: dict[str, str | None], repo: str, of: str | None) -> None:
     if not writes:
         raise AgentError(f"there is no record of a write of {of}" if of else "nothing was written yet")
     for line in describe_writes(writes).splitlines():
+        print(_printable(line))
+
+
+def print_versions(env: dict[str, str | None], of: str | None) -> None:
+    """The definitions in this checkout, the versions that a run used, or all that one version says."""
+    if of is None:
+        for path in sorted(DEFINITIONS_DIR.glob("*.yaml")):
+            agent = load_named_agent(DEFINITIONS_DIR, path.stem)
+            print(_printable(f"{agent.version}  {path.stem}: {agent.description}"))
+        return
+    with open_model_calls(_database_url(env)) as calls:
+        if "-" in of:
+            # Only the id of a run has it.
+            uses = calls.uses(of)
+            if not uses:
+                raise AgentError(f"there is no call to the model in the run {of}")
+            for use in uses:
+                platform = f"platform {use.platform}" if use.platform else "unknown platform"
+                print(
+                    f"{use.version or 'unknown':<12}  {_printable(use.agent)}, {platform}, "
+                    f"{_printable(use.model)}: {use.calls} calls, US$ {use.cost:.4f}"
+                )
+            return
+        found = calls.version(of)
+    if found is None:
+        raise AgentError(f"no run used the version {of}")
+    content = {**found.content}
+    prompt = content.pop("prompt")
+    print(f"Version {found.version}, first used at {found.first_used_at.astimezone():%Y-%m-%d %H:%M}\n")
+    print(json.dumps(content, indent=2, ensure_ascii=False))
+    print()
+    for line in prompt.splitlines():
         print(_printable(line))
 
 

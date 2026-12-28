@@ -11,6 +11,7 @@ import psycopg
 import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 from platform_agent import cli
+from platform_agent.cancellations import open_cancellations
 from platform_agent.conversation import open_conversations
 from platform_agent.errors import AgentError
 from platform_agent.graph import open_checkpoints
@@ -36,6 +37,7 @@ def saved(request, gateway, monkeypatch):  # noqa: F811
     monkeypatch.setattr(cli, "open_checkpoints", open_checkpoints)
     monkeypatch.setattr(cli, "open_model_calls", open_model_calls)
     monkeypatch.setattr(cli, "open_conversations", open_conversations)
+    monkeypatch.setattr(cli, "open_cancellations", open_cancellations)
 
     def everything():
         with psycopg.connect(DATABASE_URL) as connection:

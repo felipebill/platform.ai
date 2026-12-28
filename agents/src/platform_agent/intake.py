@@ -11,9 +11,14 @@ from .attempts import Requests
 from .events import RequestEvent, Source
 
 
-def take_requests(source: Source, requests: Requests, publish: Callable[[RequestEvent], None]) -> None:
+def take_requests(
+    source: Source,
+    requests: Requests,
+    publish: Callable[[RequestEvent], None],
+    new_run_id: Callable[[RequestEvent], str],
+) -> None:
     """Record what is new in the source, and publish all that waits."""
     for event in source.read_requests():
-        requests.add(event)
+        requests.add(event, new_run_id(event))
     while requests.publish_next(publish):
         pass

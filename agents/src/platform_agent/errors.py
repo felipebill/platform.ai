@@ -12,6 +12,10 @@ class Refused(AgentError):
     """A guardrail stopped the run on purpose."""
 
 
+class Cancelled(AgentError):  # noqa: N818 - it is not an error
+    """A person cancelled the run, so it never starts again."""
+
+
 class RunLimitError(AgentError):
     """The run used all it can, with all its attempts. Trying again would stop in the same place."""
 

@@ -203,10 +203,11 @@ def test_a_failure_is_told_again_after_the_task_was_sent_back(jira, gateway, req
     events, _ = published
     cli.main()
     for _ in range(2):
-        requests.end(requests.start(events[0].request_id, events[0].task_key, "100-a"), "failed", "no")
+        attempt = requests.start(events[0].request_id, events[0].task_key, "100-a")
+        requests.end(attempt, "failed", "no")
         cli.main()
         cli.main()
-        requests.send_back("100-a")
+        requests.send_back(attempt.run_id)
     requests.end(requests.start(events[0].request_id, events[0].task_key, "100-a"), "finished")
     cli.main()
     link = "See https://github.com/me/app/issues/100"
@@ -215,6 +216,22 @@ def test_a_failure_is_told_again_after_the_task_was_sent_back(jira, gateway, req
         f"The agent could not do this. {link}",
         f"The agent finished, and found nothing to change. {link}",
     ]
+
+
+@needs_postgres
+def test_a_cancelled_request_is_told_on_the_ticket(jira, gateway, requests, published):  # noqa: F811
+    events, _ = published
+    cli.main()
+    requests.start(events[0].request_id, events[0].task_key, "100-a")
+    query = "SELECT run_id FROM requests WHERE request_id = %s"
+    [run_id] = requests.connection.execute(query, (events[0].request_id,)).fetchone()
+    # It had an id before it started.
+    assert run_id != "100-a"
+    assert requests.cancel(run_id) is None
+    cli.main()
+    cli.main()
+    text = "The work on this was cancelled. See https://github.com/me/app/issues/100"
+    assert [text for _, text in jira.comments[1:]] == [text]
 
 
 @needs_postgres

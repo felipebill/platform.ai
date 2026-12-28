@@ -93,6 +93,8 @@ class JiraSource:
         issue = self._url(number)
         if state == "failed":
             text = f"The agent could not do this. See {issue}"
+        elif state == "cancelled":
+            text = f"The work on this was cancelled. See {issue}"
         elif pull := self._pull_request(number, run_id):
             text = f"The agent finished. Its pull request waits for a review: {pull}"
         else:

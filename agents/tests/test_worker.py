@@ -492,7 +492,7 @@ def test_the_path_of_a_request_has_one_id_from_the_issue_to_the_pull_request(
     capsys,
 ):
     monkeypatch.setenv("PLATFORM_LOG", "json")
-    monkeypatch.setenv("LITELLM_API_KEY", "sk-virtual-key")
+    monkeypatch.setenv("LITELLM_KEY_CODER", "sk-virtual-key")
     # An answer of the model with secrets in it.
     gateway.answers = [
         read("README.md"),

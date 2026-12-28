@@ -18,6 +18,7 @@ from platform_agent.coder import Proposal, check_proposal, check_title
 from platform_agent.definitions import load_named_agent
 from platform_agent.errors import AgentError
 from platform_agent.formatting import PythonFormatter
+from platform_agent.github_app import READ_FILES_PERMISSIONS
 from platform_agent.guardrails import MAX_ATTEMPTS, MAX_MODEL_CALLS, MAX_TOOL_CALLS
 from platform_agent.mcp import McpClient
 
@@ -56,6 +57,10 @@ APPROVED = {"approved": True, "problems": []}
 def read(*paths):
     """An answer of the model that asks for files instead of finishing."""
     return {"tools": [("get_file_contents", {"path": path}) for path in paths]}
+
+
+# By the permissions of the token. The others can comment.
+TOKENS = {"None": "ghs_test", str(READ_FILES_PERMISSIONS): "ghs_read"}
 
 
 class FakeModelCalls:
@@ -156,6 +161,8 @@ class FakeGateway(ThreadingHTTPServer):
         self.traces = 0
         self.cost = "0.0025"
         self.headers_seen = []
+        # The key of each request, to the model and to the tools.
+        self.keys_seen = []
         # A small GitHub: files by commit, branches, pull requests and the calls that write.
         self.commits = {"c0": dict(FILES)}
         self.branches = {"main": "c0"}
@@ -216,12 +223,14 @@ class Handler(BaseHTTPRequestHandler):
                 "x-litellm-model-name": "openai/real-model",
                 **({"x-litellm-response-cost": self.server.cost} if self.server.cost else {}),
             }
+            self.server.keys_seen.append((self.headers["authorization"], body))
             if self.server.model_errors:
                 status, message = self.server.model_errors.pop(0)
                 return self.reply({"error": message}, status=status)
             return self.reply(self.chat(body), headers)
         assert self.path == "/github/mcp"
         self.server.headers_seen.append(self.headers["x-mcp-github-authorization"])
+        self.server.keys_seen.append((self.headers["authorization"], body))
         if body["method"] == "tools/call":
             result = self.tool(body["params"]["name"], body["params"]["arguments"])
         else:
@@ -406,7 +415,7 @@ def gateway(monkeypatch, tmp_path):
     monkeypatch.setattr(
         cli,
         "installation_token",
-        lambda env, repo, permissions=None: "ghs_comment" if permissions else "ghs_test",
+        lambda env, repo, permissions=None: TOKENS.get(str(permissions), "ghs_comment"),
     )
     monkeypatch.setattr(cli, "app_login", lambda env, repo: "platform-agent[bot]")
     monkeypatch.setenv("PLATFORM_DATABASE_URL", "unused")
@@ -423,7 +432,8 @@ def gateway(monkeypatch, tmp_path):
     monkeypatch.setattr(runtime, "CALL_RETRIES", 0)
     monkeypatch.setattr(cli, "open_checkpoints", lambda url: nullcontext(server.checkpoints))
     monkeypatch.setenv("LITELLM_BASE_URL", f"http://127.0.0.1:{server.server_port}")
-    monkeypatch.setenv("LITELLM_API_KEY", "sk-virtual")
+    for name in ("PLATFORM", "CODER", "DOCS_WRITER", "REVIEWER", "PLANNER", "TEST_CODER"):
+        monkeypatch.setenv(f"LITELLM_KEY_{name}", f"sk-virtual-{name.lower()}")
     monkeypatch.setattr("sys.argv", ["platform-agent", "run", "--issue", "12", "--repo", "me/app"])
     yield server
     server.shutdown()
@@ -473,7 +483,7 @@ def test_opens_a_pull_request(gateway, capsys):
     assert gateway.tools_offered == {"get_repository_tree", "get_file_contents"}
     # The content of the chosen file reaches the model, and only with the App's token.
     assert "<file path='README.md'>\n# Demo" in gateway.prompts[1]
-    assert set(gateway.headers_seen) == {"Bearer ghs_test"}
+    assert set(gateway.headers_seen) == {"Bearer ghs_test", "Bearer ghs_read"}
 
 
 def test_uses_the_selected_agent(gateway, select_agent):

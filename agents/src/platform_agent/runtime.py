@@ -75,7 +75,8 @@ class Agent:
 @dataclass(frozen=True)
 class Gateway:
     url: str
-    key: str
+    # By the name of the agent.
+    keys: Mapping[str, str]
 
 
 class Answer(BaseModel):
@@ -145,7 +146,7 @@ def _run(
         ChatOpenAI(
             model=agent.model,
             base_url=f"{gateway.url}/v1",
-            api_key=gateway.key,
+            api_key=gateway.keys[agent.name],
             use_responses_api=False,
             max_completion_tokens=max_output_tokens,
             timeout=300,

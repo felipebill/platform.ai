@@ -29,6 +29,7 @@ from .github import SOURCE, Repository, task_key
 from .github_app import (
     COMMENT_PERMISSIONS,
     EXPLAIN_PERMISSIONS,
+    READ_FILES_PERMISSIONS,
     READ_ISSUES_PERMISSIONS,
     READ_PERMISSIONS,
     app_login,
@@ -50,6 +51,7 @@ from .intake import take_requests
 from .jira import Jira
 from .jira_source import SOURCE as JIRA
 from .jira_source import JiraSource
+from .keys import PLATFORM, all_keys, find_key
 from .locks import TaskBusy, TaskLost, open_locks
 from .log import say, warn
 from .mcp import McpClient
@@ -185,7 +187,7 @@ def _configure_log(env: dict[str, str | None], command: str) -> None:
     kind = env.get("PLATFORM_LOG") or "text"
     if kind not in ("text", "json"):
         raise AgentError(f"PLATFORM_LOG must be text or json, not {kind!r}")
-    secrets = [env.get("LITELLM_API_KEY") or "", env.get("JIRA_API_TOKEN") or ""]
+    secrets = [*all_keys(env), env.get("JIRA_API_TOKEN") or ""]
     for name in ("PLATFORM_DATABASE_URL", "PLATFORM_REDIS_URL"):
         password = urlsplit(env.get(name) or "").password or ""
         # In a URL, a password can be written in another way.
@@ -900,15 +902,24 @@ def _steps(
 ) -> Steps:
     """What a run needs and is never saved, so it is created again to continue."""
     agent = load_named_agent(DEFINITIONS_DIR, state["agent"])
-    gateway = Gateway(_base_url(env), _require(env, "LITELLM_API_KEY"))
+    reviewer = load_named_agent(DEFINITIONS_DIR, REVIEWER)
+    planner = load_named_agent(DEFINITIONS_DIR, PLANNER)
+    # All of them now, so that a key that is missing stops the run before it pays for anything.
+    used = (agent, reviewer, planner) if state["plan_first"] else (agent, reviewer)
+    gateway = Gateway(_base_url(env), {one.name: find_key(env, one.name) for one in used})
     repo = state["repo"]
-    secrets = (gateway.key, _database_url(env))
+    secrets = (*all_keys(env), _database_url(env))
     recorder = Recorder(events, state["run_id"], repo, secrets)
     comments = None
     if state["plan_first"] and not state["dry_run"]:
         # Now, because an App without this permission must stop the run before it pays for the plan.
         token = recorder.hide(installation_token(env, repo, permissions=COMMENT_PERMISSIONS))
         comments = _repository(env, repo, token, before_write, run_id=state["run_id"], agent=PLANNER)
+
+    def open_reader(name: str) -> Repository:
+        token = recorder.hide(installation_token(env, repo, permissions=READ_FILES_PERMISSIONS))
+        return _repository(env, repo, token, None, key_of=name)
+
     return Steps(
         _repository(
             env,
@@ -922,11 +933,12 @@ def _steps(
         gateway,
         budget,
         recorder,
-        reviewer=load_named_agent(DEFINITIONS_DIR, REVIEWER),
-        planner=load_named_agent(DEFINITIONS_DIR, PLANNER),
+        reviewer=reviewer,
+        planner=planner,
         comments=comments,
         before_step=before_step,
         app_login=lambda: app_login(env, repo),
+        open_reader=open_reader,
     )
 
 
@@ -938,15 +950,19 @@ def _repository(
     *,
     run_id: str = "",
     agent: str = "",
+    key_of: str = PLATFORM,
 ) -> Repository:
-    """`run_id` and `agent` are in the record of each write. The source has none."""
-    client = McpClient(_base_url(env), "github", _require(env, "LITELLM_API_KEY"), token)
+    """`run_id` and `agent` are in the record of each write. The source has none.
+
+    `key_of` says whose key goes to the gateway. The one of an agent can only read.
+    """
+    client = McpClient(_base_url(env), "github", find_key(env, key_of), token)
     record = WriteRecorder(
         lambda: open_writes(_database_url(env)),
         repo,
         run_id=run_id,
         agent=agent,
-        secrets=(token, _require(env, "LITELLM_API_KEY")),
+        secrets=(token, *all_keys(env)),
     )
     return Repository(client, repo, before_write, record=record)
 

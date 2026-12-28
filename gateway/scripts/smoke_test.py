@@ -1,4 +1,4 @@
-"""Check the gateway end to end, using only the virtual key."""
+"""Check the gateway end to end, using only the virtual key of the coder."""
 
 import time
 
@@ -17,7 +17,7 @@ def check(name: str, passed: bool, detail: object) -> None:
 def main() -> None:
     env = load_env(ENV_FILE)
     base_url = env.get("LITELLM_BASE_URL", DEFAULT_BASE_URL)
-    key = require(env, "LITELLM_API_KEY", ENV_FILE)
+    key = require(env, "LITELLM_KEY_CODER", ENV_FILE)
 
     def chat(with_key: str, model: str = "default") -> tuple[int, dict]:
         messages = [{"role": "user", "content": "Reply with the single word: pong"}]

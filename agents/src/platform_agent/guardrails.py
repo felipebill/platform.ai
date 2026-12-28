@@ -45,6 +45,7 @@ BLOCKED_PATHS = (
     "gateway",
     "agents/src/platform_agent/guardrails.py",
     "agents/src/platform_agent/github_app.py",
+    "agents/src/platform_agent/keys.py",
     "agents/tests/test_guardrails.py",
 )
 

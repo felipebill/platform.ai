@@ -32,7 +32,7 @@ def main() -> None:
 
     env = load_env(ENV_FILE)
     base_url = env.get("LITELLM_BASE_URL", DEFAULT_BASE_URL)
-    key = require(env, "LITELLM_API_KEY", ENV_FILE)
+    key = require(env, "LITELLM_KEY_PLATFORM", ENV_FILE)
     client = McpClient(base_url, "github", key, installation_token(env, args.repo))
 
     def github(tool: str, **arguments: object) -> str:

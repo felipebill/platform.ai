@@ -63,6 +63,26 @@ def publish(
     return repository.create_pull_request(branch, BASE_BRANCH, title, body)
 
 
+def what_is_left(
+    repository: Repository, state: Mapping[str, Any] | None, run_id: str, step: str | None
+) -> str:
+    """What a run that was cancelled in `step` wrote. Without a step, its last one had ended."""
+    if not state or not state.get("after") or step not in (None, "publish"):
+        return "It wrote nothing to the repository."
+    if current := state["pull_request"]:
+        return (
+            f"It was publishing a change to {current['url']}, which may have a new commit from this run. "
+            "Check it before you merge."
+        )
+    branch = f"agent/issue-{run_id}"
+    if opened := repository.pull_request_from(branch):
+        return f"It had already opened {opened.url}. Close it if you do not want the change."
+    return (
+        "It was publishing the change, and opened no pull request. "
+        f"If there is a branch `{branch}`, you can delete it."
+    )
+
+
 def _update(
     repository: Repository,
     message: str,

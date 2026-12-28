@@ -15,6 +15,7 @@ import pytest
 from confluent_kafka import Consumer, Producer, TopicPartition
 from platform_agent import cli, worker
 from platform_agent.attempts import claim, open_requests
+from platform_agent.cancellations import open_cancellations
 from platform_agent.errors import AgentError, Refused, TemporaryError
 from platform_agent.events import RequestEvent
 from platform_agent.github import task_key
@@ -437,7 +438,8 @@ def work(gateway, requests, client, monkeypatch, tmp_path):  # noqa: F811
     """`platform-agent worker`, with a list in the place of Kafka. Returns the event of the issue."""
     gateway.approved[0]["number"] = 12
     [found] = cli._github_source(dict(os.environ), "me/app", "coder").read_requests()
-    requests.add(found)
+    requests.add(found, "12-a")
+    monkeypatch.setattr(cli, "open_cancellations", open_cancellations)
     client.delete(f"platform:lock:{task_key('me/app', 12)}")
     monkeypatch.setenv("PLATFORM_DATABASE_URL", DATABASE_URL)
     monkeypatch.setenv("PLATFORM_REDIS_URL", REDIS_URL)

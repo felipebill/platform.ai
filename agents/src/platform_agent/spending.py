@@ -4,7 +4,7 @@ A step that fails saves nothing in the checkpoint, not even its cost (ADR 0004).
 call to the model is recorded here as soon as it is answered, and the time of each step when it ends.
 """
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import astuple
 from time import monotonic
@@ -87,8 +87,12 @@ class ModelCalls:
 class RunBudget:
     """The limits of a run. They count every attempt, also the ones before it was continued."""
 
-    def __init__(self, calls: ModelCalls, run_id: str) -> None:
+    def __init__(
+        self, calls: ModelCalls, run_id: str, check_cancelled: Callable[[], None] | None = None
+    ) -> None:
+        """`check_cancelled` raises an error when a person cancelled the run."""
         self.model_calls = calls
+        self.check_cancelled = check_cancelled or (lambda: None)
         self.run_id = run_id
         self.calls, self.cost = calls.total(run_id)
         self._saved_seconds = calls.time(run_id)
@@ -102,7 +106,7 @@ class RunBudget:
     @contextmanager
     def working(self) -> Iterator[None]:
         """Count the time of a step, which only starts when the run still has some."""
-        self.check_time()
+        self.check_can_go_on()
         self._since = monotonic()
         try:
             yield
@@ -116,7 +120,12 @@ class RunBudget:
         finally:
             self._since = None
 
-    def check_time(self) -> None:
+    def check_can_go_on(self) -> None:
+        """Before each step, and before each attempt of a call to the model."""
+        self.check_cancelled()
+        self._check_time()
+
+    def _check_time(self) -> None:
         if self.seconds >= MAX_RUN_SECONDS:
             minutes = MAX_RUN_SECONDS // 60
             raise NoTimeError(f"the run reached the limit of {minutes} minutes of work, with all attempts")
@@ -128,7 +137,7 @@ class RunBudget:
         self._since = now
 
     def check(self) -> None:
-        self.check_time()
+        self._check_time()
         if self._since is not None:
             # Before each call, which can be long, so that a process that disappears loses only one.
             self._save_time()

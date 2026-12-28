@@ -78,6 +78,13 @@ class FakeModelCalls:
         return len(costs), sum(costs)
 
 
+class FakeCancellations:
+    """No run is cancelled. The tests of the cancellation use the database."""
+
+    def check(self, run_id):
+        pass
+
+
 class FakeEvents:
     """The table of the conversations, in memory."""
 
@@ -366,6 +373,7 @@ def gateway(monkeypatch, tmp_path):
     server.checkpoints = InMemorySaver()
     server.model_calls = FakeModelCalls()
     monkeypatch.setattr(cli, "open_model_calls", lambda url: nullcontext(server.model_calls))
+    monkeypatch.setattr(cli, "open_cancellations", lambda url: nullcontext(FakeCancellations()))
     server.events = FakeEvents()
     monkeypatch.setattr(cli, "open_conversations", lambda url: nullcontext(server.events))
     # The same retries, without waiting.

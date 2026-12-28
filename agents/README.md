@@ -201,7 +201,7 @@ platform-agent status
 ```text
 STATE                 RUN               TRIES        COST  SINCE             TASK
 running               12-1f3a9c07           1  US$ 0.0412  2026-12-27 10:02  github me/app 12 for 'coder': Explain how to run
-waiting               -                     0  US$ 0.0000  2026-12-27 10:03  github me/app 14 for 'coder': Add a license
+waiting               14-5be20d11          0  US$ 0.0000  2026-12-27 10:03  github me/app 14 for 'coder': Add a license
 finished              9-77c01b2e            1  US$ 0.0935  2026-12-27 09:40  github me/app 9 for 'coder': Correct the links
 
 1 running, 1 waiting, 1 finished. Cost of all: US$ 0.1347
@@ -220,6 +220,22 @@ docker compose logs --no-log-prefix worker | grep 12-1f3a9c07
 ```
 
 Keys, tokens and passwords are replaced by `[hidden]`, and long messages are cut. For text instead of JSON, change `PLATFORM_LOG` in `docker-compose.yml`.
+
+### Cancel a run
+
+```bash
+platform-agent cancel 12-1f3a9c07
+```
+
+This stops a run for good, whoever is running it: a worker, another terminal, or nobody yet. The id is in `platform-agent status`, also for a task that waits in the queue. The other runs go on.
+
+- **A run that is working** stops before its next step, its next call to the model or its next write to GitHub. A call that already started ends first, and is paid.
+- **A run that waits**, for a worker or for the answer to its plan, never goes on.
+- **A comment on the issue** says that the run was cancelled, what it cost, and what it left on GitHub if it was already publishing. The run writes it when it stops, or the command does if nobody is running it. If the comment fails, cancel the run again.
+- **It is not a failure.** The state is `cancelled`, and neither `send-back` nor `continue` starts it again. To start over, use `run`.
+- **A run that already ended does not change**, also if it failed.
+
+The user of the computer and the time are recorded in the table `cancellations`. The comment does not show the user. Removing the label `agent` also stops a run, but only when it is about to publish, after it paid for the work.
 
 ### Look at the failed tasks
 

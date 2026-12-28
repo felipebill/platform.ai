@@ -41,6 +41,16 @@ def started_comment(*, run_id: str, agent: str) -> str:
     )
 
 
+def cancelled_comment(*, run_id: str, calls: int, cost: float, left: str) -> str:
+    issue = run_id.partition("-")[0]
+    return (
+        f"The run `{run_id}` was cancelled by a person, and will not continue.\n\n"
+        f"{left}\n\n"
+        f"It made {calls} calls to the model, which cost US$ {cost:.4f}.\n\n"
+        f"To start over: `platform-agent run --issue {issue}`"
+    )
+
+
 def _reason(error: Exception) -> str:
     if isinstance(error, TemporaryError):
         return "A service did not answer, also after waiting. The details are in the output of the run."

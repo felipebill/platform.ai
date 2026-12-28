@@ -1,6 +1,7 @@
 """Command line of the agent: platform-agent run --issue N"""
 
 import argparse
+import getpass
 import json
 import os
 import re
@@ -19,13 +20,15 @@ from dotenv import dotenv_values
 
 from . import log
 from .attempts import Claim, End, Failure, claim, open_requests
+from .cancellations import Cancellations, open_cancellations
 from .conversation import Event, EventStore, Recorder, open_conversations
 from .definitions import load_named_agent
-from .errors import AgentError, Refused, ServiceError
+from .errors import AgentError, Cancelled, Refused, ServiceError
 from .events import RequestEvent
 from .github import SOURCE, Repository, task_key
 from .github_app import (
     COMMENT_PERMISSIONS,
+    EXPLAIN_PERMISSIONS,
     READ_ISSUES_PERMISSIONS,
     READ_PERMISSIONS,
     app_login,
@@ -47,12 +50,13 @@ from .intake import take_requests
 from .jira import Jira
 from .jira_source import SOURCE as JIRA
 from .jira_source import JiraSource
-from .locks import TaskLost, open_locks
+from .locks import TaskBusy, TaskLost, open_locks
 from .log import say, warn
 from .mcp import McpClient
-from .reporting import failure_comment, started_comment
+from .publisher import what_is_left
+from .reporting import cancelled_comment, failure_comment, started_comment
 from .runtime import Gateway
-from .spending import RunBudget, open_model_calls
+from .spending import ModelCalls, RunBudget, open_model_calls
 from .status import describe_tasks, read_tasks
 from .steps import STATE_VERSION, RunState, Steps
 from .task_queue import DEFAULT_SERVERS, FAILED_TASKS, TaskQueue
@@ -99,6 +103,8 @@ def main() -> None:
     commands.add_parser("failed", help="list the tasks that the workers gave up on")
     send_back_parser = commands.add_parser("send-back", help="put a failed task in the queue again")
     send_back_parser.add_argument("run", help="id of the run, shown by `platform-agent failed`")
+    cancel_parser = commands.add_parser("cancel", help="stop a run for good, wherever it is")
+    cancel_parser.add_argument("run", help="id of the run, shown by `platform-agent status`")
     log_parser = commands.add_parser("log", help="print the conversation of a run")
     log_parser.add_argument("run", help="id of the run")
     log_parser.add_argument("--short", action="store_true", help="print only one headline per event")
@@ -135,6 +141,8 @@ def main() -> None:
             print_failed(env)
         elif args.command == "send-back":
             send_back(env, args.run)
+        elif args.command == "cancel":
+            cancel(env, args.run)
         elif args.command == "log":
             print_conversation(env, args.run, short=args.short)
         elif args.command == "clean":
@@ -150,6 +158,8 @@ def main() -> None:
             )
     except Refused as error:
         raise _exit(f"Refused: {error}") from error
+    except Cancelled as error:
+        raise _exit(f"Cancelled: {error}") from error
     except AgentError as error:
         raise _exit(f"Failed: {error}") from error
 
@@ -202,9 +212,11 @@ def run(
         open_checkpoints(database_url) as checkpoints,
         open_model_calls(database_url) as calls,
         open_conversations(database_url) as events,
-        _lock(env, state) as before_write,
+        open_cancellations(database_url) as cancellations,
+        _lock(env, state) as check_lock,
     ):
-        steps = _steps(env, state, RunBudget(calls, run_id), events, before_write)
+        budget, before_write = _with_cancel(cancellations, calls, run_id, check_lock)
+        steps = _steps(env, state, budget, events, before_write)
         say(f"Run {run_id}. If it stops: platform-agent continue {run_id}")
         _run_and_explain(env, steps, checkpoints, run_id, state)
 
@@ -215,18 +227,37 @@ def continue_run(env: dict[str, str | None], run_id: str) -> None:
         open_checkpoints(database_url) as checkpoints,
         open_model_calls(database_url) as calls,
         open_conversations(database_url) as events,
+        open_cancellations(database_url) as cancellations,
     ):
         state = saved_state(checkpoints, run_id)
+        cancellations.check(run_id)
         if state.get("version") != STATE_VERSION:
             raise AgentError(f"run {run_id} is from another version, which cannot be continued")
-        with _lock(env, state) as before_write:
-            steps = _steps(env, state, RunBudget(calls, run_id), events, before_write)
+        with _lock(env, state) as check_lock:
+            budget, before_write = _with_cancel(cancellations, calls, run_id, check_lock)
+            steps = _steps(env, state, budget, events, before_write)
             step = next_step(steps, checkpoints, run_id)
             if step is None:
                 say(f"Run {run_id} already finished.")
                 return
             say(f"Continuing run {run_id} from the step '{step}'")
             _run_and_explain(env, steps, checkpoints, run_id)
+
+
+def _with_cancel(
+    cancellations: Cancellations, calls: ModelCalls, run_id: str, check_lock: Callable[[], None] | None
+) -> tuple[RunBudget, Callable[[], None]]:
+    """The limits of the run and the check to do before each write, which both see a cancellation."""
+
+    def check() -> None:
+        cancellations.check(run_id)
+
+    def before_write() -> None:
+        check()
+        if check_lock:
+            check_lock()
+
+    return RunBudget(calls, run_id, check), before_write
 
 
 @contextmanager
@@ -308,12 +339,12 @@ def _take_issues(
                 said.add(reason)
 
     with open_requests(database_url) as requests:
-        take_requests(source, requests, publish)
+        take_requests(source, requests, publish, _new_run_id)
         explain(source.refused.values())
         # The last one, so that a problem in Jira does not stop the issues of GitHub.
         if jira := _jira(env):
             tickets = _jira_source(env, repo, agent_name, jira, requests.is_known)
-            take_requests(tickets, requests, publish)
+            take_requests(tickets, requests, publish, _new_run_id)
             explain(tickets.refused.values())
             requests.answer_ends(JIRA, tickets.reply_end)
 
@@ -368,8 +399,11 @@ def work(env: dict[str, str | None], parallel: int) -> None:
         with (
             open_locks(redis_url) as locks,
             open_requests(database_url) as requests,
-            claim(locks, requests, event.request_id, event.task_key, new_run_id(_issue(event)[1])) as current,
+            claim(locks, requests, event.request_id, event.task_key, _new_run_id(event)) as current,
         ):
+            if current is None:
+                # Here nobody else is working on the issue, so what the run left there is final.
+                _tell_cancelled_request(env, event)
             yield current
 
     def execute(event: RequestEvent, current: Claim) -> End:
@@ -419,6 +453,7 @@ def _run_request(
         open_checkpoints(database_url) as checkpoints,
         open_model_calls(database_url) as calls,
         open_conversations(database_url) as events,
+        open_cancellations(database_url) as cancellations,
     ):
         repo, number = _issue(event)
         saved = find_saved_state(checkpoints, run_id)
@@ -434,7 +469,8 @@ def _run_request(
         }
         if state.get("version") != STATE_VERSION:
             raise Refused(f"run {run_id} is from another version, which cannot be continued")
-        steps = _steps(env, state, RunBudget(calls, run_id), events, current.check, before_step)
+        budget, _ = _with_cancel(cancellations, calls, run_id, None)
+        steps = _steps(env, state, budget, events, current.check, before_step)
         steps.on_start = lambda: _try_to_comment_start(env, repo, number, event.agent, current)
         if saved and next_step(steps, checkpoints, run_id) is None:
             # The worker stopped after the last step, and before it could record the end.
@@ -524,6 +560,91 @@ def send_back(env: dict[str, str | None], run_id: str) -> None:
             print(f"Run {run_id} is recorded, and `platform-agent source` will put it in the queue.")
             return
     print(f"Run {run_id} is in the queue again. A worker continues it from where it stopped.")
+
+
+def cancel(env: dict[str, str | None], run_id: str) -> None:
+    database_url = _database_url(env)
+    with (
+        open_checkpoints(database_url) as checkpoints,
+        open_cancellations(database_url) as cancellations,
+    ):
+        state = find_saved_state(checkpoints, run_id)
+        event = cancellations.requests.find(run_id)
+        if state is None and event is None:
+            raise AgentError(f"there is no run {run_id}")
+        if before := cancellations.find(run_id):
+            when = f"{before.at.astimezone():%Y-%m-%d %H:%M}"
+            print(f"Run {run_id} was already cancelled by {_printable(before.by)} on {when}.")
+        else:
+            # The record of the request says it, and only a run that a person started has none.
+            has_ended = event is None and next_step(None, checkpoints, run_id) is None
+            ended = "finished" if has_ended else cancellations.add(run_id, _user())
+            if ended:
+                print(f"Run {run_id} already ended, as '{ended}'. Nothing changed.")
+                return
+            print(f"Run {run_id} is cancelled. It will not run again.")
+    repo, number = _issue(event) if event else (state["repo"], state["number"])
+    try:
+        with _lock(env, {"repo": repo, "number": number, "dry_run": False}) as check_lock:
+            _tell_cancelled(env, run_id, repo, number, check_lock, is_approved=event is not None)
+    except TaskBusy:
+        print("If it is running now, it stops before its next call to the model or its next write,")
+        print("and then comments on the issue.")
+
+
+def _user() -> str:
+    try:
+        return getpass.getuser()
+    except (KeyError, OSError, ImportError):
+        # A container can have a user without a name.
+        return "unknown"
+
+
+def _tell_cancelled_request(env: dict[str, str | None], event: RequestEvent) -> None:
+    with open_cancellations(_database_url(env)) as cancellations:
+        run_id = cancellations.not_told(event.request_id)
+    if run_id:
+        _tell_cancelled(env, run_id, *_issue(event), None, is_approved=True)
+
+
+def _tell_cancelled(
+    env: dict[str, str | None],
+    run_id: str,
+    repo: str,
+    number: int,
+    check_lock: Callable[[], None] | None,
+    *,
+    is_approved: bool,
+) -> None:
+    """Comment on the issue once, when the run stopped. Call it while no other run has the issue."""
+    database_url = _database_url(env)
+    try:
+        with (
+            open_checkpoints(database_url) as checkpoints,
+            open_model_calls(database_url) as calls,
+            open_cancellations(database_url) as cancellations,
+        ):
+            state = find_saved_state(checkpoints, run_id)
+            # The source checked who wrote the issue, and a run that a person started does it in a step.
+            if cancellations.find(run_id).told or not (is_approved or "issue" in state):
+                return
+            if state and state["dry_run"]:
+                return
+            step = next_step(None, checkpoints, run_id) if state else None
+            budget = RunBudget(calls, run_id)
+            token = installation_token(env, repo, permissions=EXPLAIN_PERMISSIONS)
+            repository = _repository(env, repo, token, check_lock)
+            left = what_is_left(repository, state, run_id, step)
+            text = cancelled_comment(run_id=run_id, calls=budget.calls, cost=budget.cost, left=left)
+            repository.comment(number, text)
+            cancellations.mark_told(run_id)
+        say(f"It was commented on issue #{number}.")
+    except AgentError as problem:
+        warn(f"the cancellation was not commented on the issue: {problem}. To try again, cancel it again")
+
+
+def _new_run_id(event: RequestEvent) -> str:
+    return new_run_id(_issue(event)[1])
 
 
 def _issue(event: RequestEvent) -> tuple[str, int]:
@@ -629,12 +750,19 @@ def _run_and_explain(
 ) -> None:
     try:
         run_graph(steps, checkpoints, run_id, state)
+        # It can arrive after the last check of the run.
+        steps.budget.check_cancelled()
         # A run that ended without an error and has a next step waits for a person.
         if next_step(steps, checkpoints, run_id):
             say(f"Waiting for your answer on the issue. After it: platform-agent continue {run_id}")
     except Refused as error:
         _record_error(steps, checkpoints, run_id, error)
         # The owner did not approve this issue, or took the approval back. Nothing is written there.
+        raise
+    except Cancelled as error:
+        _record_error(steps, checkpoints, run_id, error)
+        saved = saved_state(checkpoints, run_id)
+        _tell_cancelled(env, run_id, saved["repo"], saved["number"], None, is_approved=False)
         raise
     except TaskLost as error:
         _record_error(steps, checkpoints, run_id, error)

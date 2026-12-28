@@ -44,6 +44,10 @@ def topic():
     admin.delete_topics([name])[name].result(10)
 
 
+def run_id(event):
+    return f"1-{uuid.uuid4().hex[:8]}"
+
+
 def messages(topic, count):
     """Waits for `count` messages, and a moment more for one that should not be there."""
     consumer = Consumer({**CLIENT, "group.id": topic, "auto.offset.reset": "earliest"})
@@ -241,7 +245,7 @@ class OneRequest:
 @needs_postgres
 def test_kafka_has_the_requests_of_an_issue_in_order(requests, topic):
     source = OneRequest(5)
-    take_requests(source, requests, TaskQueue(KAFKA, topic).publish)
+    take_requests(source, requests, TaskQueue(KAFKA, topic).publish, run_id)
     found = messages(topic, 5)
     assert [json.loads(message.value())["request_id"] for message in found] == source.ids
     assert {message.key() for message in found} == {b"same"}
@@ -260,10 +264,10 @@ def test_a_stop_in_the_middle_never_loses_the_request(requests, topic):
         raise KeyboardInterrupt
 
     with pytest.raises(KeyboardInterrupt):
-        take_requests(source, requests, publish_and_stop)
+        take_requests(source, requests, publish_and_stop, run_id)
     with open_requests(DATABASE_URL) as after_a_restart:
         for _ in range(2):
-            take_requests(source, after_a_restart, TaskQueue(KAFKA, topic).publish)
+            take_requests(source, after_a_restart, TaskQueue(KAFKA, topic).publish, run_id)
         # A copy, which the worker recognizes by its id.
         found = [RequestEvent.from_json(message.value()) for message in messages(topic, 2)]
         assert len(found) == 2
@@ -275,7 +279,7 @@ def test_a_stop_in_the_middle_never_loses_the_request(requests, topic):
 
 @needs_postgres
 def test_two_processes_do_not_publish_the_same_request(requests):
-    take_requests(OneRequest(2), requests, lambda event: None)
+    take_requests(OneRequest(2), requests, lambda event: None, run_id)
     requests.publish_again()
     published = []
 

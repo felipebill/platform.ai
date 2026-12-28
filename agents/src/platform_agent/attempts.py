@@ -12,7 +12,7 @@ from typing import Literal
 
 import psycopg
 
-from .errors import AgentError, ServiceError
+from .errors import AgentError, Cancelled, ServiceError
 from .events import RequestEvent
 from .locks import Lock, Locks, TaskLost
 
@@ -51,6 +51,16 @@ IF NOT EXISTS (
     -- The end that the source already told to the person who asked.
     ALTER TABLE requests ADD COLUMN answered text NOT NULL DEFAULT '';
 END IF;
+IF NOT EXISTS (
+    SELECT FROM pg_constraint
+    WHERE conrelid = 'requests'::regclass AND conname = 'requests_state_check'
+        AND pg_get_constraintdef(oid) LIKE '%cancelled%'
+) THEN
+    ALTER TABLE requests DROP CONSTRAINT IF EXISTS requests_state_check;
+    ALTER TABLE requests ADD CONSTRAINT requests_state_check CHECK (
+        state IN ('waiting', 'running', 'finished', 'waiting for a person', 'failed', 'cancelled')
+    );
+END IF;
 END $$;
 """
 
@@ -78,12 +88,16 @@ WHERE request_id = %s AND attempt = %s AND state = 'running'
 """
 _NOT_ANSWERED = """
 SELECT event, state, run_id FROM requests
-WHERE state IN ('finished', 'failed') AND answered <> state AND event::jsonb ->> 'source' = %s
+WHERE state IN ('finished', 'failed', 'cancelled') AND answered <> state AND event::jsonb ->> 'source' = %s
 ORDER BY updated_at
 """
 _END = """
 UPDATE requests SET state = %s, reason = %s, updated_at = now()
 WHERE request_id = %s AND attempt = %s AND state = 'running'
+"""
+_CANCEL = """
+UPDATE requests SET state = 'cancelled', reason = 'cancelled by a person', updated_at = now()
+WHERE run_id = %s AND state IN ('waiting', 'running', 'waiting for a person')
 """
 # The attempts of before do not count for the limit again. The run is the same, so its cost does.
 _SEND_BACK = """
@@ -117,14 +131,18 @@ class Requests:
     def __init__(self, connection: psycopg.Connection) -> None:
         self.connection = connection
 
-    def add(self, event: RequestEvent) -> bool:
-        """Record a request that waits. Returns whether it is new, because a source can be read twice."""
+    def add(self, event: RequestEvent, run_id: str | None = None) -> bool:
+        """Record a request that waits. Returns whether it is new, because a source can be read twice.
+
+        With `run_id`, a person can cancel it before it starts.
+        """
         with _explained():
             query = """
-                INSERT INTO requests (request_id, task_key, event) VALUES (%s, %s, %s)
+                INSERT INTO requests (request_id, task_key, event, run_id) VALUES (%s, %s, %s, %s)
                 ON CONFLICT DO NOTHING
             """
-            added = self.connection.execute(query, (event.request_id, event.task_key, event.to_json()))
+            values = (event.request_id, event.task_key, event.to_json(), run_id)
+            added = self.connection.execute(query, values)
             return added.rowcount == 1
 
     def publish_next(self, publish: Callable[[RequestEvent], None]) -> RequestEvent | None:
@@ -181,6 +199,22 @@ class Requests:
             if self.connection.execute(_SEND_BACK, (run_id,)).rowcount == 0:
                 raise AgentError(f"there is no failed task with the run {run_id}")
 
+    def find(self, run_id: str) -> RequestEvent | None:
+        """The request of a run. A run that a person started has none."""
+        with _explained():
+            query = "SELECT event FROM requests WHERE run_id = %s"
+            found = self.connection.execute(query, (run_id,)).fetchone()
+        return RequestEvent.from_json(found[0]) if found else None
+
+    def cancel(self, run_id: str) -> str | None:
+        """Nothing runs it after this. If it already ended, returns how, and changes nothing."""
+        with _explained():
+            if self.connection.execute(_CANCEL, (run_id,)).rowcount:
+                return None
+            query = "SELECT state FROM requests WHERE run_id = %s"
+            found = self.connection.execute(query, (run_id,)).fetchone()
+        return found[0] if found else None
+
     def state(self, request_id: str) -> tuple[str, int]:
         """The state, and the number of the last attempt."""
         with _explained():
@@ -193,7 +227,7 @@ class Requests:
     def start(self, request_id: str, task_key: str, new_run_id: str) -> Attempt | None:
         """Start a new attempt, which ends the ones before it. Nothing when the request already ended.
 
-        Only the first attempt uses `new_run_id`.
+        Only the first attempt uses `new_run_id`, and only if the request has no run yet.
         """
         with _explained(), self.connection.transaction():
             # Two workers without the lock could stop each other at the same time.
@@ -209,15 +243,16 @@ class Requests:
 
     def check(self, attempt: Attempt) -> None:
         """Before each write."""
-        if self.state(attempt.request_id) != ("running", attempt.number):
-            raise _lost(attempt)
+        state, number = self.state(attempt.request_id)
+        if (state, number) != ("running", attempt.number):
+            raise _lost(attempt, state)
 
     def end(self, attempt: Attempt, state: End, reason: str = "") -> None:
         """Only the current attempt can say how the request ended."""
         with _explained():
             ended = self.connection.execute(_END, (state, reason, attempt.request_id, attempt.number))
         if ended.rowcount == 0:
-            raise _lost(attempt)
+            raise _lost(attempt, self.state(attempt.request_id)[0])
 
     def give_back(self, attempt: Attempt) -> None:
         """This worker stops, and the request waits for another one."""
@@ -268,7 +303,9 @@ def open_requests(database_url: str) -> Iterator[Requests]:
         yield Requests(connection)
 
 
-def _lost(attempt: Attempt) -> TaskLost:
+def _lost(attempt: Attempt, state: str) -> AgentError:
+    if state == "cancelled":
+        return Cancelled(f"the run {attempt.run_id} was cancelled")
     name = f"attempt {attempt.number} of {attempt.request_id}"
     return TaskLost(f"{name} is not the current one, so nothing else was written")
 

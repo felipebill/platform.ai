@@ -17,7 +17,7 @@ from confluent_kafka import Consumer, KafkaException, Message, TopicPartition
 from pydantic import ValidationError
 
 from .attempts import Claim, End
-from .errors import AgentError, Refused, RunLimitError, ServiceError, TemporaryError
+from .errors import AgentError, Cancelled, Refused, RunLimitError, ServiceError, TemporaryError
 from .events import RequestEvent
 from .guardrails import MAX_TASK_ATTEMPTS
 from .locks import TaskBusy, TaskLost
@@ -67,6 +67,10 @@ def _run_until_it_ends(
         except StopRequested:
             say("stopped. Another worker continues it")
             return False
+        except Cancelled as error:
+            say(str(error))
+            # The next claim gives nothing, and explains it on the issue.
+            continue
         except TaskBusy:
             # Its worker is alive, or stopped a moment ago and its lock did not end yet.
             if not is_waiting:
@@ -109,7 +113,7 @@ def _try(event: RequestEvent, claim: Claim, execute: Execute, give_up: GiveUp) -
     except StopRequested:
         claim.give_back()
         raise
-    except TaskLost:
+    except (TaskLost, Cancelled):
         raise
     except Refused as error:
         # The same rule would refuse it again.

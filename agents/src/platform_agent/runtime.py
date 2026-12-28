@@ -289,7 +289,7 @@ class _EachCall(AgentMiddleware):
         self.budget = budget
 
     def wrap_model_call(self, request, handler):
-        self.budget.check_time()
+        self.budget.check_can_go_on()
         try:
             return handler(request)
         except openai.OpenAIError as error:

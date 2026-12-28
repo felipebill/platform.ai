@@ -12,7 +12,7 @@ from .events import RequestEvent
 FINISHED_SHOWN = 10
 
 # The order in which a person wants to see them.
-_ORDER = ("running", "stopped", "waiting", "waiting for a person", "failed", "finished")
+_ORDER = ("running", "stopped", "waiting", "waiting for a person", "failed", "cancelled", "finished")
 
 _TASKS = """
 SELECT r.event, r.state, r.run_id, r.attempt, r.updated_at, coalesce(sum(c.cost), 0)

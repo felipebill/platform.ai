@@ -18,6 +18,8 @@ PERMISSIONS = {"contents": "write", "pull_requests": "write", "issues": "read"}
 READ_ISSUES_PERMISSIONS = {"issues": "read"}
 # For a token that can only explain on the issue why a run failed.
 COMMENT_PERMISSIONS = {"issues": "write"}
+# For a token that also says what a cancelled run left there.
+EXPLAIN_PERMISSIONS = {"issues": "write", "pull_requests": "read"}
 # For a source that also says where the pull request is.
 READ_PERMISSIONS = {"issues": "read", "pull_requests": "read"}
 

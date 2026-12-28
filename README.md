@@ -183,9 +183,10 @@ sequenceDiagram
 | [v0.5.0](https://github.com/felipebill/platform.ai/milestone/5) | Runs started by events, with Kafka, Redis and parallel workers | Human, with Claude Code, and the agent |
 | [v0.6.0](https://github.com/felipebill/platform.ai/milestone/10) | Runs under control: cancel, limit of time, a key for each agent and a record of the writes | Human, with Claude Code, and the agent |
 | [v0.7.0](https://github.com/felipebill/platform.ai/milestone/7) | A local page to follow the runs in the graph and approve steps | The agent, with human help |
-| [v0.8.0](https://github.com/felipebill/platform.ai/milestone/8) | Agents, results and queue in the UI | The agent, with human help |
-| [v0.9.0](https://github.com/felipebill/platform.ai/milestone/6) | RAG over the repository itself | The agent, with human help |
-| [v0.10.0](https://github.com/felipebill/platform.ai/milestone/9) | Experiments that compare agents, prompts and flows on the same tasks | The agent, with human help |
+| [v0.8.0](https://github.com/felipebill/platform.ai/milestone/8) | Agents, results, queue and writes in the UI, and a pause for everything | The agent, with human help |
+| [v0.9.0](https://github.com/felipebill/platform.ai/milestone/11) | Pipelines built in the UI, with supervisors, gates and approvals | Human, with Claude Code, and the agent |
+| [v0.10.0](https://github.com/felipebill/platform.ai/milestone/6) | RAG over the repository itself | The agent, with human help |
+| [v0.11.0](https://github.com/felipebill/platform.ai/milestone/9) | Experiments that compare agents, prompts and flows on the same tasks | The agent, with human help |
 
 ## Getting started
 

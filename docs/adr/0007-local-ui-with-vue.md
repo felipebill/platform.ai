@@ -78,7 +78,7 @@ We built the pages of v0.7.0 and v0.8.0 in Vue 3.5.47 with sample data, and a sm
 
 ## What stays out
 
-- **An editor of the pipeline, in v0.7.0.** Until now the order of the steps is code. A page to choose the agents, the supervisors, the gates and the approvals is wanted, and it first needs a decision about the pipeline as a file: which steps are fixed, how it is validated, and what happens to the runs that already started. That is another ADR, and nothing here prevents it.
+- **An editor of the pipeline, in v0.7.0.** Until now the order of the steps is code. A page to choose the agents, the supervisors, the gates and the approvals is wanted, and it first needs a decision about the pipeline as a file: which steps are fixed, how it is validated, and what happens to the runs that already started. That is the ADR of [#149](https://github.com/felipebill/platform.ai/issues/149), in v0.9.0.
 - **Keys, models and budgets.** They stay in the page of LiteLLM, and we link to it.
 - **The review of the final code and the merge.** They stay on GitHub.
 - **A chat with the agents.** The work starts from an issue.

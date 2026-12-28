@@ -5,6 +5,7 @@ from platform_agent import cli
 from platform_agent.github import task_key
 from platform_agent.locks import Lock
 from platform_agent.spending import open_model_calls
+from platform_agent.status import _ORDER
 from platform_agent.tokens import Tokens
 from test_checkpoints import DATABASE_URL
 from test_locks import REDIS_URL, client, event  # noqa: F401 - a fixture
@@ -59,14 +60,53 @@ def test_the_tasks_are_shown_by_state_with_their_cost(requests, client, status):
     assert "1 finished. Cost of all: US$ 0.3000" in output
 
 
-def test_only_the_last_finished_tasks_are_shown(requests, status):  # noqa: F811
-    for number in range(12):
+def test_only_tasks_in_the_requested_state_count(requests, status):  # noqa: F811
+    add(requests, 21, "waiting for a person")
+    add(requests, 22, "failed")
+    with open_model_calls(DATABASE_URL) as calls:
+        calls.connection.execute("DELETE FROM model_calls WHERE run_id IN ('21-a', '22-a')")
+        calls.add("21-a", "coder", "model", Tokens(10), 0.25)
+        calls.add("22-a", "coder", "model", Tokens(10), 0.05)
+    output = status("--state", "waiting for a person")
+    assert "github me/app 21 for" in output
+    assert "github me/app 22 for" not in output
+    assert output.splitlines()[-1] == "1 waiting for a person. Cost of all: US$ 0.2500"
+
+
+def test_no_tasks_match_the_requested_state(requests, status):  # noqa: F811
+    add(requests, 1)
+    assert status("--state", "failed") == "No tasks in the state failed.\n"
+
+
+def test_an_unknown_state_lists_the_choices(status, capsys):
+    with pytest.raises(SystemExit) as result:
+        status("--state", "unknown")
+    assert result.value.code == 2
+    error = capsys.readouterr().err
+    assert "invalid choice: 'unknown'" in error
+    assert ", ".join(map(repr, _ORDER)) in error
+
+
+@pytest.mark.parametrize("options", [(), ("--state", "finished")])
+def test_only_the_last_finished_tasks_are_shown(requests, status, options):  # noqa: F811
+    numbers = range(100, 112)
+    for number in numbers:
         add(requests, number, "finished")
-    output = status()
+    run_ids = [f"{number}-a" for number in numbers]
+    with open_model_calls(DATABASE_URL) as calls:
+        calls.connection.execute("DELETE FROM model_calls WHERE run_id = ANY(%s)", (run_ids,))
+        for run_id in run_ids:
+            calls.add(run_id, "coder", "model", Tokens(10), 0.25)
+    output = status(*options)
     assert output.count("github me/app") == 10
-    assert "12 finished." in output
     assert "Use --all" in output
-    assert status("--all").count("github me/app") == 12
+    if options:
+        assert output.splitlines()[-1] == "10 finished. Cost of all: US$ 2.5000"
+    else:
+        assert output.splitlines()[-2] == "12 finished. Cost of all: US$ 3.0000"
+    output = status(*options, "--all")
+    assert output.count("github me/app") == 12
+    assert output.splitlines()[-1] == "12 finished. Cost of all: US$ 3.0000"
 
 
 def test_nothing_ran_yet(requests, status):  # noqa: F811

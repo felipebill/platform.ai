@@ -47,9 +47,17 @@ def read_tasks(connection: psycopg.Connection, is_locked: Callable[[str], bool] 
     return sorted(tasks, key=lambda task: _ORDER.index(task.state))
 
 
-def describe_tasks(tasks: list[Task], name: Callable[[RequestEvent], str], *, show_all: bool = False) -> str:
+def describe_tasks(
+    tasks: list[Task],
+    name: Callable[[RequestEvent], str],
+    *,
+    show_all: bool = False,
+    state: str | None = None,
+) -> str:
+    if state is not None:
+        tasks = [task for task in tasks if task.state == state]
     if not tasks:
-        return "No tasks yet."
+        return "No tasks yet." if state is None else f"No tasks in the state {state}."
     lines = [f"{'STATE':<20}  {'RUN':<16}  {'TRIES':>5}  {'COST':>10}  {'SINCE':<16}  TASK"]
     finished = 0
     for task in tasks:
@@ -60,8 +68,15 @@ def describe_tasks(tasks: list[Task], name: Callable[[RequestEvent], str], *, sh
             f"{task.state:<20}  {task.run_id or '-':<16}  {task.attempts:>5}  {f'US$ {task.cost:.4f}':>10}  "
             f"{task.since.astimezone():%Y-%m-%d %H:%M}  {name(task.event)}"
         )
-    counts = [f"{count} {state}" for state in _ORDER if (count := sum(task.state == state for task in tasks))]
-    lines.append(f"\n{', '.join(counts)}. Cost of all: US$ {sum(task.cost for task in tasks):.4f}")
-    if finished > FINISHED_SHOWN and not show_all:
-        lines.append(f"Only the last {FINISHED_SHOWN} finished tasks are shown. Use --all to see the others.")
+    limited = finished > FINISHED_SHOWN and not show_all
+    if state is not None and limited:
+        tasks = tasks[:FINISHED_SHOWN]
+    counts = [f"{count} {kind}" for kind in _ORDER if (count := sum(task.state == kind for task in tasks))]
+    summary = f"{', '.join(counts)}. Cost of all: US$ {sum(task.cost for task in tasks):.4f}"
+    lines.append("")
+    if limited:
+        notice = f"Only the last {FINISHED_SHOWN} finished tasks are shown. Use --all to see the others."
+        lines.extend((summary, notice) if state is None else (notice, summary))
+    else:
+        lines.append(summary)
     return "\n".join(lines)

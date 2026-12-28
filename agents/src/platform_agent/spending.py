@@ -1,4 +1,4 @@
-"""What each run spent, with all its attempts.
+"""What each run spent, with all its attempts, and which version of each agent spent it.
 
 A step that fails saves nothing in the checkpoint, not even its cost (ADR 0004). So each
 call to the model is recorded here as soon as it is answered, and the time of each step when it ends.
@@ -6,10 +6,14 @@ call to the model is recorded here as soon as it is answered, and the time of ea
 
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, suppress
-from dataclasses import astuple
+from dataclasses import astuple, dataclass
+from datetime import datetime
+from importlib.metadata import version as version_of
 from time import monotonic
+from typing import Any
 
 import psycopg
+from psycopg.types.json import Jsonb
 
 from .errors import NoTimeError, RunLimitError, ServiceError
 from .guardrails import MAX_COST, MAX_MODEL_CALLS, MAX_RUN_COST, MAX_RUN_MODEL_CALLS, MAX_RUN_SECONDS
@@ -31,6 +35,12 @@ CREATE TABLE IF NOT EXISTS run_times (
     run_id text PRIMARY KEY,
     seconds double precision NOT NULL  -- how long its steps worked
 );
+CREATE TABLE IF NOT EXISTS agent_versions (
+    version text PRIMARY KEY,
+    agent text NOT NULL,
+    content jsonb NOT NULL,  -- the definition, with its prompt
+    first_used_at timestamptz NOT NULL DEFAULT now()
+);
 -- Only when they are missing, because a change waits for everybody who uses the table.
 DO $$ BEGIN
 IF NOT EXISTS (
@@ -45,8 +55,36 @@ IF NOT EXISTS (
         ADD COLUMN cached_tokens integer,  -- a part of the input
         ADD COLUMN reasoning_tokens integer;  -- a part of the output
 END IF;
+IF NOT EXISTS (
+    SELECT FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'model_calls'
+        AND column_name = 'agent_version'
+) THEN
+    -- Empty in the rows from before these columns.
+    ALTER TABLE model_calls ADD COLUMN agent_version text, ADD COLUMN platform_version text;
+END IF;
 END $$;
 """
+
+
+@dataclass(frozen=True)
+class AgentVersion:
+    agent: str
+    version: str
+    content: dict[str, Any]
+    first_used_at: datetime
+
+
+@dataclass(frozen=True)
+class AgentUse:
+    """The calls of one version of an agent in a run, to one model."""
+
+    agent: str
+    version: str | None
+    platform: str | None
+    model: str
+    calls: int
+    cost: float
 
 
 class ModelCalls:
@@ -55,14 +93,47 @@ class ModelCalls:
     def __init__(self, connection: psycopg.Connection) -> None:
         self.connection = connection
 
-    def add(self, run_id: str, agent: str, model: str, tokens: Tokens, cost: float | None) -> None:
+    def add(
+        self,
+        run_id: str,
+        agent: str,
+        model: str,
+        tokens: Tokens,
+        cost: float | None,
+        agent_version: str | None = None,
+    ) -> None:
         query = """
             INSERT INTO model_calls (run_id, agent, model, tokens, input_tokens, output_tokens,
-                cached_tokens, reasoning_tokens, cost)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                cached_tokens, reasoning_tokens, cost, agent_version, platform_version)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        """
+        values = (run_id, agent, model, *astuple(tokens), cost, agent_version, version_of("platform-agent"))
+        with _explained():
+            self.connection.execute(query, values)
+
+    def save_version(self, agent: str, version: str, content: dict[str, Any]) -> None:
+        """Keep the content once, because the files can change after the run."""
+        query = """
+            INSERT INTO agent_versions (version, agent, content) VALUES (%s, %s, %s) ON CONFLICT DO NOTHING
         """
         with _explained():
-            self.connection.execute(query, (run_id, agent, model, *astuple(tokens), cost))
+            self.connection.execute(query, (version, agent, Jsonb(content)))
+
+    def version(self, version: str) -> AgentVersion | None:
+        query = "SELECT agent, version, content, first_used_at FROM agent_versions WHERE version = %s"
+        with _explained():
+            found = self.connection.execute(query, (version,)).fetchone()
+        return AgentVersion(*found) if found else None
+
+    def uses(self, run_id: str) -> list[AgentUse]:
+        """Which versions worked in a run, in the order in which they started."""
+        query = """
+            SELECT agent, agent_version, platform_version, model, count(*), coalesce(sum(cost), 0)
+            FROM model_calls WHERE run_id = %s
+            GROUP BY agent, agent_version, platform_version, model ORDER BY min(id)
+        """
+        with _explained():
+            return [AgentUse(*row) for row in self.connection.execute(query, (run_id,)).fetchall()]
 
     def total(self, run_id: str) -> tuple[int, float]:
         """The number of calls, and their cost."""
@@ -158,10 +229,14 @@ class RunBudget:
         calls = sum(limits.get("max_model_calls", MAX_MODEL_CALLS) for limits in agents)
         return self.cost + cost <= MAX_RUN_COST and self.calls + calls <= MAX_RUN_MODEL_CALLS
 
-    def add(self, agent: str, model: str, tokens: Tokens, cost: float | None) -> None:
+    def add(self, agent: str, model: str, tokens: Tokens, cost: float | None, agent_version: str) -> None:
         self.calls += 1
         self.cost += cost or 0
-        self.model_calls.add(self.run_id, agent, model, tokens, cost)
+        self.model_calls.add(self.run_id, agent, model, tokens, cost, agent_version)
+
+    def save_version(self, agent: str, version: str, content: dict[str, Any]) -> None:
+        """Before the agent starts."""
+        self.model_calls.save_version(agent, version, content)
 
 
 @contextmanager

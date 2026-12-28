@@ -53,7 +53,7 @@ def test_a_problem_goes_back_to_the_coder(gateway):  # noqa: F811
     assert "**Problems of round 1:**\n\n- `README.md`: The command does not install" in body
     assert "**Answer of the coder:** Correct the command." in body
     assert body.count("| coder |") == body.count("| reviewer |") == 2
-    assert "| **Whole run** | | 6 | | US$ 0.0150 |" in body
+    assert "| **Whole run** | | | 6 | | US$ 0.0150 |" in body
     assert "A person has to review it." in body
 
 

@@ -358,6 +358,21 @@ platform-agent run --issue N --agent docs-writer
 
 Every run uses it, whichever agent writes the change. See [the review by another agent](#the-review-by-another-agent).
 
+### Versions
+
+A definition changes by pull request, so git has its history. Each version also has an identifier, calculated from all its fields and the text of its prompt, and each call to the model records it:
+
+```bash
+platform-agent versions                 # of the definitions in this checkout
+platform-agent versions 12-1f3a9c07     # that a run used
+platform-agent versions 4be1c07d92aa    # all that a version says
+```
+
+- **The pull request shows it** next to each agent, so you can tell which prompt wrote a change.
+- **The content of each version is kept** in the table `agent_versions`, also after the files change. The workers use the files of their image, so a change in a definition needs a new build.
+- **A run can have two versions of an agent**, when it continues after a change. Both are recorded, with their calls and cost.
+- **`unknown`** is a call from before the versions were recorded.
+
 ## Guardrails
 
 The rules are plain code in [`guardrails.py`](src/platform_agent/guardrails.py) that checks everything the model answers. The model gets up to 3 attempts to give a valid answer, and then the run stops. After the agent finishes, a separate step checks the final change again, so an agent cannot skip the rules.

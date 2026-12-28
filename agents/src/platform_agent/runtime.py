@@ -4,10 +4,12 @@ This is the only module that knows LangChain (ADR 0003). The rest of the code ca
 `run_agent`, so another library would only change this file.
 """
 
+import json
 import threading
 import warnings
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from hashlib import sha256
 from typing import TypeVar
 
 import openai
@@ -51,6 +53,24 @@ class Agent:
     description: str = ""
     limits: Mapping[str, int | float] = field(default_factory=dict, hash=False)
 
+    @property
+    def content(self) -> dict[str, object]:
+        """All that the definition says, with the text of the prompt."""
+        return {
+            "name": self.name,
+            "description": self.description,
+            "model": self.model,
+            "tools": list(self.tools),
+            "limits": dict(self.limits),
+            "prompt": self.prompt,
+        }
+
+    @property
+    def version(self) -> str:
+        """The same content always has the same one, wherever it was read."""
+        text = json.dumps(self.content, sort_keys=True)
+        return sha256(text.encode()).hexdigest()[:12]
+
 
 @dataclass(frozen=True)
 class Gateway:
@@ -75,6 +95,8 @@ class Usage:
     tokens: int = 0
     cost: float | None = 0.0
     agent: str = ""
+    # Empty in a run that started before the versions were recorded.
+    version: str = ""
 
     @property
     def cost_text(self) -> str:
@@ -117,7 +139,8 @@ def _run(
         raise AgentError("the model gave no valid answer in 0 attempts")
     if not max_output_tokens:
         raise AgentError("the run reached the limit of 0 output tokens per model call")
-    usage = Usage(agent.model, agent=agent.name)
+    usage = Usage(agent.model, agent=agent.name, version=agent.version)
+    budget.save_version(agent.name, agent.version, agent.content)
     graph = create_agent(
         ChatOpenAI(
             model=agent.model,
@@ -218,7 +241,7 @@ class _Limits(AgentMiddleware):
         known = cost is not None and self.usage.cost is not None
         self.usage.cost = self.usage.cost + cost if known else None
         self.usage.tokens += tokens.total
-        self.budget.add(self.usage.agent, self.usage.model, tokens, cost)
+        self.budget.add(self.usage.agent, self.usage.model, tokens, cost, self.usage.version)
 
 
 class _Conversation(AgentMiddleware):

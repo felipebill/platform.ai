@@ -15,6 +15,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langsmith.utils import get_env_var
 from platform_agent import cli, graph, runtime, tools
 from platform_agent.coder import Proposal, check_proposal, check_title
+from platform_agent.definitions import load_named_agent
 from platform_agent.errors import AgentError
 from platform_agent.formatting import PythonFormatter
 from platform_agent.guardrails import MAX_ATTEMPTS, MAX_MODEL_CALLS, MAX_TOOL_CALLS
@@ -63,6 +64,10 @@ class FakeModelCalls:
     def __init__(self):
         self.rows = []
         self.seconds = {}
+        self.versions = {}
+
+    def save_version(self, agent, version, content):
+        self.versions[version] = content
 
     def add_time(self, run_id, seconds):
         self.seconds[run_id] = self.time(run_id) + seconds
@@ -74,7 +79,7 @@ class FakeModelCalls:
         self.rows.append(row)
 
     def total(self, run_id):
-        costs = [cost or 0 for run, *_, cost in self.rows if run == run_id]
+        costs = [cost or 0 for run, *_, cost, _ in self.rows if run == run_id]
         return len(costs), sum(costs)
 
 
@@ -457,9 +462,10 @@ def test_opens_a_pull_request(gateway, capsys):
     assert pull["title"] == "docs: explain how to run"
     assert pull["labels"] == ["agent-authored"]
     assert pull["body"].startswith("Closes #12.\n\nAdd a section.")
-    assert "| coder | openai/real-model | 2 | 200 | US$ 0.0050 |" in pull["body"]
-    assert "| reviewer | openai/real-model | 1 | 100 | US$ 0.0025 |" in pull["body"]
-    assert "| **Whole run** | | 3 | | US$ 0.0075 |" in pull["body"]
+    coder, reviewer = (load_named_agent(cli.DEFINITIONS_DIR, name).version for name in ("coder", "reviewer"))
+    assert f"| coder | `{coder}` | openai/real-model | 2 | 200 | US$ 0.0050 |" in pull["body"]
+    assert f"| reviewer | `{reviewer}` | openai/real-model | 1 | 100 | US$ 0.0025 |" in pull["body"]
+    assert "| **Whole run** | | | 3 | | US$ 0.0075 |" in pull["body"]
     assert "Approved in round 1." in pull["body"]
     assert "Written by the platform.ai agent `coder`, run `12-" in pull["body"]
     assert "python src/app.py" in gateway.commits[gateway.branches[pull["branch"]]]["README.md"]

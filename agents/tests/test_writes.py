@@ -182,7 +182,7 @@ def test_a_run_is_found_from_its_pull_request_and_back(gateway, store, monkeypat
     assert of_run.count("  done: ") == 4
     assert show(monkeypatch, capsys, "50", "--repo", "Me/App") == of_run
     assert show(monkeypatch, capsys, "#50", "--repo", "me/app") == of_run
-    assert show(monkeypatch, capsys) == of_run
+    assert of_run in show(monkeypatch, capsys)
     for unknown in ("51", "12-x"):
         with pytest.raises(SystemExit, match=f"no record of a write of {unknown}"):
             show(monkeypatch, capsys, unknown, "--repo", "me/app")

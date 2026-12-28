@@ -189,11 +189,12 @@ def _describe_rounds(rounds: Sequence[Mapping[str, Any]]) -> str:
 
 
 def _describe_usages(usages: Sequence[Usage], budget: RunBudget) -> str:
-    rows = ["| Agent | Model | Calls | Tokens | Cost |", "|---|---|---|---|---|"]
+    rows = ["| Agent | Version | Model | Calls | Tokens | Cost |", "|---|---|---|---|---|---|"]
     rows += [
-        f"| {usage.agent} | {usage.model} | {usage.calls} | {usage.tokens:,} | {usage.cost_text} |"
+        f"| {usage.agent} | {f'`{usage.version}`' if usage.version else 'unknown'} | {usage.model} "
+        f"| {usage.calls} | {usage.tokens:,} | {usage.cost_text} |"
         for usage in usages
     ]
     # Also what failed and was tried again.
-    rows.append(f"| **Whole run** | | {budget.calls} | | US$ {budget.cost:.4f} |")
+    rows.append(f"| **Whole run** | | | {budget.calls} | | US$ {budget.cost:.4f} |")
     return "\n".join(rows)

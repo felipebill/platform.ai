@@ -69,7 +69,7 @@ It checks that the model answers, that the spend is recorded on the key, and tha
 
 ### Change from the single key
 
-Until v0.5.0, one key called `agent` did everything. To change:
+In v0.5.0 and before, one key called `agent` did everything. To change:
 
 1. Run `python scripts/create_key.py`.
 2. In `../agents`, run `docker compose up -d --build`, so that the workers use the new keys.

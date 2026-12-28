@@ -13,10 +13,11 @@ You write an issue, and an agent reads it and opens a pull request with the prop
 | [#39](https://github.com/felipebill/platform.ai/issues/39) | [#93](https://github.com/felipebill/platform.ai/pull/93) | The `reviewer` agent | 2 | US$ 0.1425 | Pointed out a line that was too long, and asked for higher limits |
 | [#64](https://github.com/felipebill/platform.ai/issues/64) | [#106](https://github.com/felipebill/platform.ai/pull/106) | Diagram of the graph, drawn from the code | 1 | US$ 0.1620 | Continued the run after a lost connection |
 | [#112](https://github.com/felipebill/platform.ai/issues/112) | [#113](https://github.com/felipebill/platform.ai/pull/113) | Tool and file in each line of the log | 1 | US$ 0.4778 | Approved the plan |
+| [#44](https://github.com/felipebill/platform.ai/issues/44) | [#118](https://github.com/felipebill/platform.ai/pull/118) | The common format of the requests | 1 | US$ 0.1926 | Approved the plan |
 | [#130](https://github.com/felipebill/platform.ai/issues/130) | [#132](https://github.com/felipebill/platform.ai/pull/132) | Event services shown as working in the README | 1 | US$ 0.0914 | None |
 | [#131](https://github.com/felipebill/platform.ai/issues/131) | [#133](https://github.com/felipebill/platform.ai/pull/133) | The option `--version` | 1 | US$ 0.1711 | None |
 
-Total: 11 deliveries, 16 runs and US$ 2.12.
+Total: 12 deliveries, 17 runs and US$ 2.31.
 
 ## The first delivery made by more than one agent
 

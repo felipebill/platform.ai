@@ -54,6 +54,7 @@ def build(steps: Steps | None, checkpoints: BaseCheckpointSaver | None = None) -
         if metadata is PERSON:
             action = _wait_for_person(action)
         if steps is not None:
+            action = _with_time(steps, action)
             if steps.before_step:
                 action = _after(steps.before_step, action)
             action = _with_name(name, action)
@@ -98,6 +99,16 @@ def _after(check: Callable[[], None], step: Callable[[RunState], RunState]) -> C
     def action(state: RunState) -> RunState:
         check()
         return step(state)
+
+    return action
+
+
+def _with_time(steps: Steps, step: Callable[[RunState], RunState]) -> Callable[[RunState], RunState]:
+    """Only the steps use the time of the run, so waiting between them is free."""
+
+    def action(state: RunState) -> RunState:
+        with steps.budget.working():
+            return step(state)
 
     return action
 

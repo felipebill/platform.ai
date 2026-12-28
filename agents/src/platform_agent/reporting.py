@@ -2,7 +2,7 @@
 
 import unicodedata
 
-from .errors import NoBudgetError, ServiceError, TemporaryError
+from .errors import NoBudgetError, RunLimitError, ServiceError, TemporaryError
 
 MAX_REASON = 500
 
@@ -14,8 +14,16 @@ def failure_comment(
     stopped = f"The run `{run_id}` stopped in the step `{step}`."
     command = f"To continue it: `platform-agent continue {run_id}`"
     if attempts:
-        stopped = f"The agent gave up on this issue after {attempts} attempts. {stopped}"
+        times = "1 attempt" if attempts == 1 else f"{attempts} attempts"
+        stopped = f"The agent gave up on this issue after {times}. {stopped}"
         command = f"To put it in the queue again: `platform-agent send-back {run_id}`"
+    if isinstance(error, RunLimitError):
+        # The id of a run starts with the number of its issue.
+        issue = run_id.partition("-")[0]
+        command = (
+            "It cannot continue, because the limit is for all its attempts. "
+            f"To start over, with a new limit: `platform-agent run --issue {issue}`"
+        )
     return (
         f"{stopped}\n\n"
         # In a block of code, a name does not notify anybody and a link is not a link.

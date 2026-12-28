@@ -185,7 +185,7 @@ This starts one source and two workers, with the settings of `agents/.env`. From
 
 - **The cost adds up.** Each run has its own [limit](#guardrails), and four can run at once. The budget of the virtual key limits all of them together.
 - **There is no plan to approve.** The label is the approval, and you review the pull request. For a plan first, use `run --plan` without the label.
-- **A run that fails is tried again**, up to 3 times, from the step where it stopped. All the attempts share the limit of the run. After the last one, the task [waits for you](#look-at-the-failed-tasks). A refusal is not tried again.
+- **A run that fails is tried again**, up to 3 times, from the step where it stopped. All the attempts share the limit of the run. After the last one, the task [waits for you](#look-at-the-failed-tasks). A refusal, or a run that reached its [limit](#guardrails), is not tried again.
 - **A worker that disappears is replaced.** Another one continues its runs after about a minute.
 - **When you stop a worker**, it ends the current step, for up to 2 minutes, and saves it. The next start continues from there, and this does not count as an attempt.
 - **An issue is never worked on twice at the same time**, because of the [lock](#keep-two-runs-away-from-the-same-issue).
@@ -333,9 +333,11 @@ The rules are plain code in [`guardrails.py`](src/platform_agent/guardrails.py) 
 | Size | 60 KB per file and 150 KB per run to write, 300 KB per run to read |
 | Calls | 20 to the model, with up to 32,000 output tokens each, and 40 to tools |
 | Cost | No new call to the model after US$ 1.00 each time an agent works |
-| Whole run | US$ 2.00 and 60 calls to the model, with all the attempts, also after `continue` |
+| Whole run | US$ 2.00, 60 calls to the model and 30 minutes of work, with all the attempts, also after `continue` |
 | Pull request text | No mentions of users, and no closing of other issues |
 | Content | Text only, without control characters that could hide a change |
+
+**The 30 minutes are of work.** They count only while a step runs, so waiting for your approval, for a worker or for the next attempt is free. The time is checked before each step and before each call to the model. A call that already started is not interrupted, so a run can pass the limit by about 5 minutes. After the limit nothing is published, even if the change is ready. After half of the time, problems found by the reviewer go to the pull request instead of to a new correction. A run that reached a limit cannot continue: use `run` to start over.
 
 The loop comes from LangChain, called only by [`runtime.py`](src/platform_agent/runtime.py). See [ADR 0003](../docs/adr/0003-agent-loop-and-definitions.md). LangSmith, which comes with it, is always turned off, because it would send code and prompts to another service.
 

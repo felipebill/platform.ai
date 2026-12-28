@@ -55,7 +55,7 @@ def test_a_long_text_is_cut_after_its_secrets_are_hidden(capsys):
 
 
 def test_the_passwords_of_the_settings_are_hidden(capsys):
-    env = {"LITELLM_API_KEY": "sk-short", "PLATFORM_DATABASE_URL": "postgresql://me:p%40ssword@host/db"}
+    env = {"LITELLM_KEY_CODER": "sk-short", "PLATFORM_DATABASE_URL": "postgresql://me:p%40ssword@host/db"}
     cli._configure_log(env, "worker")
     log.say("sk-short p%40ssword p@ssword")
     assert capsys.readouterr().out == "[hidden] [hidden] [hidden]\n"

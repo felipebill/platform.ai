@@ -36,17 +36,22 @@ You need Docker with Compose. Run the commands in this folder; on Windows, use G
 
 The admin UI is at <http://127.0.0.1:4000/ui>, with user `admin` and the master key as the password. The gateway is published on `127.0.0.1` only, so other machines cannot reach it.
 
-## Create a virtual key and test it
+## Create the virtual keys and test them
 
-Clients never use the OpenAI key. They get a virtual key that only reaches the `default` model alias and the GitHub tools, and stops working after US$ 5 of total spend. These two scripts need Python 3.10 or later and no packages.
+Clients never use the OpenAI key. Each agent has a virtual key of its own, and our code has another one. The gateway refuses everything else, even if our code has a mistake:
 
-1. Create the key. It is shown only once. Running the script again updates the permissions of the existing key:
+| Key | Setting in `agents/.env` | Models | GitHub tools |
+|---|---|---|---|
+| `agent-coder`, and one for each other agent | `LITELLM_KEY_CODER`, … | The one in its definition | The ones in its definition, which only read |
+| `platform` | `LITELLM_KEY_PLATFORM` | None | All, to read and publish |
+
+1. Copy `../agents/.env.example` to `../agents/.env`, and [install the package of the agents](../agents/README.md#set-up), because the script reads their definitions.
+
+2. Create the keys. They go directly to `../agents/.env` and are not shown:
 
    ```bash
    python scripts/create_key.py
    ```
-
-2. Copy `../agents/.env.example` to `../agents/.env` and paste the key there.
 
 3. Run the smoke test. It makes one real call to OpenAI, which costs a fraction of a cent:
 
@@ -54,7 +59,22 @@ Clients never use the OpenAI key. They get a virtual key that only reaches the `
    python scripts/smoke_test.py
    ```
 
-It checks that the model answers, that the spend is recorded on the key, and that an invalid key and a model outside the key's list are refused. The spend also appears in the admin UI, but it can take a minute.
+It checks that the model answers, that the spend is recorded on the key, and that an invalid key and a model outside the key's list are refused.
+
+**Run `create_key.py` again after a change in the definitions.** It creates the keys that are missing, updates the permissions of the others, and shows what each one spent. The admin UI shows the spend too, in **Virtual Keys**.
+
+- **The budget** is US$ 3 for each key, never reset. To change it: `--only coder --budget 10`.
+- **The limit of requests** is 120 per minute for each key, to the model and to the tools. Above it, the agents wait and try again.
+- **A key that was lost or shown to somebody** is changed with `--only coder --replace`, which revokes the old one.
+
+### Change from the single key
+
+Until v0.5.0, one key called `agent` did everything. To change:
+
+1. Run `python scripts/create_key.py`.
+2. In `../agents`, run `docker compose up -d --build`, so that the workers use the new keys.
+3. Check them with `python scripts/mcp_test.py`.
+4. Delete the old key with `python scripts/create_key.py --revoke agent`, and the line `LITELLM_API_KEY` from `../agents/.env`.
 
 To change the model behind `default`, edit `config.yaml` and run `docker compose up -d --wait --force-recreate litellm`.
 
@@ -80,7 +100,7 @@ The opposite is not true: the user of LiteLLM is the administrator of this Postg
 
 ## GitHub tools
 
-The gateway connects to GitHub's [remote MCP server](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md) and holds no GitHub credential. Clients reach it at `http://127.0.0.1:4000/github/mcp` with two headers: their virtual key, and a short-lived token of the agent's GitHub App. See [ADR 0002](../docs/adr/0002-agent-identity-with-a-github-app.md) for why.
+The gateway connects to GitHub's [remote MCP server](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md) and holds no GitHub credential. Clients reach it at `http://127.0.0.1:4000/github/mcp` with two headers: a virtual key, and a short-lived token of the agent's GitHub App. See [ADR 0002](../docs/adr/0002-agent-identity-with-a-github-app.md) for why.
 
 | Tool | Use |
 |---|---|
@@ -105,7 +125,7 @@ First [set up the GitHub App and the Python environment](../agents/README.md). T
 python scripts/mcp_test.py
 ```
 
-It checks that only these tools are offered, that an issue can be read, and that other tools, invalid tokens and keys without permission are refused.
+It checks that the key of the platform is offered only these tools, that the key of each agent has only the ones of its definition and cannot write, that an issue can be read, and that other tools, invalid tokens and keys without permission are refused.
 
 To test the whole write path, open a test pull request:
 

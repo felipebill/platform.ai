@@ -56,7 +56,7 @@ class StepsWithoutAgent(Steps):
         super().__init__(
             repository,
             Agent("coder", "Prompt", ()),
-            Gateway("http://unused", "sk-virtual"),
+            Gateway("http://unused", {"coder": "sk-virtual"}),
             RunBudget(FakeModelCalls(), "12-test"),
             Recorder(FakeEvents(), "12-test", "me/app"),
             reviewer=Agent("reviewer", "Prompt", ()),

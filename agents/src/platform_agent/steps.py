@@ -89,14 +89,17 @@ class Steps:
         before_step: Callable[[], None] | None = None,
         on_start: Callable[[], None] | None = None,
         app_login: Callable[[], str] | None = None,
+        open_reader: Callable[[str], Repository] | None = None,
     ) -> None:
         """`comments` has a token that writes to issues, and only a run that asks for approval needs it.
 
         `before_step` raises an error when the run has to stop. The steps before it are already saved.
         `on_start` is called once the issue is known to be approved, and must not raise an error.
         `app_login` gives the author of the issues that a source copied from another service.
+        `open_reader` gives the repository for the tools of an agent, which can only read.
         """
         self.repository = repository
+        self.open_reader = open_reader
         self.agent = agent
         self.reviewer = reviewer
         self.planner = planner
@@ -136,7 +139,7 @@ class Steps:
         """An agent proposes what to change, before anybody pays for the change."""
         pull_request = _pull_request(state)
         self._read_from(pull_request)
-        tools = ReadTools(self.repository, _files(state), limits=self.planner.limits)
+        tools = ReadTools(self._reader(self.planner), _files(state), limits=self.planner.limits)
         plans = state.get("plans", [])
         answer, usage = run_agent(
             self.planner,
@@ -213,7 +216,7 @@ class Steps:
         pull_request = _pull_request(state)
         self._read_from(pull_request)
         changed = state.get("after", {})
-        tools = ReadTools(self.repository, _files(state), limits=self.agent.limits, changed=changed)
+        tools = ReadTools(self._reader(self.agent), _files(state), limits=self.agent.limits, changed=changed)
         is_correction = state.get("needs_correction", False)
         task = task_for(
             _issue(state),
@@ -289,7 +292,9 @@ class Steps:
     def review(self, state: RunState) -> RunState:
         """Another agent compares the change with the issue. A person still reviews the pull request."""
         self._read_from(_pull_request(state))
-        tools = ReadTools(self.repository, _files(state), limits=self.reviewer.limits, changed=state["after"])
+        tools = ReadTools(
+            self._reader(self.reviewer), _files(state), limits=self.reviewer.limits, changed=state["after"]
+        )
         proposal = state["proposal"]
         changes = diff(state["originals"], state["after"])
         rounds, usages = state["rounds"], state["usages"]
@@ -398,6 +403,14 @@ class Steps:
     def _read_from(self, pull_request: PullRequest | None) -> None:
         """Each step sets it, because an earlier step may have run in another process."""
         self.repository.commit = pull_request.commit if pull_request else None
+
+    def _reader(self, agent: Agent) -> Repository:
+        """What the model asks for goes with the key of its agent, at the same commit."""
+        if self.open_reader is None or not agent.tools:
+            return self.repository
+        reader = self.open_reader(agent.name)
+        reader.commit = self.repository.commit
+        return reader
 
     def _apply_guardrails(
         self, answer: Proposal, state: RunState, contents: dict[str, str], formatter: PythonFormatter

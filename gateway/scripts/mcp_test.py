@@ -6,11 +6,15 @@ The master key is only used to create, and then delete, a key without permission
 import argparse
 
 from _gateway import DEFAULT_BASE_URL, ROOT, call, load_env, require
-from platform_agent.github_app import GitHubAppError, installation_token
+from platform_agent.definitions import load_agent
+from platform_agent.errors import AgentError
+from platform_agent.github_app import installation_token
+from platform_agent.keys import find_key
 from platform_agent.mcp import McpClient, McpError
 
 AGENT_ENV = ROOT / "agents" / ".env"
 GATEWAY_ENV = ROOT / "gateway" / ".env"
+DEFINITIONS = ROOT / "agents" / "definitions"
 EXPECTED_TOOLS = {
     "issue_read",
     "list_issues",
@@ -43,7 +47,7 @@ def main() -> None:
     env = load_env(AGENT_ENV)
     base_url = env.get("LITELLM_BASE_URL", DEFAULT_BASE_URL)
 
-    key = require(env, "LITELLM_API_KEY", AGENT_ENV)
+    key = require(env, "LITELLM_KEY_PLATFORM", AGENT_ENV)
     token = installation_token(env, args.repo)
     print("[ok] the GitHub App issued a token")
     github = McpClient(base_url, "github", key, token)
@@ -70,6 +74,20 @@ def main() -> None:
     except McpError as error:
         check("an invalid GitHub token is refused", True, str(error)[:100])
 
+    for path in sorted(DEFINITIONS.glob("*.yaml")):
+        agent = load_agent(path)
+        with_its_key = McpClient(base_url, "github", find_key(env, agent.name), token)
+        offered = {name.removeprefix("github-") for name in with_its_key.list_tools()}
+        check(f"{agent.name} only has its tools", offered == set(agent.tools), ", ".join(sorted(offered)))
+        try:
+            # Issue 0 does not exist, so nothing happens even if this gets through.
+            arguments = {"owner": owner, "repo": repo, "issue_number": 0, "body": "test"}
+            with_its_key.call_tool("github-add_issue_comment", arguments)
+            check(f"{agent.name} cannot write", False, "the gateway accepted add_issue_comment")
+        except McpError as error:
+            # An error of GitHub would mean that the gateway let it pass.
+            check(f"{agent.name} cannot write", "not allowed" in str(error), str(error)[:100])
+
     master_key = require(load_env(GATEWAY_ENV), "LITELLM_MASTER_KEY", GATEWAY_ENV)
     status, created = call(base_url, "/key/generate", master_key, {"models": ["default"], "duration": "5m"})
     if status != 200:
@@ -89,5 +107,5 @@ def main() -> None:
 if __name__ == "__main__":
     try:
         main()
-    except (GitHubAppError, McpError) as error:
+    except AgentError as error:
         raise SystemExit(f"[FAILED] {error}") from error

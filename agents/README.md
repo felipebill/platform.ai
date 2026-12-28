@@ -4,7 +4,7 @@ An agent reads an issue and the repository and writes the change. Another agent 
 
 ## Set up
 
-Start the [gateway](../gateway/README.md) first and create the virtual key. On Windows, use Git Bash.
+Start the [gateway](../gateway/README.md) first. On Windows, use Git Bash.
 
 1. [Create a GitHub App](https://github.com/settings/apps/new) in your account:
 
@@ -26,7 +26,9 @@ Start the [gateway](../gateway/README.md) first and create the virtual key. On W
    pip install -e "agents[dev]"
    ```
 
-6. Check everything with the [GitHub tools tests](../gateway/README.md#github-tools).
+6. Create the [virtual keys](../gateway/README.md#create-the-virtual-keys-and-test-them), one for each agent.
+
+7. Check everything with the [GitHub tools tests](../gateway/README.md#github-tools).
 
 ## Run
 
@@ -183,7 +185,7 @@ This starts one source and two workers, with the settings of `agents/.env`. From
 | `PLATFORM_WORKERS` | 2 | How many workers start |
 | `PLATFORM_PARALLEL_RUNS` | 2 | How many runs each worker has at the same time, up to 4 |
 
-- **The cost adds up.** Each run has its own [limit](#guardrails), and four can run at once. The budget of the virtual key limits all of them together.
+- **The cost adds up.** Each run has its own [limit](#guardrails), and four can run at once. The budget of the virtual key of each agent limits all its runs together.
 - **There is no plan to approve.** The label is the approval, and you review the pull request. For a plan first, use `run --plan` without the label.
 - **A run that fails is tried again**, up to 3 times, from the step where it stopped. All the attempts share the limit of the run. After the last one, the task [waits for you](#look-at-the-failed-tasks). A refusal, or a run that reached its [limit](#guardrails), is not tried again.
 - **A worker that disappears is replaced.** Another one continues its runs after about a minute.
@@ -326,7 +328,7 @@ limits:
   max_model_calls: 10
 ```
 
-All six fields are required. `name` is shown in the pull request, `description` explains what the agent does, and `model` is an alias in the gateway. `prompt` names a non-empty UTF-8 Markdown file next to the YAML file. `tools` can contain only the read tools shown above. Unknown fields are refused.
+All six fields are required. `name` is shown in the pull request, `description` explains what the agent does, and `model` is an alias in the gateway. `prompt` names a non-empty UTF-8 Markdown file next to the YAML file. `tools` can contain only the read tools shown above. After adding an agent, or changing its name, model or tools, [create or update its key](../gateway/README.md#create-the-virtual-keys-and-test-them). Unknown fields are refused.
 
 The `limits` mapping can be empty (`limits: {}`). Each omitted limit keeps its default from [`guardrails.py`](src/platform_agent/guardrails.py). Values are non-negative integers except for `max_cost`, which can also be fractional. No value can exceed the corresponding guardrail default.
 
@@ -390,6 +392,8 @@ The rules are plain code in [`guardrails.py`](src/platform_agent/guardrails.py) 
 | Content | Text only, without control characters that could hide a change |
 
 **The 30 minutes are of work.** They count only while a step runs, so waiting for your approval, for a worker or for the next attempt is free. The time is checked before each step and before each call to the model. A call that already started is not interrupted, so a run can pass the limit by about 5 minutes. After the limit nothing is published, even if the change is ready. After half of the time, problems found by the reviewer go to the pull request instead of to a new correction. A run that reached a limit cannot continue: use `run` to start over.
+
+**The gateway has its own limits, outside this code.** Each agent uses a [virtual key](../gateway/README.md#create-the-virtual-keys-and-test-them) that reaches only its model and its tools, and a token of GitHub that can only read files. Publishing uses another key, which no agent has. Without its key, a run stops before the first call to a model.
 
 The loop comes from LangChain, called only by [`runtime.py`](src/platform_agent/runtime.py). See [ADR 0003](../docs/adr/0003-agent-loop-and-definitions.md). LangSmith, which comes with it, is always turned off, because it would send code and prompts to another service.
 

@@ -21,7 +21,7 @@ from platform_agent.writes import open_writes
 from test_run import PROPOSAL, gateway, read  # noqa: F401 - a fixture
 
 DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
-KEY = "sk-virtual"
+KEY = "sk-virtual-coder"
 TOKEN = "ghs_test"
 
 

@@ -9,3 +9,4 @@ Short records of decisions that are costly to reverse: the context, the choice a
 | [0003](0003-agent-loop-and-definitions.md) | Run agents with LangChain and define them in our own YAML | Accepted |
 | [0004](0004-orchestration-with-langgraph.md) | Orchestrate the agents with LangGraph | Accepted |
 | [0005](0005-events-with-kafka-redis-and-postgres.md) | Start the agents with events, using Kafka, Redis and Postgres | Accepted |
+| [0007](0007-local-ui-with-vue.md) | Build the local UI with Vue, on top of a small API | Accepted |

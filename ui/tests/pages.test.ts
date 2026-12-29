@@ -50,6 +50,7 @@ test('a run shows its issue, agent, state, cost, time and pull request', async (
   for (const text of ['Add a health check', '#12', 'coder', 'Finished', 'US$ 0.3978', '2 min 53 s', 'PR 145'])
     expect(run.text()).toContain(text)
   expect(run.findAll('a').map((link) => link.attributes('href'))).toEqual([
+    '/runs/12-1f3a9c07',
     'https://github.com/someone/project/issues/12',
     'https://github.com/someone/project/pull/145',
   ])

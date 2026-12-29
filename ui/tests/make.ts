@@ -1,4 +1,4 @@
-import type { Run, RunList } from '../src/api'
+import type { Graph, Run, RunList, Step } from '../src/api'
 
 export const makeRun = (changes: Partial<Run> = {}): Run => ({
   id: '12-1f3a9c07',
@@ -24,4 +24,44 @@ export function makeList(...runs: Partial<Run>[]): RunList {
   const counts: Record<string, number> = {}
   for (const { state } of made) counts[state] = (counts[state] ?? 0) + 1
   return { runs: made, counts }
+}
+
+export const makeStep = (step: string, state: Step['state'] = 'done'): Step => ({
+  step,
+  state,
+  attempts: 1,
+  seconds: 1,
+  error: '',
+  started_at: new Date().toISOString(),
+  ended_at: null,
+  agent: null,
+  version: null,
+  calls: 0,
+  tokens: 0,
+  input_tokens: null,
+  output_tokens: null,
+  cached_tokens: null,
+  cost: 0,
+})
+
+/** Smaller than the real one, and with each type of arrow. */
+export const GRAPH: Graph = {
+  steps: [
+    { name: 'read', kind: 'code' },
+    { name: 'approve', kind: 'person' },
+    { name: 'code', kind: 'model' },
+    { name: 'check', kind: 'code' },
+    { name: 'publish', kind: 'code' },
+  ],
+  edges: [
+    { source: null, target: 'read', label: '' },
+    { source: 'read', target: 'approve', label: 'plan first' },
+    { source: 'read', target: 'code', label: 'no plan' },
+    { source: 'approve', target: 'code', label: 'approved' },
+    { source: 'code', target: 'check', label: '' },
+    { source: 'check', target: 'code', label: 'problems' },
+    { source: 'check', target: null, label: 'dry run' },
+    { source: 'check', target: 'publish', label: 'ready' },
+    { source: 'publish', target: null, label: '' },
+  ],
 }

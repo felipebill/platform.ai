@@ -278,6 +278,7 @@ Only one of the two can use the port. For the second one, choose another port wi
 
 - **What needs you** is a plan that waits for your answer, or a run that failed or stopped in the last 7 days. A failure leaves this place when the same issue has a newer run.
 - **The list updates by itself**, every 2 seconds while a run is going and every 10 seconds otherwise. A page in a hidden tab asks nothing.
+- **Click on a run** to see its path in the graph: where it is now, the steps that ended or failed, and how many times each one ran. The graph comes from the program, so a new step appears by itself.
 - **A filter stays in the address**, such as <http://127.0.0.1:4100/?state=failed>, so you can keep it as a bookmark.
 
 ### Read the runs from the local API

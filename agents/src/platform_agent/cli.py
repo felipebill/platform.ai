@@ -126,6 +126,12 @@ def main() -> None:
         "of", nargs="?", metavar="RUN|PULL_REQUEST", help="id of a run or number of a pull request"
     )
     writes_parser.add_argument("--repo", default=DEFAULT_REPO, help="default: %(default)s")
+    writes_parser.add_argument(
+        "--last",
+        type=_write_count,
+        metavar="N",
+        help=f"show the last N writes (default: {WRITES_SHOWN})",
+    )
     versions_parser = commands.add_parser("versions", help="show the versions of the agents")
     versions_parser.add_argument(
         "of", nargs="?", metavar="RUN|VERSION", help="what a run used, or the content of a version"
@@ -140,6 +146,8 @@ def main() -> None:
     )
     commands.add_parser("graph", help="print the workflow as Mermaid")
     args = parser.parse_args()
+    if args.command == "writes" and args.last is not None and args.of is not None:
+        writes_parser.error("--last cannot be used with a run ID or pull request number")
 
     try:
         if args.command == "graph":
@@ -175,7 +183,7 @@ def main() -> None:
         elif args.command == "log":
             print_conversation(env, args.run, short=args.short)
         elif args.command == "writes":
-            print_writes(env, args.repo, args.of)
+            print_writes(env, args.repo, args.of, last=args.last)
         elif args.command == "versions":
             print_versions(env, args.of)
         elif args.command == "ui":
@@ -761,10 +769,25 @@ def print_conversation(env: dict[str, str | None], run_id: str, *, short: bool =
         print(_describe_tokens(calls))
 
 
-def print_writes(env: dict[str, str | None], repo: str, of: str | None) -> None:
+def _write_count(value: str) -> int:
+    if not value.isdecimal():
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    # PostgreSQL's largest LIMIT is enough to show the entire write history.
+    max_limit = 2**63 - 1
+    count = 0
+    for digit in value:
+        count = count * 10 + int(digit)
+        if count >= max_limit:
+            return max_limit
+    if count == 0:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return count
+
+
+def print_writes(env: dict[str, str | None], repo: str, of: str | None, *, last: int | None = None) -> None:
     with open_writes(_database_url(env)) as store:
         if of is None:
-            writes = store.last(WRITES_SHOWN)
+            writes = store.last(WRITES_SHOWN if last is None else last)
         elif of.removeprefix("#").isdecimal():
             # The id of a run always has more than its number.
             writes = store.of_pull_request(repo, int(of.removeprefix("#")))

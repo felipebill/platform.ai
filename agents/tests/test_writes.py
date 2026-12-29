@@ -188,6 +188,43 @@ def test_a_run_is_found_from_its_pull_request_and_back(gateway, store, monkeypat
             show(monkeypatch, capsys, unknown, "--repo", "me/app")
 
 
+def test_recent_writes_show_the_newest_requested_count(store, monkeypatch, capsys):  # noqa: F811
+    record = WriteRecorder(lambda: open_writes(DATABASE_URL), "me/app", run_id="12-a")
+    for number in range(1, 26):
+        entry = record.start(Write("text of the pull request", f"change-{number}", pull_request=50))
+        record.done(entry, f"write-{number}")
+
+    all_writes = show(monkeypatch, capsys, "12-a").splitlines()
+    assert all_writes[1::2] == [f"  done: write-{number}" for number in range(1, 26)]
+    assert show(monkeypatch, capsys, "50", "--repo", "me/app").splitlines() == all_writes
+    assert show(monkeypatch, capsys).splitlines() == all_writes[-40:]
+    for count in (1, 3, 23):
+        assert show(monkeypatch, capsys, "--last", str(count)).splitlines() == all_writes[-2 * count :]
+    for count in (str(2**63), "9" * 5000):
+        assert show(monkeypatch, capsys, "--last", count).splitlines() == all_writes
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ("--last",),
+        ("--last", "abc"),
+        ("--last", "1.5"),
+        ("--last", "0"),
+        ("--last", "-1"),
+        ("12-a", "--last", "3"),
+        ("--last", "3", "#50"),
+    ],
+)
+def test_invalid_last_is_a_command_line_error(monkeypatch, capsys, arguments):
+    monkeypatch.setattr(cli, "_database_url", lambda _: pytest.fail("should not need a database"))
+    with pytest.raises(SystemExit) as result:
+        show(monkeypatch, capsys, *arguments)
+    assert result.value.code == 2
+    error = capsys.readouterr().err.splitlines()[-1]
+    assert "error:" in error and "--last" in error
+
+
 def test_the_table_keeps_each_end(store, monkeypatch, capsys):  # noqa: F811
     record = WriteRecorder(lambda: open_writes(DATABASE_URL), "Me/App", run_id="1-a", secrets=["hush"])
     with context(step="publish"):

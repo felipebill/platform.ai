@@ -255,6 +255,8 @@ platform-agent writes 15            # by all the runs of a pull request
 platform-agent writes               # the last 20
 ```
 
+Use `--last N` to show the last N writes instead of 20 when no run ID or pull request number is given.
+
 ```text
 2026-12-27 10:04:11  pull request agent/issue-12-1f3a9c07 (12-1f3a9c07, publish, coder)
   done: https://github.com/me/app/pull/15

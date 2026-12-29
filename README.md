@@ -214,7 +214,7 @@ The last delivery took 3 minutes from its plan to the pull request, with an appr
 
 ## Follow the runs in the browser
 
-The pages open in <http://127.0.0.1:4100>, only on your computer. [`agents/README.md`](agents/README.md#see-the-runs-in-the-browser) explains how to start them. The images here use sample data.
+The pages open in <http://127.0.0.1:4100>, only on your computer. [`agents/README.md`](agents/README.md#see-the-runs-in-the-browser) explains how to start them. All the images of this README use sample data.
 
 What needs you comes first, such as a plan that waits or a run that failed:
 

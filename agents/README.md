@@ -322,12 +322,13 @@ After 3 attempts, the agent gives up on a task, so that it does not spend more o
 
 ```bash
 platform-agent failed
+platform-agent failed --last 10
 platform-agent send-back 12-1f3a9c07
 ```
 
 [The page of the run](#see-the-runs-in-the-browser) has a button for the same.
 
-The first command shows the run, the issue and the reason of each one. The second one puts a task in the queue again, with 3 new attempts.
+`platform-agent failed` shows the run, the issue and the reason of each failed task. Add `--last 10` to show only the newest ten failures, with the newest at the end. `platform-agent send-back` puts a task in the queue again, with 3 new attempts.
 
 - **Correct the cause first.** The same run continues from the step where it stopped, so the same problem would stop it again.
 - **The limit of the cost is still the same.** It counts all the attempts, also the ones before you sent the task back. For a run that reached its limit, or whose issue changed, use `run` to start over.

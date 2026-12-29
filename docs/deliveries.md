@@ -17,8 +17,9 @@ You write an issue, and an agent reads it and opens a pull request with the prop
 | [#130](https://github.com/felipebill/platform.ai/issues/130) | [#132](https://github.com/felipebill/platform.ai/pull/132) | Event services shown as working in the README | 1 | US$ 0.0914 | None |
 | [#131](https://github.com/felipebill/platform.ai/issues/131) | [#133](https://github.com/felipebill/platform.ai/pull/133) | The option `--version` | 1 | US$ 0.1711 | None |
 | [#143](https://github.com/felipebill/platform.ai/issues/143) | [#145](https://github.com/felipebill/platform.ai/pull/145) | The option `status --state` | 1 | US$ 0.3978 | None |
+| [#144](https://github.com/felipebill/platform.ai/issues/144) | [#187](https://github.com/felipebill/platform.ai/pull/187) | The option `writes --last` | 2 | US$ 0.6330 | Cancelled the first run, and approved the plan |
 
-Total: 13 deliveries, 18 runs and US$ 2.71.
+Total: 14 deliveries, 20 runs and US$ 3.34.
 
 ## The first delivery made by more than one agent
 
@@ -67,6 +68,20 @@ For v0.6.0, two workers started two issues at the same time. A person cancelled 
 - Each agent had its own key, and the two keys spent US$ 0.5221 in the gateway, the same as the two runs.
 - That comparison found a mistake. The comment about the cancelled run said US$ 0.0738, because it was written before the last call ended. [#146](https://github.com/felipebill/platform.ai/pull/146) corrects it.
 - In #143, the reviewer found that the total included tasks that were not shown. The coder corrected it, with a test.
+
+## The first plan approved in the browser
+
+The issue that was cancelled for v0.6.0 was delivered in v0.7.0, by [#187](https://github.com/felipebill/platform.ai/pull/187). A person read its plan and approved it on the page Approvals, and the run went on by itself:
+
+| Step | Agent | Cost | Result |
+|---|---|---|---|
+| Plan | `planner` | US$ 0.0483 | Approved in the browser, about 40 seconds after it was ready |
+| Change | `coder` | US$ 0.1390 | 3 files |
+| Review 1 | `reviewer` | US$ 0.0954 | A very large number passed the check and failed in the database |
+| Correction | `coder` | US$ 0.1008 | Corrected, with a test |
+| Review 2 | `reviewer` | US$ 0.1253 | Approved |
+
+From the approval to the pull request, it took 2 min 24 s. The two reviews were 43% of the cost.
 
 ## What the agent still needs from a person
 

@@ -2,7 +2,9 @@
 
 POC of an AI agent platform whose end goal is to **build itself**: you write an issue, an agent implements it through the platform, and you review the pull request.
 
-> **Status:** early stage. Everything runs locally. Add a label to an issue or to a ticket of Jira, and the agents write and review the change and open a pull request.
+> **Status:** early stage. Everything runs locally. Add a label to an issue or to a ticket of Jira, and the agents write and review the change and open a pull request. You follow it in the browser.
+
+![The page of a run: eleven steps in a line, with the plan approved by you, two rounds of code and review, and the details of the first review](docs/images/run.png)
 
 ## Architecture
 
@@ -186,7 +188,7 @@ sequenceDiagram
 | [v0.4.0](https://github.com/felipebill/platform.ai/milestone/4) | Agents that work together, with LangGraph and checkpoints | Human, with Claude Code, and the agent |
 | [v0.5.0](https://github.com/felipebill/platform.ai/milestone/5) | Runs started by events, with Kafka, Redis and parallel workers | Human, with Claude Code, and the agent |
 | [v0.6.0](https://github.com/felipebill/platform.ai/milestone/10) | Runs under control: cancel, limit of time, a key for each agent and a record of the writes | Human, with Claude Code, and the agent |
-| [v0.7.0](https://github.com/felipebill/platform.ai/milestone/7) | A local page to follow the steps of the runs and approve plans | The agent, with human help |
+| [v0.7.0](https://github.com/felipebill/platform.ai/milestone/7) | Local pages to follow the runs, read the conversations, approve plans and continue a run that stopped | Human, with Claude Code, and the agent |
 | [v0.8.0](https://github.com/felipebill/platform.ai/milestone/8) | Agents, results, queue and writes in the UI, and a pause for everything | The agent, with human help |
 | [v0.9.0](https://github.com/felipebill/platform.ai/milestone/11) | Pipelines built in the UI, with supervisors, gates and approvals | Human, with Claude Code, and the agent |
 | [v0.10.0](https://github.com/felipebill/platform.ai/milestone/6) | RAG over the repository itself | The agent, with human help |
@@ -208,7 +210,19 @@ Replace `N` with the issue number. The agent accepts only open issues written by
 
 To start an issue only by adding the label, without the terminal, [run the workers](agents/README.md#run-the-workers).
 
-The last delivery took 3 minutes, with one correction asked for by the reviewer, and cost US$ 0.40. You can [follow a run and cancel it](agents/README.md#cancel-a-run) at any moment. See [what the agents delivered](docs/deliveries.md).
+The last delivery took 3 minutes from its plan to the pull request, with an approval in the browser and one correction asked for by the reviewer, and cost US$ 0.51. You can [cancel a run](agents/README.md#cancel-a-run) at any moment. See [what the agents delivered](docs/deliveries.md).
+
+## Follow the runs in the browser
+
+The pages open in <http://127.0.0.1:4100>, only on your computer. [`agents/README.md`](agents/README.md#see-the-runs-in-the-browser) explains how to start them. The images here use sample data.
+
+What needs you comes first, such as a plan that waits or a run that failed:
+
+![The list of runs: two need you, and the others are running, finished or cancelled](docs/images/runs.png)
+
+You read the plan and answer it there, before the agent changes any code:
+
+![The page Approvals: a plan with the files that it will change, a message for the agent, and the buttons to approve or reject](docs/images/approvals.png)
 
 ## Repository layout
 

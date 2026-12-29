@@ -191,7 +191,7 @@ This starts one source and two workers, with the settings of `agents/.env`. From
 | `PLATFORM_PARALLEL_RUNS` | 2 | How many runs each worker has at the same time, up to 4 |
 
 - **The cost adds up.** Each run has its own [limit](#guardrails), and four can run at once. The budget of the virtual key of each agent limits all its runs together.
-- **There is no plan to approve.** The label is the approval, and you review the pull request. For a plan first, use `run --plan`, which needs the label too. Stop the workers before you add it, or they start the run without a plan.
+- **There is no plan to approve.** The label is the approval, and you review the pull request. For a plan first, use `run --plan`, which needs the label too. Run `docker compose stop source` before you add it, or the source starts another run without a plan. The workers can stay on. Start the source again when the issue is closed.
 - **A run that fails is tried again**, up to 3 times, from the step where it stopped. All the attempts share the limit of the run. After the last one, the task [waits for you](#look-at-the-failed-tasks). A refusal, or a run that reached its [limit](#guardrails), is not tried again.
 - **A worker that disappears is replaced.** Another one continues its runs after about a minute.
 - **When you stop a worker**, it ends the current step, for up to 2 minutes, and saves it. The next start continues from there, and this does not count as an attempt.

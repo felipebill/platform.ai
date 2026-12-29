@@ -129,8 +129,13 @@ def main() -> None:
         "of", nargs="?", metavar="RUN|VERSION", help="what a run used, or the content of a version"
     )
     commands.add_parser("clean", help="delete the conversations older than PLATFORM_CONVERSATION_DAYS")
-    ui_parser = commands.add_parser("ui", help="serve the runs to the pages, only on this computer")
+    ui_parser = commands.add_parser("ui", help="open the pages that show the runs, only on this computer")
     ui_parser.add_argument("--port", type=_port, default=api.PORT, help="default: %(default)s")
+    ui_parser.add_argument(
+        "--in-container",
+        action="store_true",
+        help="accept connections from outside the container, whose port must be only of this computer",
+    )
     commands.add_parser("graph", help="print the workflow as Mermaid")
     args = parser.parse_args()
 
@@ -172,7 +177,7 @@ def main() -> None:
         elif args.command == "versions":
             print_versions(env, args.of)
         elif args.command == "ui":
-            serve_ui(env, args.port)
+            serve_ui(env, args.port, in_container=args.in_container)
         elif args.command == "clean":
             clean(env)
         else:
@@ -798,8 +803,8 @@ def print_versions(env: dict[str, str | None], of: str | None) -> None:
         print(_printable(line))
 
 
-def serve_ui(env: dict[str, str | None], port: int) -> None:
-    """The API of the local pages (ADR 0007). It reads the records, and cannot change them."""
+def serve_ui(env: dict[str, str | None], port: int, *, in_container: bool = False) -> None:
+    """The local pages and their API (ADR 0007). They read the records, and cannot change them."""
     database_url = _database_url(env)
     redis_url = env.get("PLATFORM_REDIS_URL")
     # Creates the tables that are missing, because the connections of the API cannot.
@@ -823,10 +828,16 @@ def serve_ui(env: dict[str, str | None], port: int) -> None:
             return None
 
     secrets = _secrets(env)
+    has_pages = (api.PAGES / "index.html").is_file()
+    if not has_pages:
+        warn("the pages are not built, so only the API answers. agents/README.md says how to build them")
     app = api.create_app(
-        lambda: open_runs(database_url, find_held), lambda text: hide_secrets(text, secrets), port
+        lambda: open_runs(database_url, find_held),
+        lambda text: hide_secrets(text, secrets),
+        port,
+        api.PAGES if has_pages else None,
     )
-    api.serve(app, port)
+    api.serve(app, port, "0.0.0.0" if in_container else api.HOST)  # noqa: S104 - only when it is asked
 
 
 def _port(value: str) -> int:

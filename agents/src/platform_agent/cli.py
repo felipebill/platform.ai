@@ -813,6 +813,8 @@ def serve_ui(env: dict[str, str | None], port: int, *, in_container: bool = Fals
         open_model_calls(database_url),
         open_cancellations(database_url),
         open_writes(database_url),
+        open_conversations(database_url),
+        open_checkpoints(database_url),
     ):
         pass
 

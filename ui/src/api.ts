@@ -6,6 +6,7 @@ export type RunState = Run['state']
 export type RunList = components['schemas']['RunList']
 export type RunDetails = components['schemas']['RunDetails']
 export type Step = components['schemas']['Step']
+export type StepDetails = components['schemas']['StepDetails']
 export type Graph = components['schemas']['Graph']
 
 /** While something works, and while nothing does. */
@@ -25,7 +26,7 @@ async function read<T>(path: string): Promise<T> {
 /**
  * Asks again and again while the page is visible. After an error it keeps the last answer,
  * because what was true a moment ago is better than nothing. `pause` says how long to wait after
- * an answer, and without a time it is the last one.
+ * an answer. Without a time, it stops until somebody calls `ask`.
  */
 export function usePolling<T>(path: string, pause: (answer: T) => number | null) {
   const answer = shallowRef<T | null>(null)
@@ -34,8 +35,12 @@ export function usePolling<T>(path: string, pause: (answer: T) => number | null)
   let timer: ReturnType<typeof setTimeout> | undefined
   let isAsking = false
   let isOver = false
+  let isDone = false
+  // Somebody asked while an older answer was on its way.
+  let isLate = false
 
   async function ask() {
+    if (isAsking) isLate = true
     if (isAsking || isOver) return
     isAsking = true
     clearTimeout(timer)
@@ -49,15 +54,19 @@ export function usePolling<T>(path: string, pause: (answer: T) => number | null)
       problem.value = error instanceof TypeError ? 'nobody answers' : (error as Error).message
     }
     isAsking = false
+    if (isLate) {
+      isLate = false
+      return ask()
+    }
     const wait = answer.value ? pause(answer.value) : BUSY_MS
-    if (wait === null) isOver = true
+    isDone = wait === null
     if (wait === null || isOver || document.hidden) return
     timer = setTimeout(ask, wait)
   }
 
   function onVisibility() {
     if (document.hidden) clearTimeout(timer)
-    else void ask()
+    else if (!isDone) void ask()
   }
 
   document.addEventListener('visibilitychange', onVisibility)

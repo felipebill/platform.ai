@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue'
-import { RouterLink } from 'vue-router'
+import { computed, nextTick, useTemplateRef, watch } from 'vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { type Graph, type RunDetails, usePolling } from '../api'
 import ProblemNote from '../components/ProblemNote.vue'
 import RunGraph from '../components/RunGraph.vue'
+import StepPanel from '../components/StepPanel.vue'
 import StateTag from '../components/StateTag.vue'
 import { draw } from '../graph'
 import { duration, issueUrl, money, pauseFor, pullRequestUrl, STATES, when } from '../runs'
@@ -26,9 +27,34 @@ const news = computed(() => {
   return run.value ? `${STATES[run.value.state]}${current ? `, step ${current.name}` : ''}` : ''
 })
 
+const route = useRoute()
+const router = useRouter()
+const steps = computed(() => details.answer.value?.steps ?? [])
+/** From 1. Without a choice in the address, the page follows the last step. */
+const selected = computed(() => {
+  const chosen = Number(route.query.step)
+  return Number.isInteger(chosen) && chosen >= 1 && chosen <= steps.value.length ? chosen : steps.value.length
+})
+const selectedName = computed(() => steps.value[selected.value - 1]?.step)
+/** The numbers of all the times that the same step ran. */
+const visits = computed(() => steps.value.flatMap(({ step }, n) => (step === selectedName.value ? [n + 1] : [])))
+const kind = computed(() => graph.answer.value?.steps.find(({ name }) => name === selectedName.value)?.kind ?? '')
+
+const panel = useTemplateRef<HTMLElement>('panel')
+async function select(number: number, { isFromGraph = false } = {}) {
+  await router.replace({ query: number === steps.value.length ? {} : { step: number } })
+  await nextTick()
+  // On a phone the details are below the graph, out of the screen.
+  if (!isFromGraph || !matchMedia('(max-width: 999px)').matches) return
+  panel.value?.focus({ preventScroll: true })
+  panel.value?.scrollIntoView({ block: 'start' })
+}
+const selectName = (name: string) =>
+  select(steps.value.findLastIndex(({ step }) => step === name) + 1, { isFromGraph: true })
+
 function retry() {
   void details.ask()
-  void graph.ask()
+  if (!graph.answer.value) void graph.ask()
 }
 watch(run, (found) => {
   if (found?.title) document.title = `${found.title}, platform.ai`
@@ -58,11 +84,25 @@ watch(run, (found) => {
       <div><dt>Cost</dt><dd>{{ money(run.cost) }}</dd></div>
       <div><dt>Calls to the model</dt><dd>{{ run.calls }}</dd></div>
     </dl>
-    <section v-if="drawing" class="panel" aria-labelledby="steps">
-      <h2 id="steps">Steps</h2>
-      <p v-if="!details.answer.value?.steps.length && isOver" class="muted">This run is from before the steps were recorded.</p>
-      <p v-if="drawing.missing.length" class="muted">The graph changed after this run, which also had: {{ drawing.missing.join(', ') }}.</p>
-      <RunGraph :drawing="drawing" :is-over="isOver" />
-    </section>
+    <div v-if="drawing" class="split">
+      <section class="panel" aria-labelledby="steps">
+        <h2 id="steps">Steps</h2>
+        <p v-if="!details.answer.value?.steps.length && isOver" class="muted">This run is from before the steps were recorded.</p>
+        <p v-if="drawing.missing.length" class="muted">The graph changed after this run, which also had: {{ drawing.missing.join(', ') }}.</p>
+        <RunGraph :drawing="drawing" :is-over="isOver" :selected="selectedName" @select="selectName" />
+      </section>
+      <section v-if="steps.length" ref="panel" class="panel detail" tabindex="-1" aria-labelledby="step">
+        <StepPanel
+          :key="selected"
+          :run-id="id"
+          :number="selected"
+          :step="steps[selected - 1]!"
+          :kind="kind"
+          :visits="visits"
+          :is-over="isOver"
+          @select="select"
+        />
+      </section>
+    </div>
   </template>
 </template>

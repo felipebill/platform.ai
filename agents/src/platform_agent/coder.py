@@ -2,7 +2,7 @@
 
 import difflib
 import re
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from itertools import pairwise
 from pathlib import PurePosixPath
 from typing import Literal
@@ -173,10 +173,13 @@ def check_title(title: str) -> None:
 
 
 def diff(before: dict[str, str], after: dict[str, str]) -> str:
-    lines: list[str] = []
-    for path in after:
-        old = f"a/{path}" if path in before else "/dev/null"
-        lines += difflib.unified_diff(
-            before.get(path, "").splitlines(), after[path].splitlines(), old, f"b/{path}", lineterm=""
-        )
-    return "\n".join(lines)
+    return "\n".join(line for path in after for line in diff_file(path, before.get(path), after[path]))
+
+
+def diff_file(path: str, before: str | None, after: str | None) -> Iterator[str]:
+    """Nothing is a file that does not exist."""
+    old = "/dev/null" if before is None else f"a/{path}"
+    new = "/dev/null" if after is None else f"b/{path}"
+    return difflib.unified_diff(
+        (before or "").splitlines(), (after or "").splitlines(), old, new, lineterm=""
+    )

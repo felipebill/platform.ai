@@ -6,6 +6,7 @@ This is the only module that knows LangGraph (ADR 0004). What each step does is 
 import secrets
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 
 import psycopg
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -211,12 +212,33 @@ def open_checkpoints(database_url: str) -> Iterator[BaseCheckpointSaver]:
         with psycopg.connect(
             database_url, autocommit=True, prepare_threshold=0, row_factory=dict_row, connect_timeout=10
         ) as connection:
-            # Refuse to rebuild Python objects from the database. The state has only plain data.
-            checkpoints = PostgresSaver(connection, serde=JsonPlusSerializer(allowed_msgpack_modules=None))
+            checkpoints = _checkpoints(connection)
             checkpoints.setup()
             yield checkpoints
     except psycopg.Error as error:
         raise ServiceError(f"cannot save the run in the database: {error}") from error
+
+
+def _checkpoints(connection: psycopg.Connection) -> PostgresSaver:
+    # Refuse to rebuild Python objects from the database. The state has only plain data.
+    return PostgresSaver(connection, serde=JsonPlusSerializer(allowed_msgpack_modules=None))
+
+
+@dataclass(frozen=True)
+class Moment:
+    """The state between two steps."""
+
+    # Nothing when the run ended here.
+    next_step: str | None
+    state: RunState
+
+
+def read_moments(connection: psycopg.Connection, run_id: str) -> list[Moment]:
+    """All that was saved of a run, in order. It only reads, and the tables must exist."""
+    saved = build(None, _checkpoints(connection)).get_state_history(_config(run_id))
+    moments = [Moment(one.next[0] if one.next else None, one.values) for one in saved]
+    # The first one is from before LangGraph has the state.
+    return [moment for moment in reversed(moments) if moment.next_step != START]
 
 
 def new_run_id(number: int) -> str:

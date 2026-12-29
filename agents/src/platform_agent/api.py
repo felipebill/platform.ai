@@ -15,10 +15,11 @@ from typing import Annotated, Any, TypeVar
 import uvicorn
 from fastapi import FastAPI, HTTPException, Path, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from .details import StepDetails
 from .errors import AgentError, ServiceError
 from .graph import describe
 from .log import say, warn
@@ -29,6 +30,9 @@ PORT = 4100
 # Built from the folder `ui/` of the repository. In the image it is in the same place, from the root.
 PAGES = FilePath(__file__).resolve().parents[3] / "ui" / "dist"
 MAX_RUNS = 500
+MAX_STEPS = 10_000
+
+RunId = Annotated[str, Path(pattern=r"^[\w-]{1,64}$")]
 
 HEADERS = {
     "Cache-Control": "no-store",
@@ -43,7 +47,7 @@ HEADERS = {
 }
 
 
-Answer = TypeVar("Answer", bound=BaseModel)
+Answer = TypeVar("Answer")
 
 
 class GraphStep(BaseModel):
@@ -112,7 +116,7 @@ def create_app(
         return _clean(RunList(runs=shown, counts=counts), clean)
 
     @app.get("/api/runs/{run_id}")
-    def read_run(run_id: Annotated[str, Path(pattern=r"^[\w-]{1,64}$")]) -> RunDetails:
+    def read_run(run_id: RunId) -> RunDetails:
         """One run and its steps, while it works and after it ended."""
         with open_runs() as runs:
             found = runs.find(run_id)
@@ -120,6 +124,15 @@ def create_app(
             raise HTTPException(404, f"there is no run {run_id}")
         run, steps = found
         return _clean(RunDetails(run=run, steps=steps), clean)
+
+    @app.get("/api/runs/{run_id}/steps/{number}")
+    def read_step(run_id: RunId, number: Annotated[int, Path(ge=1, le=MAX_STEPS)]) -> StepDetails:
+        """What one step received and did. The first step of the run is number 1."""
+        with open_runs() as runs:
+            found = runs.details(run_id, number)
+        if found is None:
+            raise HTTPException(404, f"the run {run_id} has no step {number}")
+        return _clean(found, clean)
 
     if pages:
         _add_pages(app, pages.resolve())
@@ -202,7 +215,8 @@ def _clean(answer: Answer, clean: Callable[[str], str]) -> Answer:
             return [walk(item) for item in value]
         return value
 
-    return type(answer).model_validate(walk(answer.model_dump()))
+    kind = TypeAdapter(type(answer))
+    return kind.validate_python(walk(kind.dump_python(answer)))
 
 
 @contextmanager

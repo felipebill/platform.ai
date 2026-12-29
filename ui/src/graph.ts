@@ -3,6 +3,10 @@ import type { Graph, RunDetails, Step } from './api'
 export type StepStatus = Step['state'] | 'none'
 export type Side = 'left' | 'right'
 
+const KINDS: Record<string, string> = { model: 'Model', code: 'Our code', person: 'You' }
+/** Who does the work of a step. A new type has at least its own name. */
+export const kindName = (kind: string) => KINDS[kind] ?? kind
+
 export interface Box {
   name: string
   kind: string

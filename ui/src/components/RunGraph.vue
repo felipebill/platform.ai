@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { Around, Drawing, Side, StepStatus } from '../graph'
+import { type Around, type Drawing, kindName, type Side, type StepStatus } from '../graph'
 
-const props = defineProps<{ drawing: Drawing; isOver: boolean }>()
+const props = defineProps<{ drawing: Drawing; isOver: boolean; selected: string | undefined }>()
+defineEmits<{ select: [step: string] }>()
 
 // In pixels. The boxes take the width that the two sides leave, so only the sides have a fixed one.
 const BOX = 76
@@ -12,7 +13,6 @@ const LABEL = 62
 const END = 30
 const SIDES: Side[] = ['left', 'right']
 
-const KINDS: Record<string, string> = { model: 'Model', code: 'Our code', person: 'You' }
 const statusText = (status: StepStatus) =>
   status === 'none' ? (props.isOver ? 'did not run' : 'not yet') : status === 'waiting' ? 'waits for you' : status
 
@@ -66,10 +66,21 @@ const labelStyle = ({ from, to, side }: Around) => ({
     </template>
     <span v-for="arrow in drawing.straight" :key="arrow.from" class="straight" :class="{ on: arrow.wasTaken }" :style="{ top: `${top(arrow.from) + BOX}px`, height: `${GAP}px`, left: `${sideWidth('left')}px`, right: `${sideWidth('right')}px` }" aria-hidden="true"><span>{{ arrow.label }}</span></span>
     <ol>
-      <li v-for="box in drawing.boxes" :key="box.name" class="step" :data-kind="box.kind" :data-status="box.status" :aria-current="box.isCurrent ? 'step' : undefined" :style="{ height: `${BOX}px`, marginBottom: `${GAP}px` }">
-        <strong>{{ box.name }}<span v-if="box.times > 1" class="times"><span aria-hidden="true">×{{ box.times }}</span><span class="sr">, ran {{ box.times }} times</span></span></strong>
-        <span class="kind"><span class="sr">, </span>{{ KINDS[box.kind] ?? box.kind }}</span>
-        <span class="status"><span class="sr">, </span>{{ statusText(box.status) }}</span>
+      <li v-for="box in drawing.boxes" :key="box.name" :style="{ height: `${BOX}px`, marginBottom: `${GAP}px` }">
+        <!-- A step that did not run has nothing to open. -->
+        <component
+          :is="box.times ? 'button' : 'div'"
+          class="step"
+          :data-kind="box.kind"
+          :data-status="box.status"
+          :aria-current="box.isCurrent ? 'step' : undefined"
+          :aria-pressed="box.times ? selected === box.name : undefined"
+          @click="box.times && $emit('select', box.name)"
+        >
+          <strong>{{ box.name }}<span v-if="box.times > 1" class="times"><span aria-hidden="true">×{{ box.times }}</span><span class="sr">, ran {{ box.times }} times</span></span></strong>
+          <span class="kind"><span class="sr">, </span>{{ kindName(box.kind) }}</span>
+          <span class="status"><span class="sr">, </span>{{ statusText(box.status) }}</span>
+        </component>
       </li>
     </ol>
     <span class="end" :style="{ height: `${END}px` }" aria-hidden="true">End</span>

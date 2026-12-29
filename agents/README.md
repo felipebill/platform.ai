@@ -279,6 +279,7 @@ Only one of the two can use the port. For the second one, choose another port wi
 - **What needs you** is a plan that waits for your answer, or a run that failed or stopped in the last 7 days. A failure leaves this place when the same issue has a newer run.
 - **The list updates by itself**, every 2 seconds while a run is going and every 10 seconds otherwise. A page in a hidden tab asks nothing.
 - **Click on a run** to see its path in the graph: where it is now, the steps that ended or failed, and how many times each one ran. The graph comes from the program, so a new step appears by itself.
+- **Click on a step** to see what it received, its result, the files that the agent read, what it changed, and its attempts, tokens and cost. A correction shows only what is new in it. After `platform-agent clean`, the task and the files that it read are gone, and the rest stays.
 - **A filter stays in the address**, such as <http://127.0.0.1:4100/?state=failed>, so you can keep it as a bookmark.
 
 ### Read the runs from the local API
@@ -293,6 +294,7 @@ curl http://127.0.0.1:4100/api/runs
 |---|---|
 | `/api/runs` | The runs, with their state, cost and pull request. What needs you comes first. `?state=failed` shows only one state, and `?limit=20` a shorter list |
 | `/api/runs/12-1f3a9c07` | One run and its steps: state, start, end, attempts, tokens, cost and error |
+| `/api/runs/12-1f3a9c07/steps/2` | What the second step of the run received and did: texts, files read and changes. A step that ran again has another number |
 | `/api/graph` | The steps that a run can have, their type and where each one can go |
 
 - **It changes nothing.** Its connections to Postgres are read-only, so the database refuses any change.

@@ -41,9 +41,11 @@ flowchart LR
 
 The pages ask again every 2 seconds while a run is going, and stop when the tab is hidden. That is enough for one person, and it needs no open connection to recover.
 
-### The graph
+### The steps of a run
 
-We draw it with a component of our own: one column of real buttons, with the lines in SVG behind them. The steps are few, a column fits on a phone, and a keyboard and a screen reader work without extra code. The type of a step is shown by its shape, its text and its color.
+The page shows what ran, in order: one row of real buttons, where a step that ran twice appears twice, inside its round. A keyboard and a screen reader work without extra code, and on a phone the row scrolls. The type of a step is shown by its shape, its text and its color.
+
+The first version was the whole graph in a column, with every arrow. After using it, two things were not clear: the order in which the steps ran, and why some had a "×2". The graph with all its paths is in the [README](../../README.md#current-agent-graph).
 
 ### The button that approves
 
@@ -108,7 +110,7 @@ We built the pages of v0.7.0 and v0.8.0 in Vue 3.5.47 with sample data, and a sm
 ## When to revisit
 
 - Somebody else uses it, or it leaves this machine: it needs a login, HTTPS and a record of who did what.
-- A pipeline has branches that a column cannot show: a library for graphs.
+- A pipeline runs steps at the same time, which one row cannot show: a library for graphs.
 
 ## Consequences
 

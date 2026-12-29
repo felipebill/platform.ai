@@ -283,8 +283,8 @@ Only one of the two can use the port. For the second one, choose another port wi
 
 - **What needs you** is a plan that waits for your answer, or a run that failed or stopped in the last 7 days. A failure leaves this place when the same issue has a newer run.
 - **The list updates by itself**, every 2 seconds while a run is going and every 10 seconds otherwise. A page in a hidden tab asks nothing.
-- **Click on a run** to see its path in the graph: where it is now, the steps that ended or failed, and how many times each one ran. The graph comes from the program, so a new step appears by itself.
-- **Click on a step** to see what it received, its result, the files that the agent read, what it changed, and its attempts, tokens and cost. A correction shows only what is new in it. After `platform-agent clean`, the task and the files that it read are gone, and the rest stays.
+- **Click on a run** to see its steps in a line, in the order in which they ran, with the time and the state of each one. When a step sends the work back, such as a review that found problems, the next ones appear again as **Round 2**. The shape shows who does the step: the model, our code or you.
+- **Click on a step** to see what it received, its result, the files that the agent read, what it changed, and its attempts, tokens and cost. A correction shows only what is new in it. Each section closes with a click on its title, and stays that way in the other runs. After `platform-agent clean`, the task and the files that it read are gone, and the rest stays.
 - **Answer the plans in Approvals.** It has all the plans that wait, and the ones that you answered in the last 7 days. Only the first answer to a plan counts, also when you click twice or have two tabs open. See [approve a plan first](#approve-a-plan-first).
 - **A filter stays in the address**, such as <http://127.0.0.1:4100/?state=failed>, so you can keep it as a bookmark.
 

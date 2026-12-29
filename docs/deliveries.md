@@ -17,8 +17,10 @@ You write an issue, and an agent reads it and opens a pull request with the prop
 | [#130](https://github.com/felipebill/platform.ai/issues/130) | [#132](https://github.com/felipebill/platform.ai/pull/132) | Event services shown as working in the README | 1 | US$ 0.0914 | None |
 | [#131](https://github.com/felipebill/platform.ai/issues/131) | [#133](https://github.com/felipebill/platform.ai/pull/133) | The option `--version` | 1 | US$ 0.1711 | None |
 | [#143](https://github.com/felipebill/platform.ai/issues/143) | [#145](https://github.com/felipebill/platform.ai/pull/145) | The option `status --state` | 1 | US$ 0.3978 | None |
+| [#144](https://github.com/felipebill/platform.ai/issues/144) | [#187](https://github.com/felipebill/platform.ai/pull/187) | The option `writes --last` | 2 | US$ 0.6330 | Cancelled the first run, and approved the plan |
+| [#195](https://github.com/felipebill/platform.ai/issues/195) | [#198](https://github.com/felipebill/platform.ai/pull/198) | The option `failed --last` | 1 | US$ 0.3573 | Approved the plan, replaced the key of the provider and continued the run |
 
-Total: 13 deliveries, 18 runs and US$ 2.71.
+Total: 15 deliveries, 21 runs and US$ 3.70.
 
 ## The first delivery made by more than one agent
 
@@ -67,6 +69,35 @@ For v0.6.0, two workers started two issues at the same time. A person cancelled 
 - Each agent had its own key, and the two keys spent US$ 0.5221 in the gateway, the same as the two runs.
 - That comparison found a mistake. The comment about the cancelled run said US$ 0.0738, because it was written before the last call ended. [#146](https://github.com/felipebill/platform.ai/pull/146) corrects it.
 - In #143, the reviewer found that the total included tasks that were not shown. The coder corrected it, with a test.
+
+## The first plan approved in the browser
+
+The issue that was cancelled for v0.6.0 was delivered in v0.7.0, by [#187](https://github.com/felipebill/platform.ai/pull/187). A person read its plan and approved it on the page Approvals, and the run went on by itself:
+
+| Step | Agent | Cost | Result |
+|---|---|---|---|
+| Plan | `planner` | US$ 0.0483 | Approved in the browser, about 40 seconds after it was ready |
+| Change | `coder` | US$ 0.1390 | 3 files |
+| Review 1 | `reviewer` | US$ 0.0954 | A very large number passed the check and failed in the database |
+| Correction | `coder` | US$ 0.1008 | Corrected, with a test |
+| Review 2 | `reviewer` | US$ 0.1253 | Approved |
+
+From the approval to the pull request, it took 2 min 24 s. The two reviews were 43% of the cost.
+
+## The first run continued from the browser
+
+During the run of [#195](https://github.com/felipebill/platform.ai/issues/195), the key of OpenAI stopped working. The plan and the code were already saved, and the first review had started:
+
+| Moment | What happened |
+|---|---|
+| Attempts 1 to 3 | The provider refused the key in the step `review`. The worker gave up and commented on the issue |
+| About 4 minutes later | A person replaced the key and continued the run from its page, with 3 new attempts |
+| New attempt 1 | The gateway was still starting, so the worker waited 30 seconds |
+| New attempt 2 | The review approved the change, and [#198](https://github.com/felipebill/platform.ai/pull/198) was opened |
+
+- **The plan and the code did not run again.** Their 10 calls, for US$ 0.2138, were used as they were.
+- **Only the interrupted review started over.** Its 2 calls of before cost US$ 0.0189, 5% of the run.
+- From the click to the pull request, it took 1 min 30 s.
 
 ## What the agent still needs from a person
 

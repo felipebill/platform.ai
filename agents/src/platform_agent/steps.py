@@ -9,17 +9,21 @@ from collections.abc import Callable
 from dataclasses import asdict
 from typing import Any, TypedDict
 
+from .answers import Answer
 from .coder import Proposal, check_proposal, check_write_limits, diff, task_for
 from .conversation import AgentRecorder, Recorder
 from .errors import AgentError, Cancelled, NoTimeError, Refused, ServiceError
 from .formatting import SETTINGS_FILE, PythonFormatter
-from .github import Comment, File, Issue, PullRequest, Repository, comment_on, label_of
+from .github import Comment, File, Issue, IssueComment, PullRequest, Repository, comment_on, label_of
 from .guardrails import MAX_REVIEWS, check_contents, check_issue, check_text
 from .history import RunHistory
 from .locks import TaskLost
 from .log import say, warn
 from .planner import (
+    Decision,
     Plan,
+    answer_comment,
+    answer_mark,
     check_plan,
     describe_plan,
     find_decision,
@@ -92,6 +96,7 @@ class Steps:
         on_start: Callable[[], None] | None = None,
         app_login: Callable[[], str] | None = None,
         open_reader: Callable[[str], Repository] | None = None,
+        find_answer: Callable[[str], Answer | None] | None = None,
     ) -> None:
         """`comments` has a token that writes to issues, and only a run that asks for approval needs it.
 
@@ -99,9 +104,11 @@ class Steps:
         `on_start` is called once the issue is known to be approved, and must not raise an error.
         `app_login` gives the author of the issues that a source copied from another service.
         `open_reader` gives the repository for the tools of an agent, which can only read.
+        `find_answer` gives the answer to a plan that a person gave in the pages.
         """
         self.repository = repository
         self.open_reader = open_reader
+        self.find_answer = find_answer
         self.agent = agent
         self.reviewer = reviewer
         self.planner = planner
@@ -193,25 +200,47 @@ class Steps:
         return {"approved": False}
 
     def approve(self, state: RunState) -> RunState | None:
-        """Read the answer of the owner on the issue. Without one, the run has to wait."""
+        """Read the answer of the owner, in the pages or on the issue. Without one, the run has to wait."""
         # It can be days later. A change now would make the approval mean something else.
         self._check_issue_is_the_same(state)
         plan = state["plans"][-1]
         comments = self.repository.issue_comments(state["number"])
-        decision = find_decision(comments, plan["code"], self.repository.owner)
+        answer = self.find_answer(plan["code"]) if self.find_answer else None
+        if answer:
+            decision = Decision(answer.approved, answer.text, self._keep_on_issue(state, answer, comments))
+        else:
+            decision = find_decision(comments, plan["code"], self.repository.owner)
         if decision is None:
             return None
         say(f"The plan was {'approved' if decision.approved else 'rejected'}: {decision.url}")
-        answer = {"approved": decision.approved, "text": decision.text, "url": decision.url}
         self.recorder.add(
             "decision",
-            {"author": self.repository.owner, "plan": plan["code"], **answer},
+            {
+                "author": answer.by if answer else self.repository.owner,
+                "place": answer.place if answer else "GitHub",
+                "plan": plan["code"],
+                "approved": decision.approved,
+                "text": decision.text,
+                "url": decision.url,
+            },
             step="approve",
             # This step runs again if the process stops before the checkpoint.
             same_as=f"decision/{plan['code']}/{decision}",
         )
         plan = {**plan, "answer": decision.text, "url": decision.url}
         return {"plans": [*state["plans"][:-1], plan], "approved": decision.approved}
+
+    def _keep_on_issue(self, state: RunState, answer: Answer, comments: list[IssueComment]) -> str:
+        """GitHub has the whole history, also of an answer from the pages. Returns the link."""
+        if self.comments is None:
+            raise AgentError("this run cannot comment on the issue")
+        text = self.recorder.clean(answer_comment(answer.plan, approved=answer.approved, text=answer.text))
+        # This step can run again after the comment was written.
+        for comment in comments:
+            if comment.text.startswith(answer_mark(answer.plan)):
+                self.comments.confirm(comment_on(state["number"], text), comment.url)
+                return comment.url
+        return self.comments.comment(state["number"], text)
 
     def code(self, state: RunState) -> RunState:
         """An agent writes the change, or corrects it. It gets the guardrails, to fix its own answer."""

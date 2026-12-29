@@ -78,19 +78,24 @@ For a larger change, it is cheaper to correct the plan than the code:
 platform-agent run --issue 12 --plan
 ```
 
-The [`planner`](definitions/planner.yaml) reads the repository and comments a plan on the issue. Then the command ends, and nothing was written to a branch. Answer on the issue with one of the commands in that comment, where `1f3a9c07` is the code of the plan:
+The [`planner`](definitions/planner.yaml) reads the repository and comments a plan on the issue. Then the command ends, and nothing was written to a branch. There are two places to answer:
+
+- **In the browser**, on the page [Approvals](http://127.0.0.1:4100/approvals). The run goes to the queue and [a worker](#run-the-workers) continues it.
+- **On the issue**, with one of the commands in that comment, where `1f3a9c07` is the code of the plan. Then run `platform-agent continue RUN`:
 
 ```text
 /approve 1f3a9c07
 /reject 1f3a9c07 Keep the old command working too.
 ```
 
-After your answer, run `platform-agent continue RUN`. It can be days later.
+Your answer can come days later.
 
 - **An approval** starts the change. Text after the code reaches the agent as a note.
 - **A rejection** needs a reason, and makes a new plan with a new code.
 - **Only the owner of the repository counts.** Answers of other people are ignored, and so is an approval of an older plan.
 - **If the issue changes while the run waits**, the run stops, because you approved a plan for another text. Use `run` to start again.
+- **An answer in the browser is also commented on the issue**, when the run goes on, with your text and without your name. It counts before a command on the issue. The database keeps who answered, when and where.
+- **Without a worker**, `platform-agent continue RUN` also uses the answer of the browser.
 - **With `--dry-run`**, the plan is only shown in the terminal.
 
 The App needs the permission **Issues: Read and write**. Without it, the run stops before it pays for the plan.
@@ -280,11 +285,12 @@ Only one of the two can use the port. For the second one, choose another port wi
 - **The list updates by itself**, every 2 seconds while a run is going and every 10 seconds otherwise. A page in a hidden tab asks nothing.
 - **Click on a run** to see its path in the graph: where it is now, the steps that ended or failed, and how many times each one ran. The graph comes from the program, so a new step appears by itself.
 - **Click on a step** to see what it received, its result, the files that the agent read, what it changed, and its attempts, tokens and cost. A correction shows only what is new in it. After `platform-agent clean`, the task and the files that it read are gone, and the rest stays.
+- **Answer the plans in Approvals.** It has all the plans that wait, and the ones that you answered in the last 7 days. Only the first answer to a plan counts, also when you click twice or have two tabs open. See [approve a plan first](#approve-a-plan-first).
 - **A filter stays in the address**, such as <http://127.0.0.1:4100/?state=failed>, so you can keep it as a bookmark.
 
 ### Read the runs from the local API
 
-The pages read everything from an API, and you can use it too:
+The pages read everything from an API, and you can read it too:
 
 ```bash
 curl http://127.0.0.1:4100/api/runs
@@ -296,8 +302,9 @@ curl http://127.0.0.1:4100/api/runs
 | `/api/runs/12-1f3a9c07` | One run and its steps: state, start, end, attempts, tokens, cost and error |
 | `/api/runs/12-1f3a9c07/steps/2` | What the second step of the run received and did: texts, files read and changes. A step that ran again has another number |
 | `/api/graph` | The steps that a run can have, their type and where each one can go |
+| `/api/plans` | The plans that wait for your answer, and the ones answered in the last 7 days |
 
-- **It changes nothing.** Its connections to Postgres are read-only, so the database refuses any change.
+- **It only changes one thing**, the answer to a plan, and only for our own page. Another website, another port or a program without the headers of a browser gets a refusal. Everything else is read with read-only connections, so the database refuses any change.
 - **It listens only on this computer**, and refuses the requests of other websites. There is no login, because a program that runs as you can read `agents/.env` anyway.
 - **A step appears again** each time that the run comes back to it. Another attempt after an error is the same one, with a higher number in `attempts`.
 - **`stopped`** is a run whose process disappeared. Only Redis knows it, so without `PLATFORM_REDIS_URL` it appears as `running`. A dry run always does, because it takes no lock.

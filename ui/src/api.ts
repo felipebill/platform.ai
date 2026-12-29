@@ -7,6 +7,9 @@ export type RunList = components['schemas']['RunList']
 export type RunDetails = components['schemas']['RunDetails']
 export type Step = components['schemas']['Step']
 export type StepDetails = components['schemas']['StepDetails']
+export type Plan = components['schemas']['PlanToAnswer']
+export type Answer = components['schemas']['Answer']
+export type NewAnswer = components['schemas']['NewAnswer']
 export type Graph = components['schemas']['Graph']
 
 /** While something works, and while nothing does. */
@@ -14,8 +17,18 @@ export const BUSY_MS = 2_000
 export const CALM_MS = 10_000
 const TIMEOUT_MS = 10_000
 
-async function read<T>(path: string): Promise<T> {
-  const answer = await fetch(path, { signal: AbortSignal.timeout(TIMEOUT_MS) })
+/** The answer to a plan that counts, which can be an older one. */
+export const sendAnswer = (runId: string, answer: NewAnswer) =>
+  read<Answer>(`/api/runs/${encodeURIComponent(runId)}/answer`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(answer),
+    // The server waits for the queue before it answers.
+    signal: AbortSignal.timeout(3 * TIMEOUT_MS),
+  })
+
+async function read<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const answer = await fetch(path, { signal: AbortSignal.timeout(TIMEOUT_MS), ...options })
   if (!answer.ok) {
     const { detail } = await answer.json().catch(() => ({ detail: null }))
     throw new Error(typeof detail === 'string' ? detail : `the answer was ${answer.status}`)

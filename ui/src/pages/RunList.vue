@@ -4,7 +4,7 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { type Run, type RunList, type RunState, usePolling } from '../api'
 import ProblemNote from '../components/ProblemNote.vue'
 import RunRow from '../components/RunRow.vue'
-import { issueUrl, isState, needsYou, pauseFor, runPath, STATES } from '../runs'
+import { isState, needsYou, pauseFor, planPath, runPath, STATES } from '../runs'
 
 const MAX = 500
 const route = useRoute()
@@ -24,7 +24,7 @@ const shown = computed(() => runs.value.filter((run) => !filter.value || run.sta
 const choose = (state: RunState | null) => router.replace({ query: state ? { state } : {} })
 
 const ASK: Partial<Record<RunState, string>> = {
-  'waiting for a person': 'The plan waits for your answer on the issue',
+  'waiting for a person': 'The plan waits for your answer',
   stopped: 'Its process disappeared',
 }
 const reasonOf = (run: Run) => ASK[run.state] ?? `Failed${run.step ? ` in the step ${run.step}` : ''}`
@@ -39,8 +39,7 @@ const reasonOf = (run: Run) => ASK[run.state] ?? `Failed${run.step ? ` in the st
       <h2 id="needs" class="readout" aria-live="polite"><b>{{ urgent.length }}</b> <span>{{ urgent.length === 1 ? 'needs you' : 'need you' }}</span></h2>
       <ul v-if="urgent.length">
         <li v-for="run in urgent.slice(0, 5)" :key="run.id">
-          <a v-if="run.state === 'waiting for a person'" :href="issueUrl(run)" target="_blank" rel="noopener"><small>{{ reasonOf(run) }}</small><strong>{{ run.title || run.id }}</strong></a>
-          <RouterLink v-else :to="runPath(run)"><small>{{ reasonOf(run) }}</small><strong>{{ run.title || run.id }}</strong></RouterLink>
+          <RouterLink :to="run.state === 'waiting for a person' ? planPath(run) : runPath(run)"><small>{{ reasonOf(run) }}</small><strong>{{ run.title || run.id }}</strong></RouterLink>
         </li>
         <li v-if="urgent.length > 5"><p>And {{ urgent.length - 5 }} more in the list below.</p></li>
       </ul>

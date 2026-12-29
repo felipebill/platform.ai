@@ -38,3 +38,7 @@ class TemporaryError(ServiceError):
 
 def is_temporary(status: int) -> bool:
     return status in _TEMPORARY_STATUS
+
+
+class NotWaitingError(AgentError):
+    """The run does not ask about this plan, or does not ask any more."""

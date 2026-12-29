@@ -7,14 +7,16 @@ import http.client
 import json
 import threading
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 import psycopg
 import pytest
 import uvicorn
 from platform_agent import api, cli
+from platform_agent.answers import Answer
 from platform_agent.cancellations import open_cancellations
-from platform_agent.errors import AgentError, ServiceError
+from platform_agent.errors import AgentError, NotWaitingError, ServiceError
 from platform_agent.github import task_key
 from platform_agent.hiding import hide_secrets
 from platform_agent.history import open_history
@@ -28,6 +30,7 @@ from test_locks import event
 pytestmark = pytest.mark.skipif(not DATABASE_URL, reason="TEST_DATABASE_URL is not set")
 
 KEY = "sk-virtual-coder"
+PLAN = "1f3a9c07"
 TABLES = ("runs", "step_visits", "requests", "model_calls", "cancellations", "github_writes", "run_times")
 
 
@@ -43,11 +46,25 @@ class Server:
         # The tasks that somebody is working on. None when nobody knows.
         self.held = set()
         self.database_url = DATABASE_URL
+        # What the page sent, without the plans of a run.
+        self.answers = []
 
-    def ask(self, path, method="GET", **headers):
+    def save_answer(self, run_id, code, *, approved, text):
+        if code != PLAN:
+            raise NotWaitingError("there is a newer plan")
+        self.answers.append((run_id, approved, text))
+        return Answer(code, run_id, approved, text, "me", "here", datetime.now(UTC))
+
+    def send(self, body, path="/api/runs/12-a/answer", **headers):
+        """What the page does when the person presses the button."""
+        headers = {"Sec_Fetch_Site": "same-origin", "Content_Type": "application/json", **headers}
+        sent = {name: value for name, value in headers.items() if value is not None}
+        return self.ask(path, "POST", body if isinstance(body, str) else json.dumps(body), **sent)
+
+    def ask(self, path, method="GET", body=None, **headers):
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
         headers = {name.replace("_", "-"): value for name, value in headers.items()}
-        connection.request(method, path, headers=headers)
+        connection.request(method, path, body, headers=headers)
         answer = connection.getresponse()
         self.headers = answer.headers
         self.text = answer.read().decode()
@@ -117,6 +134,7 @@ def server(pages):
                 lambda text: hide_secrets(text, [KEY]),
                 found.port,
                 pages,
+                found.save_answer,
             )
             running = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
             thread = threading.Thread(target=running.run, args=([listener],))
@@ -336,8 +354,9 @@ def test_our_own_address_is_accepted(server, headers):
 @pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
 def test_no_method_changes_a_run(server, method):
     run_id = server.add(12)
-    for path in ("/api/runs", f"/api/runs/{run_id}", "/api/graph"):
-        assert server.ask(path, method) == 405
+    headers = {"Sec_Fetch_Site": "same-origin", "Content_Type": "application/json"}
+    for path in ("/api/runs", f"/api/runs/{run_id}", "/api/graph", "/api/plans"):
+        assert server.ask(path, method, "{}", **headers) == 405
 
 
 def test_the_database_refuses_a_change():
@@ -380,6 +399,64 @@ def test_a_link_of_another_site_opens_a_page_and_not_the_api(server):
     assert server.ask("/", **{**link, "Host": "evil.example"}) == 403
 
 
+def test_our_page_can_answer(server):
+    assert server.send({"plan": PLAN, "approved": True}) == 200
+    assert server.send({"plan": PLAN, "approved": False, "text": f"  Not with {KEY}  "}) == 200
+    assert server.answers == [("12-a", True, ""), ("12-a", False, f"Not with {KEY}")]
+    assert KEY not in server.text
+    # A browser that does not send where the request comes from.
+    origin = f"http://127.0.0.1:{server.port}"
+    assert server.send({"plan": PLAN, "approved": True}, Sec_Fetch_Site=None, Origin=origin) == 200
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Sec_Fetch_Site": "cross-site"},
+        # Another port of this machine.
+        {"Sec_Fetch_Site": "same-site"},
+        {"Sec_Fetch_Site": "none"},
+        {"Sec_Fetch_Site": "cross-site", "Sec_Fetch_Mode": "navigate", "Sec_Fetch_Dest": "document"},
+        {"Sec_Fetch_Site": None, "Origin": "https://evil.example"},
+        {"Sec_Fetch_Site": None, "Origin": "null"},
+        {"Sec_Fetch_Site": None},
+        {"Host": "evil.example"},
+        # What a form can send.
+        {"Content_Type": "text/plain"},
+        {"Content_Type": "application/x-www-form-urlencoded"},
+        {"Content_Type": None},
+    ],
+)
+def test_another_site_cannot_answer(server, headers):
+    assert server.send({"plan": PLAN, "approved": True}, **headers) == 403
+    assert server.answers == []
+    assert "Access-Control-Allow-Origin" not in server.headers
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"plan": PLAN},
+        {"plan": PLAN, "approved": "no"},
+        {"plan": PLAN, "approved": 1},
+        {"plan": PLAN, "approved": False},
+        {"plan": PLAN, "approved": False, "text": "  "},
+        {"plan": PLAN, "approved": True, "text": "x" * 4001},
+        {"plan": PLAN, "approved": True, "by": "somebody"},
+        {"plan": "' OR 1=1", "approved": True},
+        "not json",
+    ],
+)
+def test_an_answer_that_is_not_clear_is_refused(server, body):
+    assert server.send(body) == 422
+    assert server.answers == []
+
+
+def test_an_answer_to_an_older_plan_is_refused(server):
+    assert server.send({"plan": "00000000", "approved": True}) == 409
+    assert "there is a newer plan" in server.text
+
+
 def test_the_types_of_the_pages_come_from_this_api():
     file = Path(__file__).resolve().parents[2] / "ui" / "openapi.json"
     assert json.loads(file.read_text(encoding="utf-8")) == json.loads(api.openapi()), (
@@ -416,7 +493,7 @@ def command(monkeypatch, tmp_path):
 def test_the_command_reads_the_runs_without_redis(server, command, monkeypatch):
     run_id = server.add(12, ("code", "running"))
     monkeypatch.setenv("LITELLM_KEY_CODER", "a-key-of-the-settings")
-    open_them, clean, port, _, address = command()
+    open_them, clean, port, _, _, address = command()
     assert (port, address) == (4100, "127.0.0.1")
     assert clean("with a-key-of-the-settings") == "with [hidden]"
     with open_them() as runs:
@@ -442,7 +519,7 @@ def test_the_pages_are_optional(command, monkeypatch, tmp_path, pages, capsys):
     assert command()[3] is None
     assert "the pages are not built" in capsys.readouterr().out
     monkeypatch.setattr(cli.api, "PAGES", pages)
-    assert command("--in-container")[3:] == (pages, "0.0.0.0")  # noqa: S104
+    assert command("--in-container")[3::2] == (pages, "0.0.0.0")  # noqa: S104
     assert "not built" not in capsys.readouterr().out
 
 

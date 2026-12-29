@@ -116,6 +116,7 @@ def test_the_decision_of_the_person_is_there_once(gateway, saved, capsys, monkey
     [decision] = [event for event in conversation(gateway, run_id) if event.kind == "decision"]
     assert decision.content == {
         "author": "me",
+        "place": "GitHub",
         "plan": code,
         "approved": True,
         "text": "Be short.",

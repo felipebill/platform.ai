@@ -106,6 +106,19 @@ SET state = 'waiting', published_at = NULL, reason = '', answered = '', given_ba
     updated_at = now()
 WHERE run_id = %s AND state = 'failed'
 """
+# A run that a person started in a terminal has no request until its first answer in the pages.
+_RESUME = """
+UPDATE requests
+SET state = 'waiting', published_at = NULL, reason = '', answered = '', given_back = attempt,
+    updated_at = now()
+WHERE run_id = %s AND state = 'waiting for a person'
+"""
+_ADD_FOR_RUN = """
+INSERT INTO requests (request_id, task_key, event, run_id) SELECT %s, %s, %s, %s
+WHERE NOT EXISTS (SELECT FROM requests WHERE run_id = %s)
+    AND NOT EXISTS (SELECT FROM cancellations WHERE run_id = %s)
+ON CONFLICT DO NOTHING
+"""
 
 
 @dataclass(frozen=True)
@@ -198,6 +211,14 @@ class Requests:
         with _explained():
             if self.connection.execute(_SEND_BACK, (run_id,)).rowcount == 0:
                 raise AgentError(f"there is no failed task with the run {run_id}")
+
+    def resume(self, event: RequestEvent, run_id: str) -> bool:
+        """A run that waited for a person can go on. Returns whether it goes to the queue."""
+        with _explained():
+            if self.connection.execute(_RESUME, (run_id,)).rowcount:
+                return True
+            values = (event.request_id, event.task_key, event.to_json(), run_id, run_id, run_id)
+            return self.connection.execute(_ADD_FOR_RUN, values).rowcount == 1
 
     def find(self, run_id: str) -> RequestEvent | None:
         """The request of a run. A run that a person started has none."""

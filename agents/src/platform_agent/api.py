@@ -1,4 +1,4 @@
-"""The local API and the pages that read it (ADR 0007). It only answers questions, and changes nothing.
+"""The local API and the pages that read it (ADR 0007). It only changes the answer to a plan.
 
 Any page that is open in the browser can send a request to this machine. So being local is not a
 protection, and `OnlyThisSite` refuses what does not come from our own address.
@@ -10,17 +10,19 @@ import sys
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager, nullcontext, suppress
 from pathlib import Path as FilePath
-from typing import Annotated, Any, TypeVar
+from typing import Annotated, Any, Protocol, Self, TypeVar
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Path, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, TypeAdapter, model_validator
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from .answers import Answer
+from .approvals import PlanToAnswer, read_plans
 from .details import StepDetails
-from .errors import AgentError, ServiceError
+from .errors import AgentError, NotWaitingError, ServiceError
 from .graph import describe
 from .log import say, warn
 from .runs import STATES, Run, Runs, State, Step
@@ -31,6 +33,7 @@ PORT = 4100
 PAGES = FilePath(__file__).resolve().parents[3] / "ui" / "dist"
 MAX_RUNS = 500
 MAX_STEPS = 10_000
+MAX_ANSWER = 4000
 
 RunId = Annotated[str, Path(pattern=r"^[\w-]{1,64}$")]
 
@@ -47,7 +50,7 @@ HEADERS = {
 }
 
 
-Answer = TypeVar("Answer")
+Read = TypeVar("Read")
 
 
 class GraphStep(BaseModel):
@@ -81,13 +84,36 @@ class RunDetails(BaseModel):
     steps: list[Step]
 
 
+class NewAnswer(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    plan: Annotated[str, Field(pattern=r"^[0-9a-f]{8}$")]
+    # Strict, so that a text such as "no" is never an approval.
+    approved: StrictBool
+    text: Annotated[str, Field(max_length=MAX_ANSWER)] = ""
+
+    @model_validator(mode="after")
+    def check_reason(self) -> Self:
+        if not self.approved and not self.text:
+            raise ValueError("a rejection needs a reason")
+        return self
+
+
+class SaveAnswer(Protocol):
+    def __call__(self, run_id: str, code: str, *, approved: bool, text: str) -> Answer: ...
+
+
 def create_app(
     open_runs: Callable[[], AbstractContextManager[Runs]],
     clean: Callable[[str], str],
     port: int = PORT,
     pages: FilePath | None = None,
+    save_answer: SaveAnswer | None = None,
 ) -> FastAPI:
-    """`clean` takes the keys and tokens out of a text. `pages` is the folder with the built pages."""
+    """`clean` takes the keys and tokens out of a text. `pages` is the folder with the built pages.
+
+    `save_answer` is the only thing here that changes something. It gives back the answer that counts.
+    """
     # The page with the documentation would load its scripts from another site.
     app = FastAPI(title="platform.ai", docs_url=None, redoc_url=None, openapi_url="/api/openapi.json")
     app.add_middleware(OnlyThisSite, port=port)
@@ -134,6 +160,24 @@ def create_app(
             raise HTTPException(404, f"the run {run_id} has no step {number}")
         return _clean(found, clean)
 
+    @app.get("/api/plans")
+    def read_all_plans() -> list[PlanToAnswer]:
+        """The plans that wait for a person, and the ones that were answered here in the last days."""
+        with open_runs() as runs:
+            found = read_plans(runs)
+        return _clean(found, clean, list[PlanToAnswer])
+
+    @app.post("/api/runs/{run_id}/answer", responses={409: {"description": "The run does not wait for it"}})
+    def answer(run_id: RunId, sent: NewAnswer) -> Answer:
+        """Approve a plan, or reject it with a reason. Only the first answer to a plan counts."""
+        if save_answer is None:
+            raise HTTPException(405, "this server only reads")
+        try:
+            saved = save_answer(run_id, sent.plan, approved=sent.approved, text=sent.text)
+        except NotWaitingError as error:
+            raise HTTPException(409, str(error)) from error
+        return _clean(saved, clean)
+
     if pages:
         _add_pages(app, pages.resolve())
     return app
@@ -178,15 +222,17 @@ class OnlyThisSite:
             await send(message)
 
         app = self.app
-        if problem := self._problem(Headers(scope=scope), scope["path"]):
+        if problem := self._problem(Headers(scope=scope), scope["path"], scope["method"]):
             app = JSONResponse({"detail": problem}, 403)
         await app(scope, receive, send_with_headers)
 
-    def _problem(self, headers: Headers, path: str) -> str:
+    def _problem(self, headers: Headers, path: str, method: str) -> str:
         host = headers.getlist("host")
         # A site can make its own name point to this machine (DNS rebinding).
         if len(host) != 1 or host[0].lower() not in self.hosts:
             return "this address is not the one of platform.ai"
+        if method not in ("GET", "HEAD"):
+            return self._problem_of_change(headers, host[0].lower())
         site = headers.get("sec-fetch-site")
         if site is not None:
             # "same-site" is another port of this machine. "none" is an address that the person typed.
@@ -197,13 +243,24 @@ class OnlyThisSite:
             allowed = origin is None or origin == f"http://{host[0].lower()}"
         return "" if allowed else "another site sent this request"
 
+    def _problem_of_change(self, headers: Headers, host: str) -> str:
+        """Only our own page can change something, so a request that does not say its origin is refused."""
+        site = headers.get("sec-fetch-site")
+        # A browser without the first header still sends the second one.
+        is_ours = site == "same-origin" if site is not None else headers.get("origin") == f"http://{host}"
+        if not is_ours:
+            return "only the page of platform.ai can do this"
+        # A form of another page cannot send this type.
+        is_json = headers.get("content-type", "").partition(";")[0].strip().lower() == "application/json"
+        return "" if is_json else "the body must be application/json"
+
     def _is_link(self, headers: Headers, path: str) -> bool:
         """The person clicked on a link to a page, such as one on GitHub. A page has no data of its own."""
         is_page = headers.get("sec-fetch-mode") == "navigate" and headers.get("sec-fetch-dest") == "document"
         return is_page and not path.startswith("/api")
 
 
-def _clean(answer: Answer, clean: Callable[[str], str]) -> Answer:
+def _clean(answer: Read, clean: Callable[[str], str], kind: Any = None) -> Read:
     """The records are already clean. This is for the ones that are older than a key."""
 
     def walk(value: Any) -> Any:
@@ -215,8 +272,8 @@ def _clean(answer: Answer, clean: Callable[[str], str]) -> Answer:
             return [walk(item) for item in value]
         return value
 
-    kind = TypeAdapter(type(answer))
-    return kind.validate_python(walk(kind.dump_python(answer)))
+    adapter = TypeAdapter(kind or type(answer))
+    return adapter.validate_python(walk(adapter.dump_python(answer)))
 
 
 @contextmanager

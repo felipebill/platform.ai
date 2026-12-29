@@ -47,8 +47,12 @@ services:
     <<: *agent
     pull_policy: never
     command: ["ui", "--in-container"]
-    # It only reads the records, so it does not get the key of the GitHub App.
+    # It never writes to GitHub, so it does not get the key of the App.
     secrets: []
+    environment:
+      <<: *environment
+      # Who answers a plan in the pages. It is only recorded in Postgres.
+      PLATFORM_USER: ${USER:-${USERNAME:-}}
     ports:
       # Without this address, the whole network could read the runs.
       - "127.0.0.1:4100:4100"

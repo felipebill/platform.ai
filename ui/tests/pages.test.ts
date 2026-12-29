@@ -60,7 +60,8 @@ test('what needs you comes first', async () => {
   answer(makeList({ title: 'A plan', state: 'waiting for a person', step: 'approve' }, { issue: 13 }))
   await open()
   expect(page.get('.readout').text()).toBe('1 needs you')
-  expect(page.get('.needs a').text()).toContain('The plan waits for your answer on the issue')
+  expect(page.get('.needs a').text()).toContain('The plan waits for your answer')
+  expect(page.get('.needs a').attributes('href')).toBe('/approvals#run-12-1f3a9c07')
   expect(titles()).toEqual(['A plan', 'Add a health check'])
 })
 

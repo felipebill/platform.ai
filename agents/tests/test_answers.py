@@ -1,0 +1,197 @@
+"""The answer to a plan in the pages, and the run that goes on in a worker.
+
+The tests need TEST_DATABASE_URL and TEST_REDIS_URL. The CI sets them.
+"""
+
+import os
+from concurrent.futures import ThreadPoolExecutor
+
+import psycopg
+import pytest
+from platform_agent import cli, worker
+from platform_agent.approvals import read_plans
+from platform_agent.cancellations import open_cancellations
+from platform_agent.errors import NotWaitingError, TemporaryError
+from platform_agent.github import task_key
+from platform_agent.runs import open_runs
+from test_approval import PLAN, code, waiting  # noqa: F401 - a fixture
+from test_checkpoints import DATABASE_URL, continue_run, saved  # noqa: F401 - a fixture
+from test_locks import REDIS_URL, client  # noqa: F401 - a fixture
+from test_run import gateway, read  # noqa: F401 - a fixture
+
+pytestmark = [
+    pytest.mark.skipif(not (DATABASE_URL and REDIS_URL), reason="a service is not set"),
+    pytest.mark.parametrize("saved", ["postgres"], indirect=True),
+]
+
+
+class Pages:
+    """What the pages and one worker do, with a list in the place of Kafka."""
+
+    def __init__(self, run_id, save_answer, monkeypatch):
+        self.run_id = run_id
+        self.save_answer = save_answer
+        self.monkeypatch = monkeypatch
+        self.queue = []
+        self.is_down = False
+
+    def publish(self, event):
+        if self.is_down:
+            raise TemporaryError("Kafka does not answer")
+        self.queue.append(event)
+
+    def answer(self, plan, *, approved=True, text=""):
+        return self.save_answer(self.run_id, plan, approved=approved, text=text)
+
+    def work(self):
+        """A worker takes the next task. It is another process, so it only knows the saved state."""
+        event = self.queue.pop(0)
+        results = []
+
+        class OneTask:
+            def __init__(self, run, reject, stop, **_):
+                self.run = run
+
+            def work(self):
+                results.append(self.run(event))
+
+        self.monkeypatch.setattr(cli, "Worker", OneTask)
+        self.monkeypatch.setattr("sys.argv", ["platform-agent", "worker"])
+        cli.main()
+        assert results == [True]
+
+    def plans(self):
+        with open_runs(DATABASE_URL, lambda keys: ()) as runs:
+            return [plan for plan in read_plans(runs) if plan.run.id == self.run_id]
+
+    def state(self):
+        with open_runs(DATABASE_URL, lambda keys: ()) as runs:
+            return runs.find(self.run_id)[0].state
+
+
+@pytest.fixture
+def page(waiting, client, monkeypatch):  # noqa: F811
+    client.delete(f"platform:lock:{task_key('me/app', 12)}")
+    monkeypatch.setenv("PLATFORM_REDIS_URL", REDIS_URL)
+    monkeypatch.setenv("PLATFORM_USER", "ana")
+    monkeypatch.setattr(cli.signal, "signal", lambda *_: None)
+    monkeypatch.setattr(worker, "RETRY_SECONDS", 0.05)
+    with psycopg.connect(DATABASE_URL) as connection:
+        # What another test left would be published before.
+        connection.execute("DELETE FROM requests")
+    served = []
+    monkeypatch.setattr(cli.api, "create_app", lambda *settings: settings)
+    monkeypatch.setattr(cli.api, "serve", lambda app, port, address: served.append(app))
+    cli.serve_ui(dict(os.environ), 4100)
+    found = Pages(waiting, served[0][4], monkeypatch)
+
+    class FakeQueue:
+        def __init__(self, servers, topic="agent.tasks"):
+            pass
+
+        def publish(self, event):
+            found.publish(event)
+
+        def publish_failed(self, *_, **__):
+            pass
+
+    monkeypatch.setattr(cli, "TaskQueue", FakeQueue)
+    return found
+
+
+def decision(run_id):
+    with psycopg.connect(DATABASE_URL) as connection:
+        query = "SELECT content FROM conversation_events WHERE run_id = %s AND kind = 'decision'"
+        return [content for (content,) in connection.execute(query, (run_id,))]
+
+
+def test_an_approval_continues_in_a_worker(gateway, page):  # noqa: F811
+    [plan] = page.plans()
+    assert (plan.code, plan.summary, plan.answer) == (code(gateway), PLAN["summary"], None)
+    assert [file.path for file in plan.files] == ["README.md"]
+
+    page.answer(plan.code, text="Keep it short.")
+    assert page.state() == "waiting"
+    page.work()
+    assert page.state() == "finished"
+    assert len(gateway.pulls) == 1
+    assert "Note of the person who approved it: Keep it short." in gateway.prompts[0]
+
+    # The issue has the answer, but not the name of the user of the computer.
+    comment = gateway.conversation[1]
+    assert comment["body"].startswith(f"## Answer to the plan `{plan.code}`\n\nApproved")
+    assert "> Keep it short." in comment["body"]
+    assert "ana" not in comment["body"]
+    assert f"[approved the plan]({comment['html_url']})" in gateway.pulls[0]["body"]
+    [saved_decision] = decision(page.run_id)
+    assert (saved_decision["author"], saved_decision["place"]) == ("ana", "127.0.0.1:4100")
+
+    [answered] = page.plans()
+    assert (answered.answer.approved, answered.answer.by) == (True, "ana")
+
+
+def test_a_rejection_asks_for_another_plan(gateway, page):  # noqa: F811
+    first = code(gateway)
+    gateway.plan_answers = [read("README.md"), PLAN]
+    page.answer(first, approved=False, text="Use another title.")
+    page.work()
+    assert page.state() == "waiting for a person"
+    second = code(gateway)
+    assert second != first
+    assert "Use another title." in gateway.plan_requests[-1]["messages"][-3]["content"]
+    # The one that waits comes first.
+    assert [(plan.code, bool(plan.answer)) for plan in page.plans()] == [(second, False), (first, True)]
+    # The same request goes to the queue again.
+    page.answer(second)
+    page.work()
+    assert page.state() == "finished"
+
+
+def test_many_answers_have_the_effect_of_one(gateway, page):  # noqa: F811
+    plan = code(gateway)
+    with ThreadPoolExecutor(8) as threads:
+        answers = list(threads.map(lambda n: page.answer(plan, approved=n % 2 == 0, text=str(n)), range(8)))
+    assert len(set(answers)) == 1
+    assert len(page.queue) == 1
+    page.work()
+    # Also after the run ended.
+    assert page.answer(plan, approved=False, text="Too late") == answers[0]
+    assert page.queue == []
+
+
+def test_an_answer_needs_a_run_that_waits_for_it(gateway, page):  # noqa: F811
+    with pytest.raises(NotWaitingError, match="newer plan"):
+        page.answer("00000000")
+    with open_cancellations(DATABASE_URL) as cancellations:
+        cancellations.add(page.run_id, "ana")
+    with pytest.raises(NotWaitingError, match="does not wait"):
+        page.answer(code(gateway))
+    assert page.queue == []
+    assert page.plans() == []
+
+
+def test_without_kafka_the_answer_is_saved(gateway, page, monkeypatch):  # noqa: F811
+    page.is_down = True
+    page.answer(code(gateway))
+    assert page.state() == "waiting"
+    # The terminal continues it too, with the same answer.
+    continue_run(monkeypatch, page.run_id)
+    assert page.state() == "finished"
+    assert len(gateway.pulls) == 1
+
+
+def test_the_answer_is_commented_once(gateway, page):  # noqa: F811
+    # The comment was written, but the answer of GitHub got lost.
+    gateway.interrupt = ("add_issue_comment", "502 Bad gateway")
+    page.answer(code(gateway))
+    page.work()
+    assert page.state() == "finished"
+    assert sum("## Answer to the plan" in comment["body"] for comment in gateway.conversation) == 1
+
+
+def test_an_issue_that_changed_stops_the_run(gateway, page):  # noqa: F811
+    gateway.issue["body"] = "Something else"
+    page.answer(code(gateway))
+    page.work()
+    assert page.state() == "failed"
+    assert gateway.writes == []

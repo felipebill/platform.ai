@@ -45,7 +45,7 @@ def test_a_pull_request_is_updated_once(gateway, capsys, monkeypatch, tool, erro
     interrupt(gateway, capsys, monkeypatch, tool, error)
     assert gateway.writes == ["push_files", "update_pull_request"]
     [pull] = gateway.pulls
-    assert pull["body"].count("## Update") == 1
+    assert pull["body"].count("## 🔄 Update") == 1
     assert "# Better" in gateway.commits[gateway.branches[pull["branch"]]]["README.md"]
 
 

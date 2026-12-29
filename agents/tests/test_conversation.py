@@ -99,7 +99,7 @@ def test_the_decision_of_the_person_is_there_once(gateway, saved, capsys, monkey
     gateway.plan_answers = [{"summary": "Add it.", "files": [{"path": "README.md", "change": "Add it."}]}]
     cli.main()
     run_id = re.search(r"^Run (12-[0-9a-f]{8})\.", capsys.readouterr().out, re.MULTILINE)[1]
-    code = re.match(r"## Plan `(\w+)`", gateway.comments[0][1])[1]
+    code = re.match(r"## 📋 Plan `(\w+)`", gateway.comments[0][1])[1]
     gateway.say("me", f"/approve {code} Be short.")
     # The process stops after the step records it, and before the checkpoint.
     approve = cli.Steps.approve

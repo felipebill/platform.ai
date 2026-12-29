@@ -5,6 +5,7 @@ from typing import Any
 
 from .errors import AgentError
 from .github import Comment, File, Issue, PullRequest, Repository, text_of
+from .markdown import closed, cost_text, facts, heading
 from .reviewer import list_problems
 from .runtime import Usage
 from .spending import RunBudget
@@ -40,7 +41,7 @@ def publish(
         return _update(
             repository,
             message,
-            f"## Update\n\n{text}",
+            f"{heading('🔄', 'Update', level=2)}\n\n{text}",
             after,
             run_id,
             seen=seen,
@@ -152,21 +153,36 @@ def describe(
     `approval` is the link to the approval of the plan. `review` is from the person, and
     `rounds` from the other agent.
     """
-    sections = [proposal["summary"]]
-    if approval:
-        sections.append(f"The owner of the repository [approved the plan]({approval}).")
-    sections.append(_describe_rounds(rounds))
+    sections = [
+        facts(
+            Review=_describe_result(rounds),
+            Plan=f"✅ [approved by the owner of the repository]({approval})" if approval else "",
+            Cost=cost_text(budget.calls, budget.cost),
+            Run=f"`{budget.run_id}`",
+        ),
+        f"{heading('📝', 'What changed')}\n\n{proposal['summary']}",
+        _describe_rounds(rounds),
+    ]
     if review:
         # Links instead of the text, which could mention a user or close an issue.
         links = "\n".join(f"- [{comment.place}]({comment.url})" for comment in review)
-        sections.append(f"### Review comments given to the agent\n\n{links}")
+        sections.append(f"{heading('💬', 'Review comments given to the agent')}\n\n{links}")
     changes = "\n".join(f"- `{change['path']}`: {change['reason']}" for change in proposal["changes"])
-    sections.append(f"### Files\n\n{changes}")
-    sections.append(f"### Run\n\n{_describe_usages(usages, budget)}")
+    sections.append(f"{heading('📁', 'Files')}\n\n{changes}")
+    sections.append(closed("Agents, tokens and cost of the run", _describe_usages(usages, budget)))
     sections.append(
         f"Written by the platform.ai agent `{author}`, {_mark(budget.run_id)}. A person has to review it."
     )
     return "\n\n".join(section for section in sections if section)
+
+
+def _describe_result(rounds: Sequence[Mapping[str, Any]]) -> str:
+    if not rounds:
+        return ""
+    last = rounds[-1]
+    if last["problems"]:
+        return f"⚠️ {len(last['problems'])} open problems" if len(last["problems"]) > 1 else "⚠️ 1 open problem"
+    return "⚠️ did not finish" if last["failure"] else f"✅ approved in round {len(rounds)}"
 
 
 def _describe_rounds(rounds: Sequence[Mapping[str, Any]]) -> str:
@@ -185,7 +201,7 @@ def _describe_rounds(rounds: Sequence[Mapping[str, Any]]) -> str:
     for number, round_ in enumerate(rounds[:-1], 1):
         lines.append(f"**Problems of round {number}:**\n\n{list_problems(round_['problems'])}")
         lines.append(f"**Answer of the coder:** {round_['answer']}")
-    return "### Review by another agent\n\n" + "\n\n".join(lines)
+    return heading("🔍", "Review by another agent") + "\n\n" + "\n\n".join(lines)
 
 
 def _describe_usages(usages: Sequence[Usage], budget: RunBudget) -> str:

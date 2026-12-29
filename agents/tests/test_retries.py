@@ -67,7 +67,7 @@ def test_gives_up_and_explains_it_on_the_issue(gateway, capsys):  # noqa: F811
     # The token of the run cannot write to issues.
     assert token == "Bearer ghs_comment"  # noqa: S105
     assert f"platform-agent continue {run_id}" in comment
-    assert "in the step `code`" in comment
+    assert "- **Step:** `code`\n" in comment
     # The text of another service stays in the terminal.
     assert "The model is busy" not in comment
 
@@ -108,7 +108,7 @@ def test_the_attempts_share_the_limit_of_the_run(gateway, saved, capsys, monkeyp
     gateway.answers = [read("README.md")] * 9
     run_id = stop(capsys, r"the run reached the limit of US\$ 0.01, with all attempts")
     assert len(gateway.prompts) == 3
-    assert "3 calls to the model, which cost US$ 0.0120" in gateway.comments[0][1]
+    assert "US$ 0.0120, in 3 calls to the model" in gateway.comments[0][1]
 
     # Continuing does not give it more money.
     gateway.model_errors = []
@@ -143,7 +143,7 @@ def test_the_time_is_checked_before_each_call(gateway, saved, clock, capsys, mon
     assert len(gateway.prompts) == 2
     [(_, comment)] = gateway.comments
     assert "limit of 30 minutes of work" in comment
-    assert "`platform-agent run --issue 12`" in comment
+    assert "\nplatform-agent run --issue 12\n" in comment
     assert gateway.writes == []
 
     # Continuing does not give it more time.
@@ -163,7 +163,7 @@ def test_nothing_is_published_after_the_time_ended(gateway, clock, capsys, answe
     stop(capsys, "limit of 30 minutes of work")
     assert len(gateway.review_requests) == 1
     assert gateway.pulls == gateway.writes == []
-    assert "stopped in the step `publish`" in gateway.comments[0][1]
+    assert "- **Step:** `publish`" in gateway.comments[0][1]
 
 
 def test_a_call_that_is_tried_again_also_uses_the_time(gateway, clock, capsys, monkeypatch):  # noqa: F811
@@ -243,7 +243,7 @@ def test_the_comment_cannot_mention_anybody_or_leave_its_block():
     block = re.search(r"```text\n(.*?)\n```\n", text, re.DOTALL)[1]
     assert "@somebody" in block
     assert "\u202e" not in text
-    assert text.count("```") == 2
+    assert text.count("```") == 4
     assert len(text) < 800
 
 

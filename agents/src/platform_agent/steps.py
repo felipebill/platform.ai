@@ -19,6 +19,7 @@ from .guardrails import MAX_REVIEWS, check_contents, check_issue, check_text
 from .history import RunHistory
 from .locks import TaskLost
 from .log import say, warn
+from .markdown import has_heading
 from .planner import (
     Decision,
     Plan,
@@ -191,7 +192,7 @@ class Steps:
         # This step can run again after the comment was written.
         written = self.repository.issue_comments(state["number"])
         text = plan_comment(plan, state["run_id"])
-        links = [comment.url for comment in written if comment.text.startswith(plan_mark(plan["code"]))]
+        links = [comment.url for comment in written if has_heading(comment.text, plan_mark(plan["code"]))]
         if links:
             self.comments.confirm(comment_on(state["number"], text), links[0])
         else:
@@ -237,7 +238,7 @@ class Steps:
         text = self.recorder.clean(answer_comment(answer.plan, approved=answer.approved, text=answer.text))
         # This step can run again after the comment was written.
         for comment in comments:
-            if comment.text.startswith(answer_mark(answer.plan)):
+            if has_heading(comment.text, answer_mark(answer.plan)):
                 self.comments.confirm(comment_on(state["number"], text), comment.url)
                 return comment.url
         return self.comments.comment(state["number"], text)

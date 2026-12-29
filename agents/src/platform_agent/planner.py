@@ -13,6 +13,7 @@ from .errors import AgentError
 from .github import Comment, Issue, IssueComment
 from .guardrails import MAX_CHANGES, check_paths, check_text, is_from_owner
 from .log import say
+from .markdown import command, heading
 from .reviewer import bullet
 from .runtime import Answer
 
@@ -81,30 +82,34 @@ def plan_code(run_id: str, number: int, plan: Mapping[str, Any]) -> str:
 
 
 def plan_mark(code: str) -> str:
-    return f"## Plan `{code}`"
+    """The words of the heading, which find the comment again."""
+    return f"Plan `{code}`"
 
 
 def plan_comment(plan: Mapping[str, Any], run_id: str) -> str:
     code = plan["code"]
     return (
-        f"{plan_mark(code)}\n\n{describe_plan(plan)}\n\n"
-        "### Your answer\n\nNothing is written to a branch before the owner of the repository approves. "
-        "To approve, comment:\n\n"
-        f"```text\n/approve {code}\n```\n\nTo ask for another plan, comment with the reason:\n\n"
+        f"{heading('📋', plan_mark(code), level=2)}\n\n{describe_plan(plan)}\n\n"
+        f"{heading('✍️', 'Your answer')}\n\n"
+        "Nothing is written to a branch before the owner of the repository approves. "
+        "Answer on the page Approvals of platform.ai, or here.\n\n"
+        "**To approve**, comment:\n\n"
+        f"```text\n/approve {code}\n```\n\n**To ask for another plan**, comment with the reason:\n\n"
         f"```text\n/reject {code} The reason\n```\n\n"
-        f"Then continue the run: `platform-agent continue {run_id}`"
+        f"After a comment, continue the run:\n\n{command(f'platform-agent continue {run_id}')}"
     )
 
 
 def answer_mark(code: str) -> str:
-    return f"## Answer to the plan `{code}`"
+    return f"Answer to the plan `{code}`"
 
 
 def answer_comment(code: str, *, approved: bool, text: str) -> str:
     """Keeps on the issue an answer that was given in the pages. It is a quote, and not a command."""
-    done = "Approved" if approved else "Rejected"
+    emoji, done = ("✅", "Approved") if approved else ("↩️", "Rejected")
     quote = "\n".join(f"> {line}".rstrip() for line in text.splitlines())
-    return f"{answer_mark(code)}\n\n{done} in the UI of platform.ai.\n\n{quote}".strip()
+    title = heading(emoji, answer_mark(code), level=2)
+    return f"{title}\n\n**{done}** in the UI of platform.ai.\n\n{quote}".strip()
 
 
 def find_decision(comments: Iterable[IssueComment], code: str, owner: str) -> Decision | None:

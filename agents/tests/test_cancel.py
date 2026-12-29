@@ -55,9 +55,9 @@ def test_a_task_that_waits_never_starts(gateway, work, requests, capsys):  # noq
     assert requests.state(work.request_id) == ("cancelled", 0)
     [(token, comment)] = gateway.comments
     assert token == "Bearer ghs_comment"  # noqa: S105
-    assert "The run `12-a` was cancelled by a person" in comment
+    assert "### 🛑 Run cancelled\n\n- **Run:** `12-a`\n" in comment
     assert "It wrote nothing to the repository." in comment
-    assert "It made 0 calls to the model, which cost US$ 0.0000." in comment
+    assert "- **Cost:** US$ 0.0000, in 0 calls to the model" in comment
     # It is not published, and if Kafka already has it, nothing happens.
     assert requests.publish_next(lambda _: pytest.fail("it was published")) is None
     assert requests.publish_again() == 0
@@ -77,7 +77,7 @@ def test_a_run_stops_before_its_next_call_to_the_model(gateway, work, requests, 
     # The worker says it, and not the command, because the last call was not paid yet.
     [_, (_, comment)] = gateway.comments
     assert "It wrote nothing to the repository." in comment
-    assert "It made 1 calls to the model, which cost US$ 0.0025." in comment
+    assert "- **Cost:** US$ 0.0025, in 1 call to the model" in comment
     output = capsys.readouterr().out
     assert "it stops before its next call to the model" in output
     assert "the run 12-a was cancelled" in output
@@ -95,7 +95,7 @@ def test_without_redis_the_worker_comments(gateway, work, capsys):  # noqa: F811
     gateway.before_answer[1] = lambda: cli.cancel(without_redis, "12-a")
     cli.main()
     [_, (_, comment)] = gateway.comments
-    assert "It made 1 calls to the model, which cost US$ 0.0025." in comment
+    assert "- **Cost:** US$ 0.0025, in 1 call to the model" in comment
     assert "The worker comments on the issue" in capsys.readouterr().out
 
 
@@ -224,7 +224,7 @@ def test_a_worker_that_disappeared_leaves_the_comment_to_the_next_one(
     dead.release()
     cli.main()
     assert gateway.prompts == []
-    assert "was cancelled by a person" in last_comment(gateway)
+    assert "Run cancelled" in last_comment(gateway)
 
 
 def test_a_comment_that_failed_is_tried_by_cancelling_again(gateway, work, capsys):  # noqa: F811
@@ -239,7 +239,7 @@ def test_a_comment_that_failed_is_tried_by_cancelling_again(gateway, work, capsy
 def test_a_run_that_waits_for_a_person(gateway, waiting, in_postgres, monkeypatch, capsys):  # noqa: F811
     gateway.say("me", f"/approve {code(gateway)}")
     cancel(waiting)
-    assert f"The run `{waiting}` was cancelled" in last_comment(gateway)
+    assert f"Run cancelled\n\n- **Run:** `{waiting}`" in last_comment(gateway)
     with pytest.raises(SystemExit, match=f"Cancelled: the run {waiting} was cancelled"):
         continue_run(monkeypatch, waiting)
     assert gateway.prompts == []
@@ -252,8 +252,8 @@ def test_a_run_in_a_terminal(gateway, in_postgres, monkeypatch, client, capsys):
     run_id = stop(capsys, "Cancelled: the run 12-")
     assert len(gateway.prompts) == 1
     [(_, comment)] = gateway.comments
-    assert f"The run `{run_id}` was cancelled" in comment
-    assert "It made 1 calls to the model, which cost US$ 0.0025." in comment
+    assert f"Run cancelled\n\n- **Run:** `{run_id}`" in comment
+    assert "- **Cost:** US$ 0.0025, in 1 call to the model" in comment
     assert gateway.writes == []
 
 

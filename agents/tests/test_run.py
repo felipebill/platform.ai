@@ -506,7 +506,10 @@ def test_opens_a_pull_request(gateway, capsys):
     [pull] = gateway.pulls
     assert pull["title"] == "docs: explain how to run"
     assert pull["labels"] == ["agent-authored"]
-    assert pull["body"].startswith("Closes #12.\n\nAdd a section.")
+    assert pull["body"].startswith(
+        "Closes #12.\n\n- **Review:** ✅ approved in round 1\n- **Cost:** US$ 0.0075, in 3 calls"
+    )
+    assert "### 📝 What changed\n\nAdd a section." in pull["body"]
     coder, reviewer = (load_named_agent(cli.DEFINITIONS_DIR, name).version for name in ("coder", "reviewer"))
     assert f"| coder | `{coder}` | openai/real-model | 2 | 200 | US$ 0.0050 |" in pull["body"]
     assert f"| reviewer | `{reviewer}` | openai/real-model | 1 | 100 | US$ 0.0025 |" in pull["body"]
@@ -843,6 +846,10 @@ def test_dry_run_writes_nothing(gateway, monkeypatch, capsys):
 def test_running_again_updates_the_same_pull_request(gateway, capsys):
     cli.main()
     gateway.pulls[0]["labels"].append("docs")
+    # As it was until v0.7.0.
+    old = gateway.pulls[0]["body"] = (
+        "Closes #12.\n\nAdd a section.\n\n### Run\n\nWritten in the run `12-0a1b2c3d`."
+    )
     gateway.writes.clear()
     change = {"path": "docs.md", "action": "create", "reason": "x", "content": "Docs", "edits": []}
     gateway.answers = [
@@ -853,7 +860,8 @@ def test_running_again_updates_the_same_pull_request(gateway, capsys):
     assert "Pull request updated: https://github.com/me/app/pull/50" in capsys.readouterr().out
     assert gateway.writes == ["push_files", "update_pull_request"]
     [pull] = gateway.pulls
-    assert "Closes #12." in pull["body"] and "## Update\n\nAdd the docs." in pull["body"]
+    first, update = pull["body"].split("\n\n## 🔄 Update\n\n")
+    assert first == old and "### 📝 What changed\n\nAdd the docs." in update
     assert pull["labels"] == ["agent-authored", "docs"]
     # The model saw the first version of the pull request, and the commit keeps it.
     assert "python src/app.py" in gateway.prompts[3]

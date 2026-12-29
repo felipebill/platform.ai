@@ -7,6 +7,7 @@ import http.client
 import json
 import threading
 import time
+import urllib.parse
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -16,6 +17,7 @@ import uvicorn
 from platform_agent import api, cli
 from platform_agent.answers import Answer
 from platform_agent.cancellations import open_cancellations
+from platform_agent.conversation import Event, open_conversations
 from platform_agent.errors import AgentError, NotWaitingError, ServiceError
 from platform_agent.github import task_key
 from platform_agent.hiding import hide_secrets
@@ -31,18 +33,22 @@ pytestmark = pytest.mark.skipif(not DATABASE_URL, reason="TEST_DATABASE_URL is n
 
 KEY = "sk-virtual-coder"
 PLAN = "1f3a9c07"
-TABLES = ("runs", "step_visits", "requests", "model_calls", "cancellations", "github_writes", "run_times")
+TABLES = (
+    "runs", "step_visits", "requests", "model_calls", "cancellations", "github_writes", "run_times",
+    "conversation_events",
+)  # fmt: skip
 
 
 class Server:
     """The API on a free port, and the records that it reads."""
 
-    def __init__(self, history, calls, cancellations, writes):
+    def __init__(self, history, calls, cancellations, writes, events):
         self.history = history
         self.calls = calls
         self.cancellations = cancellations
         self.requests = cancellations.requests
         self.writes = writes
+        self.events = events
         # The tasks that somebody is working on. None when nobody knows.
         self.held = set()
         self.database_url = DATABASE_URL
@@ -97,6 +103,13 @@ class Server:
                 self.requests.end(attempt, state, reason)
         return f"{number}-a"
 
+    def say(self, kind, cost=None, **content):
+        """One event of the conversation of the run 12-a."""
+        self.events.append(Event("12-a", "code", "coder", "me", "me/app", kind, content, cost=cost))
+
+    def messages(self, **query):
+        return self.get(f"/api/runs/12-a/messages?{urllib.parse.urlencode(query)}")
+
     def state(self, run_id):
         return self.get(f"/api/runs/{run_id}")["run"]["state"]
 
@@ -119,10 +132,11 @@ def server(pages):
         open_model_calls(DATABASE_URL) as calls,
         open_cancellations(DATABASE_URL) as cancellations,
         open_writes(DATABASE_URL) as writes,
+        open_conversations(DATABASE_URL) as events,
     ):
         for table in TABLES:
             history.connection.execute(f"DELETE FROM {table}")  # noqa: S608
-        found = Server(history, calls, cancellations, writes)
+        found = Server(history, calls, cancellations, writes, events)
 
         def find_held(keys):
             return None if found.held is None else found.held & set(keys)
@@ -455,6 +469,123 @@ def test_an_answer_that_is_not_clear_is_refused(server, body):
 def test_an_answer_to_an_older_plan_is_refused(server):
     assert server.send({"plan": "00000000", "approved": True}) == 409
     assert "there is a newer plan" in server.text
+
+
+def test_a_conversation_is_read_in_order(server):
+    server.add(12, ("read", "done"), ("code", "failed"))
+    server.say("message", role="system", text="You are a coder.")
+    asked = [{"id": name, "name": "read_file", "args": {"path": name}} for name in ("a", "b")]
+    server.say("message", 0.25, role="assistant", text="", tool_calls=asked)
+    # Tools that were asked for together finish in any order.
+    server.say("tool_call", **asked[0])
+    server.say("tool_call", **asked[1])
+    server.say("tool_result", id="b", name="read_file", text="the text of b")
+    server.say("message", 0.5, role="assistant", text="Done", tool_calls=[
+        {"id": "c", "name": "Change", "args": {"title": "Fix it"}}
+    ])  # fmt: skip
+    server.say("error", type="AgentError", text="GitHub is down")
+    found = server.messages()
+    assert (found["count"], found["is_recorded"]) == (6, True)
+    assert not found["has_earlier"]
+    assert not found["has_later"]
+    messages = found["messages"]
+    # The result is inside its call.
+    assert [message["number"] for message in messages] == [1, 2, 3, 4, 6, 7]
+    assert [message["total_cost"] for message in messages] == [None, 0.25, 0.25, 0.25, 0.75, 0.75]
+    assert [message["asked"] for message in messages] == [0, 2, 0, 0, 1, 0]
+    # The run stopped before the first tool answered.
+    assert [message["tools"] for message in messages[1:5]] == [
+        [],
+        [{"name": "read_file", "input": '{\n  "path": "a"\n}', "output": None}],
+        [{"name": "read_file", "input": '{\n  "path": "b"\n}', "output": "the text of b"}],
+        # The final answer has no event of its own.
+        [{"name": "Change", "input": '{\n  "title": "Fix it"\n}', "output": None}],
+    ]
+    assert messages[-1].items() >= {"kind": "error", "text": "GitHub is down", "step": "code"}.items()
+
+
+def test_a_decision_is_in_the_conversation(server):
+    server.add(12, ("approve", "done"))
+    url = "https://github.com/me/app/issues/12#issuecomment-1"
+    server.say("decision", author="me", plan=PLAN, approved=False, text="Smaller", url=url)
+    [message] = server.messages()["messages"]
+    assert message["text"] == "Smaller"
+    # The ones from before the pages have no place.
+    assert message["decision"] == {"author": "me", "place": "GitHub", "approved": False, "url": url}
+
+
+def test_a_long_conversation_comes_in_parts(server):
+    server.add(12, ("code", "running"))
+    for number in range(1, 8):
+        server.say("message", role="user", text=f"text {number}")
+
+    def part(**query):
+        found = server.messages(limit=3, **query)
+        assert found["count"] == 7
+        numbers = [message["number"] for message in found["messages"]]
+        return numbers, found["has_earlier"], found["has_later"]
+
+    assert part() == ([1, 2, 3], False, True)
+    assert part(after=3) == ([4, 5, 6], True, True)
+    assert part(after=6) == ([7], True, False)
+    assert part(after=7) == ([], False, False)
+    assert part(before=5) == ([2, 3, 4], True, True)
+    assert part(before=2) == ([1], False, True)
+
+
+@pytest.mark.parametrize(
+    ("search", "numbers"),
+    [
+        ("login", [1, 2]),  # in the text, and in the result of a tool
+        ("LOGIN", [1, 2]),
+        ("app.py", [2]),  # in the input of a tool, and not in the answer that asked for it
+        ("100%", [5]),
+        ("%", [5]),  # not a pattern
+        ("_", [2]),
+        ("call-1", []),  # an id is not in the page
+        ("assistant", []),
+        ("  a form ", [5]),
+    ],
+)
+def test_a_conversation_is_searched(server, search, numbers):
+    server.add(12, ("code", "done"))
+    asked = {"id": "call-1", "name": "read_file", "args": {"path": "src/app.py"}}
+    server.say("message", role="user", text="Fix the Login")
+    server.say("tool_call", **asked)
+    server.say("message", role="assistant", text="", tool_calls=[asked])
+    server.say("tool_result", id="call-1", name="read_file", text="def login(): ...")
+    final = {"id": "call-2", "name": "Change", "args": {"files": [{"text": "100% of a form"}]}}
+    server.say("message", role="assistant", text="", tool_calls=[final])
+    found = server.messages(search=search)
+    assert [message["number"] for message in found["messages"]] == numbers
+    assert found["count"] == len(numbers)
+    assert found["is_recorded"]
+
+
+def test_a_conversation_that_is_not_there(server):
+    run_id = server.add(12, ("code", "done"), finished=True)
+    found = server.messages()
+    assert (found["messages"], found["count"], found["is_recorded"]) == ([], 0, False)
+    assert server.ask("/api/runs/99-z/messages") == 404
+    for query in (
+        "limit=0",
+        "limit=9999",
+        "after=-1",
+        "after=99999999999",
+        "search=%00",
+        "search=" + "a" * 201,
+    ):
+        assert server.ask(f"/api/runs/{run_id}/messages?{query}") == 422, query
+
+
+def test_a_conversation_shows_no_key(server):
+    server.add(12, ("code", "done"))
+    # As if it had been saved before the program knew the key.
+    server.say("tool_call", id="a", name="read_file", args={"path": KEY})
+    server.say("tool_result", id="a", name="read_file", text=f"key={KEY}")
+    server.messages()
+    assert KEY not in server.text
+    assert server.text.count("[hidden]") == 2
 
 
 def test_the_types_of_the_pages_come_from_this_api():

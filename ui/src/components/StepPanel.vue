@@ -3,7 +3,7 @@ import { computed, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { BUSY_MS, CALM_MS, type StepDetails, usePolling } from '../api'
 import { kindName, type Visit, visitName } from '../timeline'
-import { count, duration, money, when } from '../runs'
+import { conversationPath, count, duration, money, when } from '../runs'
 import DiffView from './DiffView.vue'
 import PageSection from './PageSection.vue'
 import ProblemNote from './ProblemNote.vue'
@@ -72,9 +72,10 @@ const changesNote = computed(() => {
     </dl>
     <ProblemNote v-if="problem" what="The details" :problem="problem" :updated-at="updatedAt" @retry="ask" />
     <template v-if="answer">
-      <p v-if="usesModel && !answer.has_conversation && step.state !== 'running'" class="muted">
+      <p v-if="usesModel && !answer.first_message && step.state !== 'running'" class="muted">
         There is no conversation of this step, so its task and the files that it read are not here. <code>platform-agent clean</code> deletes the old ones.
       </p>
+      <p v-if="answer.first_message"><RouterLink :to="conversationPath(runId, answer.first_message)">Read the conversation of this step</RouterLink></p>
       <p v-if="isEmpty && !usesModel && step.state !== 'running'" class="muted">Nothing else is recorded about this step.</p>
     </template>
   </PageSection>

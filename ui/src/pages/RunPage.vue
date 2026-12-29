@@ -8,7 +8,7 @@ import RunSkeleton from '../components/RunSkeleton.vue'
 import RunTimeline from '../components/RunTimeline.vue'
 import StepPanel from '../components/StepPanel.vue'
 import StateTag from '../components/StateTag.vue'
-import { duration, issueUrl, money, pauseFor, pullRequestUrl, STATES, when } from '../runs'
+import { conversationPath, duration, issueUrl, money, pauseFor, pullRequestUrl, STATES, when } from '../runs'
 import { tell } from '../timeline'
 
 const props = defineProps<{ id: string }>()
@@ -78,6 +78,7 @@ watch(run, (found) => {
       <div><dt>Cost</dt><dd>{{ money(run.cost) }}</dd></div>
       <div><dt>Calls to the model</dt><dd>{{ run.calls }}</dd></div>
     </dl>
+    <RouterLink v-if="run.calls" class="btn primary read" :to="conversationPath(id)">Read the conversation</RouterLink>
     <div class="panel sheet">
       <PageSection name="steps" title="Steps" :note="visits.length ? stepsNote : ''">
         <p v-if="!visits.length" class="muted">{{ isOver ? 'This run is from before the steps were recorded.' : 'No step started yet.' }}</p>

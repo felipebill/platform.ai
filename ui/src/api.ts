@@ -10,6 +10,8 @@ export type StepDetails = components['schemas']['StepDetails']
 export type Plan = components['schemas']['PlanToAnswer']
 export type Answer = components['schemas']['Answer']
 export type NewAnswer = components['schemas']['NewAnswer']
+export type Conversation = components['schemas']['Conversation']
+export type RunMessage = components['schemas']['RunMessage']
 export type Graph = components['schemas']['Graph']
 
 /** While something works, and while nothing does. */
@@ -26,6 +28,12 @@ export const sendAnswer = (runId: string, answer: NewAnswer) =>
     // The server waits for the queue before it answers.
     signal: AbortSignal.timeout(3 * TIMEOUT_MS),
   })
+
+export function readMessages(runId: string, query: { after?: number; before?: number; search?: string }) {
+  const sent = new URLSearchParams()
+  for (const [name, value] of Object.entries(query)) if (value) sent.set(name, String(value))
+  return read<Conversation>(`/api/runs/${encodeURIComponent(runId)}/messages?${sent}`)
+}
 
 async function read<T>(path: string, options: RequestInit = {}): Promise<T> {
   const answer = await fetch(path, { signal: AbortSignal.timeout(TIMEOUT_MS), ...options })

@@ -37,15 +37,16 @@ class StepDetails:
     files: list[str]
     # In a correction, only what is new in it.
     changes: list[FileChange]
-    # False in a step without a model, and after `platform-agent clean`.
-    has_conversation: bool
+    # Its number in the conversation. Empty in a step without a model, and after `platform-agent clean`.
+    first_message: int | None
 
 
 def describe_step(names: Sequence[str], moments: Sequence[Moment], events: Sequence[Event]) -> StepDetails:
     """The last one of `names`, which are the steps of the run until then."""
     states = _states(names, moments)
     before, after, later = (*states, None, None, None)[:3]
-    conversation = _conversation(names, events)
+    numbered = _conversation(names, events)
+    conversation = [event for _, event in numbered]
     texts = _TEXTS.get(names[-1])
     received, done = texts(before, after) if texts and before else ([], [])
     return StepDetails(
@@ -53,7 +54,7 @@ def describe_step(names: Sequence[str], moments: Sequence[Moment], events: Seque
         output=done,
         files=_files(conversation),
         changes=_changes(names[-1], before, after, later),
-        has_conversation=bool(conversation),
+        first_message=numbered[0][0] if numbered else None,
     )
 
 
@@ -69,12 +70,13 @@ def _states(names: Sequence[str], moments: Sequence[Moment]) -> list[RunState]:
     return states if states[0].get("version") == STATE_VERSION else []
 
 
-def _conversation(names: Sequence[str], events: Sequence[Event]) -> list[Event]:
+def _conversation(names: Sequence[str], events: Sequence[Event]) -> list[tuple[int, Event]]:
     """By order and not by time, because the clocks of the agent and of the database can differ.
 
     Between two visits to a step with a model there is always another one that records something.
     """
-    visits = [list(group) for step, group in groupby(events, lambda event: event.step) if step == names[-1]]
+    numbered = enumerate(events, 1)
+    visits = [list(group) for step, group in groupby(numbered, lambda one: one[1].step) if step == names[-1]]
     number = names.count(names[-1]) - 1
     return visits[number] if number < len(visits) else []
 

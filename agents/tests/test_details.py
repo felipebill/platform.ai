@@ -55,10 +55,10 @@ def test_each_visit_shows_its_own_answer_files_and_changes(gateway, saved):  # n
     issue, first, check, rejected, second, _, approved, publish = [step for _, step in found]
 
     assert gateway.issue["title"] in texts(issue.output)["Text of the issue"]
-    assert not issue.has_conversation
+    assert issue.first_message is None
 
     assert first.files == ["README.md"]
-    assert first.has_conversation
+    assert first.first_message == 1
     assert "Instructions of the agent" in texts(first.input)
     assert "<problems>" not in texts(first.input)["Task for the model"]
     [change] = first.changes
@@ -117,7 +117,7 @@ def test_a_deleted_conversation_leaves_the_result(gateway, saved):  # noqa: F811
     with psycopg.connect(DATABASE_URL) as connection:
         connection.execute("DELETE FROM conversation_events WHERE run_id = %s", (run_id,))
     step = details(run_id)[1][1]
-    assert not step.has_conversation
+    assert step.first_message is None
     assert step.files == []
     assert step.output
     assert step.changes

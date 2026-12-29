@@ -49,7 +49,7 @@ export const makeDetails = (changes: Partial<StepDetails> = {}): StepDetails => 
   output: [],
   files: [],
   changes: [],
-  has_conversation: false,
+  first_message: null,
   ...changes,
 })
 

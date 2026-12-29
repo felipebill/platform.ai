@@ -11,6 +11,7 @@ import psycopg
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
+from langgraph.errors import GraphInterrupt
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import RetryPolicy, interrupt
@@ -54,7 +55,7 @@ def build(steps: Steps | None, checkpoints: BaseCheckpointSaver | None = None) -
         if metadata is PERSON:
             action = _wait_for_person(action)
         if steps is not None:
-            action = _with_time(steps, action)
+            action = _recorded(steps, name, _with_time(steps, action))
             if steps.before_step:
                 action = _after(steps.before_step, action)
             action = _with_name(name, action)
@@ -113,6 +114,18 @@ def _with_time(steps: Steps, step: Callable[[RunState], RunState]) -> Callable[[
     return action
 
 
+def _recorded(
+    steps: Steps, name: str, step: Callable[[RunState], RunState]
+) -> Callable[[RunState], RunState]:
+    """When each attempt of a step started and how it ended."""
+
+    def action(state: RunState) -> RunState:
+        with steps.history.step(name, pause=GraphInterrupt):
+            return step(state)
+
+    return action
+
+
 def _with_name(name: str, step: Callable[[RunState], RunState]) -> Callable[[RunState], RunState]:
     """Each line of the log says its step."""
 
@@ -138,6 +151,33 @@ def _diagram_only(state: RunState) -> RunState:
     raise AgentError("the diagram graph cannot run steps")
 
 
+def describe() -> dict[str, list[dict[str, str | None]]]:
+    """The steps in the order of `build`, and where each one can go. Nothing is the start or the end."""
+    graph = build(None).get_graph()
+    ends = (START, END)
+    steps = [
+        {"name": name, "kind": _kind(name, node.metadata)}
+        for name, node in graph.nodes.items()
+        if name not in ends
+    ]
+    edges = [
+        {
+            "source": None if edge.source == START else edge.source,
+            "target": None if edge.target == END else edge.target,
+            "label": str(edge.data or ""),
+        }
+        for edge in graph.edges
+    ]
+    return {"steps": steps, "edges": edges}
+
+
+def _kind(name: str, metadata: dict[str, str] | None) -> str:
+    kind = (metadata or {}).get("kind")
+    if kind not in STEP_STYLES:
+        raise AgentError(f"graph step '{name}' must declare a supported type")
+    return kind
+
+
 def mermaid() -> str:
     """Draw the compiled workflow locally, without creating the services a run needs."""
     graph = build(None).get_graph()
@@ -148,10 +188,7 @@ def mermaid() -> str:
         elif name == END:
             lines.append(f"    {name}([End])")
         else:
-            kind = (node.metadata or {}).get("kind")
-            if kind not in STEP_STYLES:
-                raise AgentError(f"graph step '{name}' must declare a supported type")
-            lines.append(f'    {name}["{name}"]:::{kind}')
+            lines.append(f'    {name}["{name}"]:::{_kind(name, node.metadata)}')
 
     for edge in sorted(graph.edges, key=lambda edge: (edge.source, edge.target, str(edge.data))):
         arrow = "-.->" if edge.conditional else "-->"

@@ -261,6 +261,27 @@ platform-agent writes               # the last 20
 - **A write that GitHub refused** has its error. Keys and tokens are replaced by `[hidden]`.
 - **Older runs have no records**, and `platform-agent clean` does not delete them.
 
+### Read the runs from the local API
+
+The pages of the UI will read everything from one place ([ADR 0007](../docs/adr/0007-local-ui-with-vue.md)). There are no pages yet, but you can already use it:
+
+```bash
+platform-agent ui
+curl http://127.0.0.1:4100/api/runs
+```
+
+| Address | What it answers |
+|---|---|
+| `/api/runs` | The runs, with their state, cost and pull request. What needs you comes first. `?state=failed` shows only one state, and `?limit=20` a shorter list |
+| `/api/runs/12-1f3a9c07` | One run and its steps: state, start, end, attempts, tokens, cost and error |
+| `/api/graph` | The steps that a run can have, their type and where each one can go |
+
+- **It changes nothing.** Its connections to Postgres are read-only, so the database refuses any change.
+- **It listens only on this computer**, and refuses the requests of other websites. There is no login, because a program that runs as you can read `agents/.env` anyway.
+- **A step appears again** each time that the run comes back to it. Another attempt after an error is the same one, with a higher number in `attempts`.
+- **`stopped`** is a run whose process disappeared. Only Redis knows it, so without `PLATFORM_REDIS_URL` it appears as `running`. A dry run always does, because it takes no lock.
+- **Older runs have no steps**, because they are recorded since v0.7.0. The older ones that you started in the terminal are not in the list.
+
 ### Look at the failed tasks
 
 After 3 attempts, the agent gives up on a task, so that it does not spend more or delay the others. It comments the reason on the issue. To see all of them, and to try one again:

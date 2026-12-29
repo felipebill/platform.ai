@@ -8,10 +8,11 @@ from platform_agent.conversation import Recorder
 from platform_agent.errors import AgentError, Refused
 from platform_agent.github import Comment, File, Issue, PullRequest
 from platform_agent.graph import build, run_graph
+from platform_agent.history import RunHistory
 from platform_agent.runtime import Agent, Gateway
 from platform_agent.spending import RunBudget
 from platform_agent.steps import Steps
-from test_run import FakeEvents, FakeModelCalls
+from test_run import FakeEvents, FakeHistory, FakeModelCalls
 
 ISSUE = Issue(12, "Explain how to run", "Add a section.", "open", "me", frozenset({"agent", "docs"}))
 PULL_REQUEST = PullRequest(50, "https://github.com/me/app/pull/50", "", "agent/issue-12-1", "c1", frozenset())
@@ -59,6 +60,7 @@ class StepsWithoutAgent(Steps):
             Gateway("http://unused", {"coder": "sk-virtual"}),
             RunBudget(FakeModelCalls(), "12-test"),
             Recorder(FakeEvents(), "12-test", "me/app"),
+            RunHistory(FakeHistory(), "12-test", str),
             reviewer=Agent("reviewer", "Prompt", ()),
             planner=Agent("planner", "Prompt", ()),
         )

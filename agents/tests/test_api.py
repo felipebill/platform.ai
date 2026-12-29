@@ -1,0 +1,404 @@
+"""The local API, with a real server, because the rules are about what a browser sends.
+
+They need TEST_DATABASE_URL, an empty database. The CI sets it.
+"""
+
+import http.client
+import json
+import threading
+import time
+
+import psycopg
+import pytest
+import uvicorn
+from platform_agent import api, cli
+from platform_agent.cancellations import open_cancellations
+from platform_agent.errors import AgentError, ServiceError
+from platform_agent.github import task_key
+from platform_agent.hiding import hide_secrets
+from platform_agent.history import open_history
+from platform_agent.runs import open_runs
+from platform_agent.spending import open_model_calls
+from platform_agent.tokens import Tokens
+from platform_agent.writes import open_writes
+from test_checkpoints import DATABASE_URL
+from test_locks import event
+
+pytestmark = pytest.mark.skipif(not DATABASE_URL, reason="TEST_DATABASE_URL is not set")
+
+KEY = "sk-virtual-coder"
+TABLES = ("runs", "step_visits", "requests", "model_calls", "cancellations", "github_writes", "run_times")
+
+
+class Server:
+    """The API on a free port, and the records that it reads."""
+
+    def __init__(self, history, calls, cancellations, writes):
+        self.history = history
+        self.calls = calls
+        self.cancellations = cancellations
+        self.requests = cancellations.requests
+        self.writes = writes
+        # The tasks that somebody is working on. None when nobody knows.
+        self.held = set()
+        self.database_url = DATABASE_URL
+
+    def ask(self, path, method="GET", **headers):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        headers = {name.replace("_", "-"): value for name, value in headers.items()}
+        connection.request(method, path, headers=headers)
+        answer = connection.getresponse()
+        self.headers = answer.headers
+        self.text = answer.read().decode()
+        connection.close()
+        return answer.status
+
+    def get(self, path):
+        assert self.ask(path) == 200, self.text
+        return json.loads(self.text)
+
+    def add(self, number, *steps, dry_run=False, finished=False):
+        """A run that a person started, with the state of each step."""
+        run_id = f"{number}-a"
+        self.history.start_run(run_id, "me/app", number, "coder", dry_run=dry_run)
+        for step, state in steps:
+            visit = self.history.start_step(run_id, step)
+            if state != "running":
+                self.history.end_step(visit, state, 1, "GitHub is down" if state == "failed" else "")
+        if finished:
+            self.history.finish_run(run_id)
+        return run_id
+
+    def add_request(self, number, state="waiting", reason=""):
+        """A run of the workers."""
+        found = event(f"r{number}", task_key("me/app", number))
+        self.requests.add(found, f"{number}-a")
+        if state != "waiting":
+            attempt = self.requests.start(found.request_id, found.task_key, "unused")
+            if state != "running":
+                self.requests.end(attempt, state, reason)
+        return f"{number}-a"
+
+    def state(self, run_id):
+        return self.get(f"/api/runs/{run_id}")["run"]["state"]
+
+
+@pytest.fixture
+def server():
+    with (
+        open_history(DATABASE_URL) as history,
+        open_model_calls(DATABASE_URL) as calls,
+        open_cancellations(DATABASE_URL) as cancellations,
+        open_writes(DATABASE_URL) as writes,
+    ):
+        for table in TABLES:
+            history.connection.execute(f"DELETE FROM {table}")  # noqa: S608
+        found = Server(history, calls, cancellations, writes)
+
+        def find_held(keys):
+            return None if found.held is None else found.held & set(keys)
+
+        with api.listen(0) as listener:
+            found.port = listener.getsockname()[1]
+            app = api.create_app(
+                lambda: open_runs(found.database_url, find_held),
+                lambda text: hide_secrets(text, [KEY]),
+                found.port,
+            )
+            running = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
+            thread = threading.Thread(target=running.run, args=([listener],))
+            thread.start()
+            while not running.started:
+                time.sleep(0.01)
+            yield found
+            running.should_exit = True
+            thread.join()
+
+
+def test_a_run_is_read_while_it_works_and_after_it_ended(server):
+    server.held = {task_key("me/app", 12)}
+    run_id = server.add(12, ("read", "done"), ("code", "running"))
+    server.history.save_title(run_id, "Fix the login")
+    found = server.get(f"/api/runs/{run_id}")
+    assert found["run"].items() >= {
+        "id": run_id, "repository": "me/app", "issue": 12, "title": "Fix the login", "agent": "coder",
+        "state": "running", "step": "code", "finished_at": None, "pull_request": None,
+    }.items()  # fmt: skip
+    assert [(step["step"], step["state"]) for step in found["steps"]] == [
+        ("read", "done"),
+        ("code", "running"),
+    ]
+    assert found["steps"][0]["ended_at"]
+    assert found["steps"][1]["ended_at"] is None
+
+    server.held = set()
+    server.history.end_step(server.history.start_step(run_id, "code"), "done", 1, "")
+    server.history.finish_run(run_id)
+    found = server.get(f"/api/runs/{run_id}")
+    assert found["run"]["state"] == "finished"
+    assert found["run"]["finished_at"]
+    assert found["steps"][1]["attempts"] == 2
+
+
+def test_each_step_has_only_its_own_calls(server):
+    run_id = "12-a"
+    server.history.start_run(run_id, "me/app", 12, "coder", dry_run=False)
+    used = {
+        "read": [],
+        "code": [("coder", Tokens(110, 100, 10, 50, 0), 0.25), ("coder", Tokens(220, 200, 20, 0, 0), 0.5)],
+        "review": [("reviewer", Tokens(30), None)],
+    }
+    for step, calls in used.items():
+        visit = server.history.start_step(run_id, step)
+        for agent, tokens, cost in calls:
+            server.calls.add(run_id, agent, "model", tokens, cost, f"version of {agent}")
+        server.history.end_step(visit, "done", 1, "")
+    found = server.get(f"/api/runs/{run_id}")
+    names = ("agent", "version", "calls", "tokens", "input_tokens", "output_tokens", "cached_tokens", "cost")
+    assert [tuple(step[name] for name in names) for step in found["steps"]] == [
+        (None, None, 0, 0, None, None, None, 0),
+        ("coder", "version of coder", 2, 330, 300, 30, 50, 0.75),
+        # The gateway did not say more, and a zero would be wrong.
+        ("reviewer", "version of reviewer", 1, 30, None, None, None, 0),
+    ]
+    assert (found["run"]["calls"], found["run"]["cost"]) == (3, 0.75)
+
+
+@pytest.mark.parametrize(
+    ("steps", "held", "state"),
+    [
+        ([], True, "running"),
+        ([], False, "stopped"),
+        ([("code", "running")], False, "stopped"),
+        # Nobody knows without Redis.
+        ([("code", "running")], None, "running"),
+        ([("read", "done")], True, "running"),
+        ([("read", "done")], False, "stopped"),
+        ([("code", "failed")], False, "failed"),
+        # It waits some seconds to try again.
+        ([("code", "failed")], True, "running"),
+        ([("code", "stopped")], False, "stopped"),
+        ([("approve", "waiting")], False, "waiting for a person"),
+    ],
+)
+def test_the_state_of_a_run_that_a_person_started(server, steps, held, state):
+    server.held = {task_key("me/app", 12)} if held else held if held is None else set()
+    run_id = server.add(12, *steps)
+    found = server.get(f"/api/runs/{run_id}")
+    assert found["run"]["state"] == state
+    assert found["run"]["reason"] == ("GitHub is down" if state == "failed" else "")
+    if steps:
+        # Never a step that works in a run that does not, nor the contrary.
+        assert (found["steps"][-1]["state"] == "running") <= (state == "running")
+        assert (found["steps"][-1]["state"] == "failed") <= (state == "failed")
+
+
+def test_nobody_knows_if_a_dry_run_stopped(server):
+    """It takes no lock."""
+    assert server.state(server.add(12, ("code", "running"), dry_run=True)) == "running"
+
+
+@pytest.mark.parametrize("state", ["waiting", "running", "finished", "failed", "waiting for a person"])
+def test_the_state_of_a_run_of_the_workers(server, state):
+    server.held = {task_key("me/app", 12)} if state == "running" else set()
+    run = server.get(f"/api/runs/{server.add_request(12, state, 'no budget')}")["run"]
+    assert (run["state"], run["repository"], run["issue"]) == (state, "me/app", 12)
+    assert run["title"]
+    assert run["reason"] == ("no budget" if state == "failed" else "")
+
+
+def test_a_worker_that_disappeared_left_its_run_stopped(server):
+    assert server.state(server.add_request(12, "running")) == "stopped"
+
+
+def test_a_person_continues_what_the_workers_left(server):
+    run_id = server.add_request(12, "failed", "no budget")
+    server.add(12, ("code", "running"))
+    server.held = {task_key("me/app", 12)}
+    assert server.state(run_id) == "running"
+    server.history.finish_run(run_id)
+    assert server.state(run_id) == "finished"
+
+
+def test_a_cancelled_run_has_no_step_that_works(server):
+    run_id = server.add(12, ("code", "running"))
+    server.cancellations.add(run_id, "maria")
+    found = server.get(f"/api/runs/{run_id}")
+    assert (found["run"]["state"], found["steps"][0]["state"]) == ("cancelled", "cancelled")
+    # It is a user of the computer.
+    assert "maria" not in server.text
+
+
+def test_the_list_starts_with_what_needs_a_person(server):
+    server.add(1, finished=True)
+    server.add(2, ("approve", "waiting"))
+    server.add_request(3)
+    server.add(4, ("code", "failed"))
+    server.add(5, ("approve", "waiting"))
+    found = server.get("/api/runs")
+    assert [run["id"] for run in found["runs"]] == ["5-a", "2-a", "4-a", "3-a", "1-a"]
+    assert found["counts"] == {
+        "waiting for a person": 2, "failed": 1, "stopped": 0, "running": 0, "waiting": 1, "finished": 1,
+        "cancelled": 0,
+    }  # fmt: skip
+    found = server.get("/api/runs?state=waiting%20for%20a%20person&limit=1")
+    assert [run["id"] for run in found["runs"]] == ["5-a"]
+    assert found["counts"]["finished"] == 1
+
+
+def test_a_run_has_its_pull_request(server):
+    run_id = server.add(12, finished=True)
+    values = {"run_id": run_id, "step": "publish", "agent": "coder", "repository": "me/app", "key": ""}
+    number = server.writes.start({**values, "kind": "pull request", "target": "b", "pull_request": None})
+    server.writes.end(number, "done", "https://github.com/me/app/pull/50", "", 50)
+    assert server.get(f"/api/runs/{run_id}")["run"]["pull_request"] == 50
+
+
+def test_the_graph_has_the_type_of_each_step(server):
+    found = server.get("/api/graph")
+    kinds = {step["name"]: step["kind"] for step in found["steps"]}
+    assert (kinds["code"], kinds["check"], kinds["approve"]) == ("model", "code", "person")
+    assert found["steps"][0]["name"] == "read"
+    assert {"source": None, "target": "read", "label": ""} in found["edges"]
+    assert {"source": "publish", "target": None, "label": ""} in found["edges"]
+    assert {"source": "review", "target": "code", "label": "problems to correct"} in found["edges"]
+
+
+def test_no_key_or_token_appears(server):
+    run_id = server.add(12, ("read", "done"))
+    server.history.save_title(run_id, f"Use {KEY}")
+    server.history.end_step(server.history.start_step(run_id, "code"), "failed", 1, "ghp_" + "a" * 36)
+    for path in ("/api/runs", f"/api/runs/{run_id}"):
+        server.get(path)
+        assert "[hidden]" in server.text
+        assert KEY not in server.text
+        assert "ghp_" not in server.text
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Host": "evil.example"},
+        {"Host": "evil.example:{port}"},
+        {"Host": "127.0.0.1"},
+        {"Host": "127.0.0.1.evil.example:{port}"},
+        {"Sec_Fetch_Site": "cross-site"},
+        # Another port of this machine.
+        {"Sec_Fetch_Site": "same-site"},
+        {"Sec_Fetch_Site": "same-site", "Origin": "http://127.0.0.1:{port}"},
+        {"Origin": "https://evil.example"},
+        {"Origin": "http://127.0.0.1:1"},
+        {"Origin": "null"},
+    ],
+)
+def test_a_request_of_another_site_is_refused(server, headers):
+    run_id = server.add(12)
+    headers = {name: value.format(port=server.port) for name, value in headers.items()}
+    for path in ("/api/runs", f"/api/runs/{run_id}", "/api/graph", "/api/openapi.json", "/nothing"):
+        assert server.ask(path, **headers) == 403
+        assert run_id not in server.text
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {},
+        {"Host": "localhost:{port}"},
+        {"Sec_Fetch_Site": "same-origin"},
+        {"Sec_Fetch_Site": "none"},
+        {"Origin": "http://127.0.0.1:{port}"},
+        {"Host": "localhost:{port}", "Origin": "http://localhost:{port}"},
+    ],
+)
+def test_our_own_address_is_accepted(server, headers):
+    assert server.ask("/api/runs", **{k: v.format(port=server.port) for k, v in headers.items()}) == 200
+    # Another site cannot read the answer or show it in a frame, and nothing keeps it.
+    assert server.headers["Cross-Origin-Resource-Policy"] == "same-origin"
+    assert "frame-ancestors 'none'" in server.headers["Content-Security-Policy"]
+    assert server.headers["Cache-Control"] == "no-store"
+    assert "Access-Control-Allow-Origin" not in server.headers
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
+def test_no_method_changes_a_run(server, method):
+    run_id = server.add(12)
+    for path in ("/api/runs", f"/api/runs/{run_id}", "/api/graph"):
+        assert server.ask(path, method) == 405
+
+
+def test_the_database_refuses_a_change():
+    with open_runs(DATABASE_URL, lambda keys: None) as runs:
+        with pytest.raises(psycopg.errors.ReadOnlySqlTransaction):
+            runs.connection.execute("DELETE FROM runs")
+        runs.connection.rollback()
+
+
+def test_what_does_not_exist_is_explained(server):
+    assert server.ask("/api/runs/12-nothing") == 404
+    assert "there is no run 12-nothing" in server.text
+    assert server.ask("/api/runs/12%00") == 422
+    assert server.ask("/api/runs?state=lost") == 422
+    # This page would load scripts from another site.
+    assert server.ask("/docs") == 404
+
+
+def test_a_problem_in_the_database_is_only_in_the_terminal(server, capsys):
+    server.database_url = "postgresql://nobody:secret@127.0.0.1:1/x"
+    assert server.ask("/api/runs") == 503
+    assert "127.0.0.1" not in server.text
+    assert "cannot read the runs in the database" in capsys.readouterr().out
+
+
+@pytest.fixture
+def command(monkeypatch, tmp_path):
+    """`platform-agent ui`, until the moment when it would listen. Returns its API."""
+    monkeypatch.setattr(cli, "ENV_FILE", tmp_path / ".env")
+    monkeypatch.setenv("PLATFORM_DATABASE_URL", DATABASE_URL)
+    monkeypatch.delenv("PLATFORM_REDIS_URL", raising=False)
+    monkeypatch.setattr(cli.api, "create_app", lambda open_runs, clean, port: (open_runs, clean, port))
+    served = []
+    monkeypatch.setattr(cli.api, "serve", lambda app, port: served.append(app))
+
+    def start(*options):
+        monkeypatch.setattr("sys.argv", ["platform-agent", "ui", *options])
+        cli.main()
+        return served[-1]
+
+    return start
+
+
+def test_the_command_reads_the_runs_without_redis(server, command, monkeypatch):
+    run_id = server.add(12, ("code", "running"))
+    monkeypatch.setenv("LITELLM_KEY_CODER", "a-key-of-the-settings")
+    open_them, clean, port = command()
+    assert port == 4100
+    assert clean("with a-key-of-the-settings") == "with [hidden]"
+    with open_them() as runs:
+        assert runs.find(run_id)[0].state == "running"
+
+
+def test_the_runs_are_still_shown_when_redis_does_not_answer(server, command, monkeypatch, capsys):
+    run_id = server.add(12, ("code", "running"))
+
+    def fail(url):
+        raise ServiceError("Redis does not answer")
+
+    monkeypatch.setenv("PLATFORM_REDIS_URL", "redis://unused")
+    monkeypatch.setattr(cli, "open_locks", fail)
+    open_them, _, _ = command()
+    with open_them() as runs:
+        assert runs.find(run_id)[0].state == "running"
+    assert "nobody knows which runs stopped" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("port", ["80", "65536", "x"])
+def test_a_wrong_port_is_refused(command, port):
+    with pytest.raises(SystemExit):
+        command("--port", port)
+
+
+def test_a_port_that_is_used_is_explained():
+    with api.listen(0) as listener:
+        port = listener.getsockname()[1]
+        with pytest.raises(AgentError, match=f"cannot listen on 127.0.0.1:{port}"), api.listen(port):
+            pass

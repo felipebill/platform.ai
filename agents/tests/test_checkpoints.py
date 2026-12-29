@@ -15,6 +15,7 @@ from platform_agent.cancellations import open_cancellations
 from platform_agent.conversation import open_conversations
 from platform_agent.errors import AgentError
 from platform_agent.graph import open_checkpoints
+from platform_agent.history import open_history
 from platform_agent.runtime import Usage
 from platform_agent.spending import open_model_calls
 from platform_agent.writes import open_writes
@@ -39,6 +40,7 @@ def saved(request, gateway, monkeypatch):  # noqa: F811
     monkeypatch.setattr(cli, "open_model_calls", open_model_calls)
     monkeypatch.setattr(cli, "open_conversations", open_conversations)
     monkeypatch.setattr(cli, "open_cancellations", open_cancellations)
+    monkeypatch.setattr(cli, "open_history", open_history)
     monkeypatch.setattr(cli, "open_writes", open_writes)
 
     def everything():

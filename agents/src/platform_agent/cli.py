@@ -9,7 +9,7 @@ import signal
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from contextlib import contextmanager, nullcontext
 from importlib.metadata import version
 from pathlib import Path
@@ -18,7 +18,7 @@ from urllib.parse import unquote, urlsplit
 from confluent_kafka import Message
 from dotenv import dotenv_values
 
-from . import log
+from . import api, log
 from .attempts import Claim, End, Failure, claim, open_requests
 from .cancellations import Cancellations, open_cancellations
 from .conversation import Event, EventStore, Recorder, open_conversations
@@ -47,6 +47,8 @@ from .graph import (
     saved_state,
 )
 from .guardrails import AGENT_LABEL, MAX_TASK_ATTEMPTS
+from .hiding import hide_secrets
+from .history import History, RunHistory, open_history
 from .intake import take_requests
 from .jira import Jira
 from .jira_source import SOURCE as JIRA
@@ -57,6 +59,7 @@ from .log import say, warn
 from .mcp import McpClient
 from .publisher import what_is_left
 from .reporting import cancelled_comment, failure_comment, started_comment
+from .runs import open_runs
 from .runtime import Gateway
 from .spending import ModelCalls, RunBudget, open_model_calls
 from .status import _ORDER, describe_tasks, read_tasks
@@ -126,6 +129,8 @@ def main() -> None:
         "of", nargs="?", metavar="RUN|VERSION", help="what a run used, or the content of a version"
     )
     commands.add_parser("clean", help="delete the conversations older than PLATFORM_CONVERSATION_DAYS")
+    ui_parser = commands.add_parser("ui", help="serve the runs to the pages, only on this computer")
+    ui_parser.add_argument("--port", type=_port, default=api.PORT, help="default: %(default)s")
     commands.add_parser("graph", help="print the workflow as Mermaid")
     args = parser.parse_args()
 
@@ -166,6 +171,8 @@ def main() -> None:
             print_writes(env, args.repo, args.of)
         elif args.command == "versions":
             print_versions(env, args.of)
+        elif args.command == "ui":
+            serve_ui(env, args.port)
         elif args.command == "clean":
             clean(env)
         else:
@@ -190,14 +197,18 @@ def _configure_log(env: dict[str, str | None], command: str) -> None:
     kind = env.get("PLATFORM_LOG") or "text"
     if kind not in ("text", "json"):
         raise AgentError(f"PLATFORM_LOG must be text or json, not {kind!r}")
+    log.configure(as_json=kind == "json" and command in ("source", "worker"), secrets=_secrets(env))
+
+
+def _secrets(env: dict[str, str | None]) -> list[str]:
+    """The ones of our settings, which no text can have."""
     secrets = [*all_keys(env), env.get("JIRA_API_TOKEN") or ""]
     for name in ("PLATFORM_DATABASE_URL", "PLATFORM_REDIS_URL"):
         password = urlsplit(env.get(name) or "").password or ""
         # In a URL, a password can be written in another way.
         secrets += [password, unquote(password)]
     # A very short one would hide parts of other words, and it protects nothing.
-    secrets = [secret for secret in secrets if len(secret) >= 6]
-    log.configure(as_json=kind == "json" and command in ("source", "worker"), secrets=secrets)
+    return [secret for secret in secrets if len(secret) >= 6]
 
 
 def _exit(message: str) -> SystemExit:
@@ -233,11 +244,13 @@ def run(
         open_checkpoints(database_url) as checkpoints,
         open_model_calls(database_url) as calls,
         open_conversations(database_url) as events,
+        open_history(database_url) as history,
         open_cancellations(database_url) as cancellations,
         _lock(env, state) as check_lock,
     ):
         budget, before_write = _with_cancel(cancellations, calls, run_id, check_lock)
-        steps = _steps(env, state, budget, events, before_write)
+        steps = _steps(env, state, budget, events, history, before_write)
+        history.start_run(run_id, repo, number, agent_name, dry_run=dry_run)
         say(f"Run {run_id}. If it stops: platform-agent continue {run_id}")
         _run_and_explain(env, steps, checkpoints, run_id, state)
 
@@ -248,6 +261,7 @@ def continue_run(env: dict[str, str | None], run_id: str) -> None:
         open_checkpoints(database_url) as checkpoints,
         open_model_calls(database_url) as calls,
         open_conversations(database_url) as events,
+        open_history(database_url) as history,
         open_cancellations(database_url) as cancellations,
     ):
         state = saved_state(checkpoints, run_id)
@@ -256,9 +270,13 @@ def continue_run(env: dict[str, str | None], run_id: str) -> None:
             raise AgentError(f"run {run_id} is from another version, which cannot be continued")
         with _lock(env, state) as check_lock:
             budget, before_write = _with_cancel(cancellations, calls, run_id, check_lock)
-            steps = _steps(env, state, budget, events, before_write)
+            steps = _steps(env, state, budget, events, history, before_write)
             step = next_step(steps, checkpoints, run_id)
+            history.start_run(
+                run_id, state["repo"], state["number"], state["agent"], dry_run=state["dry_run"]
+            )
             if step is None:
+                history.finish_run(run_id)
                 say(f"Run {run_id} already finished.")
                 return
             say(f"Continuing run {run_id} from the step '{step}'")
@@ -475,6 +493,7 @@ def _run_request(
         open_checkpoints(database_url) as checkpoints,
         open_model_calls(database_url) as calls,
         open_conversations(database_url) as events,
+        open_history(database_url) as history,
         open_cancellations(database_url) as cancellations,
     ):
         repo, number = _issue(event)
@@ -492,7 +511,8 @@ def _run_request(
         if state.get("version") != STATE_VERSION:
             raise Refused(f"run {run_id} is from another version, which cannot be continued")
         budget, _ = _with_cancel(cancellations, calls, run_id, None)
-        steps = _steps(env, state, budget, events, current.check, before_step)
+        steps = _steps(env, state, budget, events, history, current.check, before_step)
+        history.start_run(run_id, repo, number, event.agent, dry_run=False)
         steps.on_start = lambda: _try_to_comment_start(env, repo, number, event.agent, current)
         if saved and next_step(steps, checkpoints, run_id) is None:
             # The worker stopped after the last step, and before it could record the end.
@@ -778,6 +798,43 @@ def print_versions(env: dict[str, str | None], of: str | None) -> None:
         print(_printable(line))
 
 
+def serve_ui(env: dict[str, str | None], port: int) -> None:
+    """The API of the local pages (ADR 0007). It reads the records, and cannot change them."""
+    database_url = _database_url(env)
+    redis_url = env.get("PLATFORM_REDIS_URL")
+    # Creates the tables that are missing, because the connections of the API cannot.
+    with (
+        open_history(database_url),
+        open_model_calls(database_url),
+        open_cancellations(database_url),
+        open_writes(database_url),
+    ):
+        pass
+
+    def find_held(task_keys: Collection[str]) -> Collection[str] | None:
+        if not redis_url:
+            return None
+        try:
+            with open_locks(redis_url) as locks:
+                return {key for key in task_keys if locks.is_held(key)}
+        except ServiceError as error:
+            # The records are still worth showing.
+            warn(f"nobody knows which runs stopped: {error}")
+            return None
+
+    secrets = _secrets(env)
+    app = api.create_app(
+        lambda: open_runs(database_url, find_held), lambda text: hide_secrets(text, secrets), port
+    )
+    api.serve(app, port)
+
+
+def _port(value: str) -> int:
+    if not value.isdecimal() or not 1024 <= int(value) <= 65535:
+        raise argparse.ArgumentTypeError("must be a number from 1024 to 65535")
+    return int(value)
+
+
 def _describe_tokens(calls: list[Event]) -> str:
     """The sum of a run. The calls from before the numbers were recorded are only in the total."""
     text = f"{len(calls)} calls to the model, with {sum(call.tokens for call in calls):,} tokens."
@@ -835,6 +892,8 @@ def _run_and_explain(
         # A run that ended without an error and has a next step waits for a person.
         if next_step(steps, checkpoints, run_id):
             say(f"Waiting for your answer on the issue. After it: platform-agent continue {run_id}")
+        else:
+            steps.history.history.finish_run(run_id)
     except Refused as error:
         _record_error(steps, checkpoints, run_id, error)
         # The owner did not approve this issue, or took the approval back. Nothing is written there.
@@ -904,6 +963,7 @@ def _steps(
     state: RunState,
     budget: RunBudget,
     events: EventStore,
+    history: History,
     before_write: Callable[[], None] | None = None,
     before_step: Callable[[], None] | None = None,
 ) -> Steps:
@@ -940,6 +1000,7 @@ def _steps(
         gateway,
         budget,
         recorder,
+        RunHistory(history, state["run_id"], recorder.clean),
         reviewer=reviewer,
         planner=planner,
         comments=comments,

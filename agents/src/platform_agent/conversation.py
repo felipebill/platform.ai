@@ -189,11 +189,14 @@ class Recorder:
             self.add("error", {"type": type(error).__name__, "text": str(error)}, step=step, agent=agent)
             self.last_error = error
 
+    def clean(self, text: str) -> str:
+        text = hide_secrets(text, self.secrets)
+        # Postgres refuses these two, and a model can write them.
+        return text.replace("\0", "\ufffd").encode("utf-8", "replace").decode("utf-8")
+
     def _clean(self, value: Any) -> Any:
         if isinstance(value, str):
-            value = hide_secrets(value, self.secrets)
-            # Postgres refuses these two, and a model can write them.
-            return value.replace("\0", "\ufffd").encode("utf-8", "replace").decode("utf-8")
+            return self.clean(value)
         if isinstance(value, dict):
             return {self._clean(key): self._clean(item) for key, item in value.items()}
         if isinstance(value, list | tuple):

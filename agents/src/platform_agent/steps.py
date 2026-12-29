@@ -15,6 +15,7 @@ from .errors import AgentError, Cancelled, NoTimeError, Refused, ServiceError
 from .formatting import SETTINGS_FILE, PythonFormatter
 from .github import Comment, File, Issue, PullRequest, Repository, comment_on, label_of
 from .guardrails import MAX_REVIEWS, check_contents, check_issue, check_text
+from .history import RunHistory
 from .locks import TaskLost
 from .log import say, warn
 from .planner import (
@@ -82,6 +83,7 @@ class Steps:
         gateway: Gateway,
         budget: RunBudget,
         recorder: Recorder,
+        history: RunHistory,
         *,
         reviewer: Agent,
         planner: Agent,
@@ -110,11 +112,13 @@ class Steps:
         self.gateway = gateway
         self.budget = budget
         self.recorder = recorder
+        self.history = history
 
     def read(self, state: RunState) -> RunState:
         """Read the issue and its open pull request, and refuse what the owner did not approve."""
         issue = self._approved_issue(state["number"])
         say(f"Issue #{issue.number}: {issue.title}")
+        self.history.save_title(issue.title)
 
         pull_request = self.repository.open_pull_request(branch_prefix(issue))
         if pull_request:

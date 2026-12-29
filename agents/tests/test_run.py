@@ -88,6 +88,31 @@ class FakeModelCalls:
         return len(costs), sum(costs)
 
 
+class FakeHistory:
+    """The tables of the runs and of their steps, in memory."""
+
+    def __init__(self):
+        self.titles = {}
+        self.finished = set()
+        self.steps = []
+
+    def start_run(self, run_id, repo, issue, agent, *, dry_run):
+        self.titles.setdefault(run_id, "")
+
+    def save_title(self, run_id, title):
+        self.titles[run_id] = title
+
+    def finish_run(self, run_id):
+        self.finished.add(run_id)
+
+    def start_step(self, run_id, step):
+        self.steps.append([run_id, step, "running", ""])
+        return len(self.steps) - 1, 1
+
+    def end_step(self, visit, state, seconds, error):
+        self.steps[visit[0]][2:] = [state, error]
+
+
 class FakeCancellations:
     """No run is cancelled. The tests of the cancellation use the database."""
 
@@ -423,6 +448,8 @@ def gateway(monkeypatch, tmp_path):
     server.model_calls = FakeModelCalls()
     monkeypatch.setattr(cli, "open_model_calls", lambda url: nullcontext(server.model_calls))
     monkeypatch.setattr(cli, "open_cancellations", lambda url: nullcontext(FakeCancellations()))
+    server.history = FakeHistory()
+    monkeypatch.setattr(cli, "open_history", lambda url: nullcontext(server.history))
     server.record = FakeWrites()
     monkeypatch.setattr(cli, "open_writes", lambda url: nullcontext(server.record))
     server.events = FakeEvents()

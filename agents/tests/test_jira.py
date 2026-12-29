@@ -90,7 +90,7 @@ class Handler(BaseHTTPRequestHandler):
 @pytest.fixture
 def jira(gateway, monkeypatch):  # noqa: F811
     server = FakeJira()
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
     monkeypatch.setenv("JIRA_URL", server.url)
     monkeypatch.setenv("JIRA_EMAIL", "me@example.com")
     monkeypatch.setenv("JIRA_API_TOKEN", "jira-token")

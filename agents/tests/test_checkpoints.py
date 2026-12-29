@@ -27,15 +27,14 @@ KEY = "sk-virtual-coder"
 TOKEN = "ghs_test"
 
 
-@pytest.fixture(params=["memory", "postgres"])
+# The real one when there is a database, as in the CI. Both would check the same behavior twice.
+@pytest.fixture(params=["postgres" if DATABASE_URL else "memory"])
 def saved(request, gateway, monkeypatch):  # noqa: F811
-    """The run of the fake gateway, saved in each kind of database. Returns all that was saved."""
+    """The run of the fake gateway, saved in a database. Returns all that was saved."""
     if request.param == "memory":
         return lambda: repr(
             [gateway.checkpoints.storage, gateway.checkpoints.writes, gateway.checkpoints.blobs]
         )
-    if not DATABASE_URL:
-        pytest.skip("TEST_DATABASE_URL is not set")
     monkeypatch.setenv("PLATFORM_DATABASE_URL", DATABASE_URL)
     monkeypatch.setattr(cli, "open_checkpoints", open_checkpoints)
     monkeypatch.setattr(cli, "open_model_calls", open_model_calls)

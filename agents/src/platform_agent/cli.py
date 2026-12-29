@@ -114,7 +114,8 @@ def main() -> None:
     status_parser.add_argument(
         "--state", choices=_ORDER, metavar="STATE", help="show only tasks in this state"
     )
-    commands.add_parser("failed", help="list the tasks that the workers gave up on")
+    failed_parser = commands.add_parser("failed", help="list the tasks that the workers gave up on")
+    failed_parser.add_argument("--last", type=_last_count, metavar="N", help="show the last N failed tasks")
     send_back_parser = commands.add_parser("send-back", help="put a failed task in the queue again")
     send_back_parser.add_argument("run", help="id of the run, shown by `platform-agent failed`")
     cancel_parser = commands.add_parser("cancel", help="stop a run for good, wherever it is")
@@ -129,7 +130,7 @@ def main() -> None:
     writes_parser.add_argument("--repo", default=DEFAULT_REPO, help="default: %(default)s")
     writes_parser.add_argument(
         "--last",
-        type=_write_count,
+        type=_last_count,
         metavar="N",
         help=f"show the last N writes (default: {WRITES_SHOWN})",
     )
@@ -176,7 +177,7 @@ def main() -> None:
         elif args.command == "status":
             print_status(env, show_all=args.all, state=args.state)
         elif args.command == "failed":
-            print_failed(env)
+            print_failed(env, last=args.last)
         elif args.command == "send-back":
             send_back(env, args.run)
         elif args.command == "cancel":
@@ -596,12 +597,16 @@ def print_status(env: dict[str, str | None], *, show_all: bool, state: str | Non
     print(describe_tasks(tasks, lambda event: _printable(_describe(event)), show_all=show_all, state=state))
 
 
-def print_failed(env: dict[str, str | None]) -> None:
+def print_failed(env: dict[str, str | None], *, last: int | None = None) -> None:
     with open_requests(_database_url(env)) as requests:
         failures = requests.failed()
-    for failure in failures:
+    shown = failures if last is None else failures[-last:]
+    for failure in shown:
         print(_describe_failure(failure))
-    print(f"{len(failures)} failed tasks." if failures else "No task failed.")
+    if len(shown) < len(failures):
+        print(f"{len(failures)} failed tasks (showing {len(shown)}).")
+    else:
+        print(f"{len(failures)} failed tasks." if failures else "No task failed.")
 
 
 def _describe_failure(failure: Failure) -> str:
@@ -770,7 +775,7 @@ def print_conversation(env: dict[str, str | None], run_id: str, *, short: bool =
         print(_describe_tokens(calls))
 
 
-def _write_count(value: str) -> int:
+def _last_count(value: str) -> int:
     if not value.isdecimal():
         raise argparse.ArgumentTypeError("must be a positive integer")
     # PostgreSQL's largest LIMIT is enough to show the entire write history.

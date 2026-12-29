@@ -41,7 +41,7 @@ KEY = "sk-virtual-coder"
 PLAN = "1f3a9c07"
 TABLES = (
     "runs", "step_visits", "requests", "model_calls", "cancellations", "github_writes", "run_times",
-    "conversation_events",
+    "conversation_events", "pull_request_states",
 )  # fmt: skip
 
 
@@ -732,6 +732,49 @@ def test_an_agent_that_is_not_valid_does_not_hide_the_others(server, text, probl
     assert (broken["name"], broken["definition"]) == ("broken", None)
     assert broken["problem"].startswith(problem)
     assert len(others) == 4 and all(agent["definition"] for agent in others)
+
+
+def test_the_results_of_each_version(server):
+    def work(number, version, *costs, pull=None, agent="coder"):
+        for cost in costs:
+            server.calls.add(f"{number}-a", agent, "model", Tokens(10), cost, version)
+        if pull:
+            server.writes.save_pull_request("Me/App", *pull)
+            write = server.writes.start({
+                "run_id": f"{number}-a", "step": "publish", "agent": agent, "repository": "me/app",
+                "kind": "pull request", "target": "b", "key": "", "pull_request": pull[0],
+            })  # fmt: skip
+            server.writes.end(write, "done", "", "", pull[0])
+
+    server.add(1, ("code", "done"), ("review", "done"), ("code", "done"), ("review", "done"), finished=True)
+    work(1, "old", 0.25, 0.5, pull=(50, "merged"))
+    work(1, "other", 3, agent="reviewer")
+    server.add(2, ("code", "failed"))
+    work(2, "new", 0.125, None)
+    server.add(3, ("code", "done"), dry_run=True, finished=True)
+    work(3, "new", 1)
+    # From before the runs and the versions were recorded.
+    work(4, None, 0.5)
+
+    found = server.get("/api/agents/coder/results")
+    assert found["current"] == load_named_agent(server.definitions, "coder").version
+    versions = {one["version"]: one["runs"] for one in found["versions"]}
+    # The one that worked last comes first, and the dry run is not there.
+    assert list(versions) == [None, "new", "old"]
+    names = ("id", "state", "issue", "cost", "pull_request", "pull_request_state", "reviews")
+    rows = {version: [[run[name] for name in names] for run in runs] for version, runs in versions.items()}
+    assert rows == {
+        None: [["4-a", None, None, 0.5, None, None, None]],
+        # One of its calls did not say the cost.
+        "new": [["2-a", "failed", 2, None, None, None, None]],
+        "old": [["1-a", "finished", 1, 0.75, 50, "merged", 2]],
+    }
+
+
+def test_an_agent_without_runs_or_without_a_file(server):
+    assert server.get("/api/agents/planner/results")["versions"] == []
+    assert server.get("/api/agents/gone/results") == {"agent": "gone", "current": None, "versions": []}
+    assert server.ask("/api/agents/not%20a%20name/results") == 422
 
 
 def test_nobody_changes_an_agent_from_the_page(server):

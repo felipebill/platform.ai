@@ -18,6 +18,8 @@ PERMISSIONS = {"contents": "write", "pull_requests": "write", "issues": "read"}
 READ_FILES_PERMISSIONS = {"contents": "read"}
 # For the source of the queue, which only looks for approved issues.
 READ_ISSUES_PERMISSIONS = {"issues": "read"}
+# For the results of the agents, which say how each pull request ended.
+READ_PULL_REQUESTS_PERMISSIONS = {"pull_requests": "read"}
 # For a token that can only explain on the issue why a run failed.
 COMMENT_PERMISSIONS = {"issues": "write"}
 # For a token that also says what a cancelled run left there.

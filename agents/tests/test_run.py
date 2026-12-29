@@ -159,6 +159,9 @@ class FakeWrites:
             pull_request=pull_request or row["pull_request"],
         )
 
+    def pull_requests_to_check(self, repo):
+        return []
+
 
 class FakeEvents:
     """The table of the conversations, in memory."""
@@ -199,6 +202,8 @@ class FakeGateway(ThreadingHTTPServer):
         self.commits = {"c0": dict(FILES)}
         self.branches = {"main": "c0"}
         self.pulls = []
+        # What the source asks, by number.
+        self.pull_states = {}
         self.reviews = []
         self.threads = []
         self.writes = []
@@ -347,6 +352,10 @@ class Handler(BaseHTTPRequestHandler):
         if name == "github-list_pull_requests":
             return text(json.dumps(github.list_pulls(**arguments) if arguments["page"] == 1 else []))
         if name == "github-pull_request_read":
+            if arguments["method"] == "get":
+                if arguments["pullNumber"] not in github.pull_states:
+                    return {**text("404 Not Found"), "isError": True}
+                return text(json.dumps(github.pull_states[arguments["pullNumber"]]))
             return text(json.dumps(self.review(**arguments)))
         if name == "github-list_issues":
             assert (arguments["state"], arguments["labels"]) == ("OPEN", ["agent"])

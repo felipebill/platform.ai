@@ -3,6 +3,7 @@ import { count } from './runs'
 
 const FOLDER = 'https://github.com/felipebill/platform.ai/blob/main/agents/definitions'
 export const fileUrl = (name: string) => `${FOLDER}/${encodeURIComponent(name)}.yaml`
+export const resultsPath = (name: string) => `/agents/${encodeURIComponent(name)}/results`
 
 const LABELS: Record<string, string> = {
   max_attempts: 'Attempts',

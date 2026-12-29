@@ -11,7 +11,7 @@ from .errors import AgentError, ServiceError
 from .events import make_task_key
 from .guardrails import is_from_owner
 from .mcp import McpClient, McpError
-from .writes import Write, WriteRecorder
+from .writes import PullRequestState, Write, WriteRecorder
 
 SOURCE = "github"
 
@@ -203,6 +203,12 @@ class Repository:
         # Compared again, because GitHub ignores a filter that it does not understand.
         found = [pull for pull in json.loads(reply) if self._is_own(pull) and pull["head"]["ref"] == branch]
         return _pull_request(max(found, key=lambda pull: pull["number"])) if found else None
+
+    def pull_request_state(self, number: int) -> PullRequestState:
+        pull = json.loads(self._call("pull_request_read", method="get", pullNumber=number))
+        if pull["merged"]:
+            return "merged"
+        return "open" if pull["state"] == "open" else "closed"
 
     def _is_own(self, pull: dict[str, Any]) -> bool:
         """Whether the branch is in this repository, and not in a fork."""

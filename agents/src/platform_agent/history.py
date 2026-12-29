@@ -11,9 +11,11 @@ from typing import Literal
 
 import psycopg
 
-from .errors import Cancelled, ServiceError
+from .errors import Cancelled, NoBudgetError, Refused, ServiceError
 
 End = Literal["done", "waiting", "failed", "cancelled", "stopped"]
+# What a new attempt cannot solve. Empty for the other errors.
+Cause = Literal["", "refused", "no budget"]
 
 _TABLE = """
 SELECT pg_advisory_xact_lock(66);
@@ -40,6 +42,15 @@ CREATE TABLE IF NOT EXISTS step_visits (
     ended_at timestamptz  -- empty while it works or waits for a person
 );
 CREATE INDEX IF NOT EXISTS step_visits_run_id ON step_visits (run_id);
+-- Only when it is missing, because a change waits for everybody who uses the table.
+DO $$ BEGIN
+IF NOT EXISTS (
+    SELECT FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'step_visits' AND column_name = 'cause'
+) THEN
+    ALTER TABLE step_visits ADD COLUMN cause text NOT NULL DEFAULT '';  -- of the last attempt
+END IF;
+END $$;
 """
 
 _START_RUN = """
@@ -50,13 +61,13 @@ _NEWEST = "SELECT id, step, state FROM step_visits WHERE run_id = %s ORDER BY id
 # To look for the answer of a person again is not another attempt.
 _START_AGAIN = """
 UPDATE step_visits
-SET attempts = attempts + (state <> 'waiting')::integer, state = 'running', ended_at = NULL
+SET attempts = attempts + (state <> 'waiting')::integer, state = 'running', cause = '', ended_at = NULL
 WHERE id = %s RETURNING id, attempts
 """
 # Only its own attempt, because another process can already have started the next one.
 _END = """
 UPDATE step_visits
-SET state = %s, seconds = seconds + %s, error = coalesce(nullif(%s, ''), error),
+SET state = %s, cause = %s, seconds = seconds + %s, error = coalesce(nullif(%s, ''), error),
     ended_at = CASE WHEN %s = 'waiting' THEN NULL ELSE clock_timestamp() END
 WHERE id = %s AND attempts = %s AND state = 'running'
 """
@@ -93,9 +104,11 @@ class History:
             query = "INSERT INTO step_visits (run_id, step) VALUES (%s, %s) RETURNING id, attempts"
             return self.connection.execute(query, (run_id, step)).fetchone()
 
-    def end_step(self, visit: tuple[int, int], state: End, seconds: float, error: str) -> None:
+    def end_step(
+        self, visit: tuple[int, int], state: End, seconds: float, error: str, cause: Cause = ""
+    ) -> None:
         with _explained():
-            self.connection.execute(_END, (state, seconds, error, state, *visit))
+            self.connection.execute(_END, (state, cause, seconds, error, state, *visit))
 
 
 class RunHistory:
@@ -120,7 +133,7 @@ class RunHistory:
             state, text = _explain(error, pause)
             # The error of the step is the one to show.
             with suppress(ServiceError):
-                self.history.end_step(visit, state, monotonic() - since, self.clean(text))
+                self.history.end_step(visit, state, monotonic() - since, self.clean(text), _cause(error))
             raise
         self.history.end_step(visit, "done", monotonic() - since, "")
 
@@ -134,6 +147,12 @@ def _explain(error: BaseException, pause: type[BaseException]) -> tuple[End, str
         return "failed", str(error) or type(error).__name__
     # The person pressed Ctrl+C, and can continue it.
     return "stopped", ""
+
+
+def _cause(error: BaseException) -> Cause:
+    if isinstance(error, Refused):
+        return "refused"
+    return "no budget" if isinstance(error, NoBudgetError) else ""
 
 
 @contextmanager

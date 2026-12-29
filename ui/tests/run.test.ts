@@ -16,7 +16,7 @@ const answer = (steps: Step[], run: Partial<Run> = {}, graph = GRAPH) =>
   fetched.mockImplementation(async (path) => {
     const number = /\/steps\/(\d+)$/.exec(path)?.[1]
     if (number) return Response.json(makeDetails(details[number]))
-    return Response.json(path === '/api/graph' ? graph : { run: makeRun(run), steps })
+    return Response.json(path === '/api/graph' ? graph : { run: makeRun(run), steps, stop: null })
   })
 
 async function open(path = '/runs/12-1f3a9c07') {

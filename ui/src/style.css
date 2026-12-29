@@ -249,3 +249,10 @@ textarea[aria-invalid='true'] { border-color: var(--red); }
 .message pre { margin: 0; max-height: 420px; overflow: auto; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .message.chosen .muted { color: inherit; }
 mark { background: var(--person); color: inherit; outline: 1px solid var(--person-line); border-radius: 2px; }
+
+.stop { gap: 14px; padding-block: 18px; }
+.stop > * { max-width: 75ch; overflow-wrap: anywhere; }
+.stop h3 { margin: 0 0 6px; font-size: 14px; font-weight: 500; color: var(--muted); }
+.stop .facts { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+.stop .facts .muted { font-weight: 400; }
+.queue { display: block; padding: 14px 18px; }

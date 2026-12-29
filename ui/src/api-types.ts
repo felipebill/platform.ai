@@ -124,6 +124,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runs/{run_id}/continue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Continue Stopped
+         * @description Continue a run that stopped, from its last checkpoint. Only once for each stop.
+         */
+        post: operations["continue_stopped_api_runs__run_id__continue_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs/{run_id}/messages": {
         parameters: {
             query?: never;
@@ -167,6 +187,11 @@ export interface components {
              * Format: date-time
              */
             at: string;
+        };
+        /** Continued */
+        Continued: {
+            /** Is New */
+            is_new: boolean;
         };
         /** Conversation */
         Conversation: {
@@ -308,6 +333,7 @@ export interface components {
             run: components["schemas"]["Run"];
             /** Steps */
             steps: components["schemas"]["Step"][];
+            stop: components["schemas"]["Stop"] | null;
         };
         /** RunList */
         RunList: {
@@ -357,6 +383,11 @@ export interface components {
             cost: number | null;
             /** Total Cost */
             total_cost: number | null;
+        };
+        /** RunToContinue */
+        RunToContinue: {
+            /** Stop */
+            stop: string;
         };
         /**
          * Step
@@ -412,6 +443,26 @@ export interface components {
             changes: components["schemas"]["FileChange"][];
             /** First Message */
             first_message: number | null;
+        };
+        /**
+         * Stop
+         * @description Why a run does not go on by itself, and what a person can do.
+         */
+        Stop: {
+            /** Code */
+            code: string;
+            /** Step */
+            step: string | null;
+            /** Problem */
+            problem: string;
+            /** Command */
+            command: string;
+            /** Max Cost */
+            max_cost: number;
+            /** Max Calls */
+            max_calls: number;
+            /** Max Seconds */
+            max_seconds: number;
         };
         /** ToolUse */
         ToolUse: {
@@ -604,6 +655,48 @@ export interface operations {
                 };
             };
             /** @description The run does not wait for it */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    continue_stopped_api_runs__run_id__continue_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunToContinue"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Continued"];
+                };
+            };
+            /** @description It cannot continue */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { type Graph, type RunDetails, usePolling } from '../api'
 import PageSection from '../components/PageSection.vue'
@@ -7,6 +7,7 @@ import ProblemNote from '../components/ProblemNote.vue'
 import RunSkeleton from '../components/RunSkeleton.vue'
 import RunTimeline from '../components/RunTimeline.vue'
 import StepPanel from '../components/StepPanel.vue'
+import StopCard from '../components/StopCard.vue'
 import StateTag from '../components/StateTag.vue'
 import { conversationPath, duration, issueUrl, money, pauseFor, pullRequestUrl, STATES, when } from '../runs'
 import { tell } from '../timeline'
@@ -43,6 +44,17 @@ const stepsNote = computed(() => {
   return `${amount} ${amount === 1 ? 'step' : 'steps'}${isDone && isOver.value ? ', all done' : ''}`
 })
 
+const stop = computed(() => details.answer.value?.stop)
+const wasContinued = ref(false)
+const queue = useTemplateRef<HTMLElement>('queue')
+/** The button goes away, and the keyboard must not start again from the top. */
+async function showQueue(isNew: boolean) {
+  wasContinued.value = !isNew
+  await details.ask()
+  await nextTick()
+  if (document.activeElement === document.body) queue.value?.focus()
+}
+
 function retry() {
   void details.ask()
   if (!graph.answer.value) void graph.ask()
@@ -78,7 +90,10 @@ watch(run, (found) => {
       <div><dt>Cost</dt><dd>{{ money(run.cost) }}</dd></div>
       <div><dt>Calls to the model</dt><dd>{{ run.calls }}</dd></div>
     </dl>
-    <RouterLink v-if="run.calls" class="btn primary read" :to="conversationPath(id)">Read the conversation</RouterLink>
+    <p v-if="wasContinued" role="status">It had already continued, so nothing else was sent.</p>
+    <p v-if="run.state === 'waiting'" ref="queue" class="panel queue" tabindex="-1">The run is in the queue, and a worker takes it. If none is running, start them with <code>docker compose up -d</code> in the folder <code>agents</code>.</p>
+    <StopCard v-if="stop" :run="run" :stop="stop" @continued="showQueue" />
+    <RouterLink v-if="run.calls" class="btn read" :to="conversationPath(id)">Read the conversation</RouterLink>
     <div class="panel sheet">
       <PageSection name="steps" title="Steps" :note="visits.length ? stepsNote : ''">
         <p v-if="!visits.length" class="muted">{{ isOver ? 'This run is from before the steps were recorded.' : 'No step started yet.' }}</p>

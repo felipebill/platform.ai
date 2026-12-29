@@ -12,6 +12,8 @@ export type Answer = components['schemas']['Answer']
 export type NewAnswer = components['schemas']['NewAnswer']
 export type Conversation = components['schemas']['Conversation']
 export type RunMessage = components['schemas']['RunMessage']
+export type Stop = components['schemas']['Stop']
+export type Continued = components['schemas']['Continued']
 export type Graph = components['schemas']['Graph']
 
 /** While something works, and while nothing does. */
@@ -21,10 +23,17 @@ const TIMEOUT_MS = 10_000
 
 /** The answer to a plan that counts, which can be an older one. */
 export const sendAnswer = (runId: string, answer: NewAnswer) =>
-  read<Answer>(`/api/runs/${encodeURIComponent(runId)}/answer`, {
+  send<Answer>(`/api/runs/${encodeURIComponent(runId)}/answer`, answer)
+
+/** `stop` is the code of the stop that the person saw, so that a later one needs another click. */
+export const continueRun = (runId: string, stop: string) =>
+  send<Continued>(`/api/runs/${encodeURIComponent(runId)}/continue`, { stop })
+
+const send = <T>(path: string, body: unknown) =>
+  read<T>(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(answer),
+    body: JSON.stringify(body),
     // The server waits for the queue before it answers.
     signal: AbortSignal.timeout(3 * TIMEOUT_MS),
   })

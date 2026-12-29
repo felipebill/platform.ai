@@ -10,9 +10,12 @@ from typing import Literal
 import psycopg
 from psycopg.rows import class_row
 
+from .conversation import PostgresEvents
+from .details import StepDetails, describe_step
 from .errors import ServiceError
 from .events import RequestEvent
 from .github import task_key
+from .graph import read_moments
 
 State = Literal["waiting for a person", "failed", "stopped", "running", "waiting", "finished", "cancelled"]
 # What needs a person comes first.
@@ -53,6 +56,8 @@ ORDER BY started_at DESC
 
 # The calls between the start of a step and the start of the next one are of that step, because only
 # one process works on a run. A sum with a call that did not say its tokens would be wrong, so it is empty.
+_NAMES = "SELECT step FROM step_visits WHERE run_id = %s ORDER BY id LIMIT %s"
+
 _STEPS = """
 SELECT v.step, v.state, v.attempts, v.seconds, v.error, v.started_at, v.ended_at,
     m.agent, m.version, m.calls, m.tokens, m.input_tokens, m.output_tokens, m.cached_tokens, m.cost
@@ -160,6 +165,16 @@ class Runs:
         with _explained(), self.connection.cursor(row_factory=class_row(Step)) as cursor:
             steps = cursor.execute(_STEPS, {"run_id": run_id}).fetchall()
         return found[0], [_as_seen(step, found[0].state) for step in steps]
+
+    def details(self, run_id: str, number: int) -> StepDetails | None:
+        """What the step with this number did, from 1, in the order of `find`."""
+        with _explained():
+            rows = self.connection.execute(_NAMES, (run_id, number)).fetchall()
+            if number < 1 or len(rows) < number:
+                return None
+            moments = read_moments(self.connection, run_id)
+        events = PostgresEvents(self.connection).events(run_id)
+        return describe_step([name for (name,) in rows], moments, events)
 
     def _read(self, run_id: str | None) -> list[Run]:
         rows = self._rows(run_id)

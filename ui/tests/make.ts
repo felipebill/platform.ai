@@ -1,4 +1,4 @@
-import type { Graph, Run, RunList, Step } from '../src/api'
+import type { Graph, Run, RunList, Step, StepDetails } from '../src/api'
 
 export const makeRun = (changes: Partial<Run> = {}): Run => ({
   id: '12-1f3a9c07',
@@ -42,6 +42,15 @@ export const makeStep = (step: string, state: Step['state'] = 'done'): Step => (
   output_tokens: null,
   cached_tokens: null,
   cost: 0,
+})
+
+export const makeDetails = (changes: Partial<StepDetails> = {}): StepDetails => ({
+  input: [],
+  output: [],
+  files: [],
+  changes: [],
+  has_conversation: false,
+  ...changes,
 })
 
 /** Smaller than the real one, and with each type of arrow. */

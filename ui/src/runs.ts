@@ -45,6 +45,8 @@ export const pullRequestUrl = (run: Run) => `${site}/${run.repository}/pull/${ru
 
 export const money = (amount: number) => `US$ ${amount.toFixed(4)}`
 
+export const count = (amount: number) => amount.toLocaleString('en-GB')
+
 /** How long the steps worked. The runs from before this was recorded have calls and no time. */
 export function duration(run: Pick<Run, 'seconds' | 'calls'>): string {
   const seconds = Math.round(run.seconds)

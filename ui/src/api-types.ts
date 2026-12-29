@@ -64,10 +64,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runs/{run_id}/steps/{number}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Step
+         * @description What one step received and did. The first step of the run is number 1.
+         */
+        get: operations["read_step_api_runs__run_id__steps__number__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** FileChange */
+        FileChange: {
+            /** Path */
+            path: string;
+            /** Diff */
+            diff: string;
+        };
         /** Graph */
         Graph: {
             /** Steps */
@@ -95,6 +122,13 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** Part */
+        Part: {
+            /** Title */
+            title: string;
+            /** Text */
+            text: string;
         };
         /** Run */
         Run: {
@@ -192,6 +226,19 @@ export interface components {
             /** Cost */
             cost: number;
         };
+        /** StepDetails */
+        StepDetails: {
+            /** Input */
+            input: components["schemas"]["Part"][];
+            /** Output */
+            output: components["schemas"]["Part"][];
+            /** Files */
+            files: string[];
+            /** Changes */
+            changes: components["schemas"]["FileChange"][];
+            /** Has Conversation */
+            has_conversation: boolean;
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -284,6 +331,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_step_api_runs__run_id__steps__number__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepDetails"];
                 };
             };
             /** @description Validation Error */

@@ -132,10 +132,80 @@
           }
         }
       }
+    },
+    "/api/runs/{run_id}/steps/{number}": {
+      "get": {
+        "summary": "Read Step",
+        "description": "What one step received and did. The first step of the run is number 1.",
+        "operationId": "read_step_api_runs__run_id__steps__number__get",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[\\w-]{1,64}$",
+              "title": "Run Id"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 10000,
+              "minimum": 1,
+              "title": "Number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "FileChange": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "diff": {
+            "type": "string",
+            "title": "Diff"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "diff"
+        ],
+        "title": "FileChange"
+      },
       "Graph": {
         "properties": {
           "steps": {
@@ -227,6 +297,24 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "Part": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "text"
+        ],
+        "title": "Part"
       },
       "Run": {
         "properties": {
@@ -540,6 +628,51 @@
         ],
         "title": "Step",
         "description": "One time that a run reached a step. What comes from the model is empty in the other steps."
+      },
+      "StepDetails": {
+        "properties": {
+          "input": {
+            "items": {
+              "$ref": "#/components/schemas/Part"
+            },
+            "type": "array",
+            "title": "Input"
+          },
+          "output": {
+            "items": {
+              "$ref": "#/components/schemas/Part"
+            },
+            "type": "array",
+            "title": "Output"
+          },
+          "files": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Files"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/FileChange"
+            },
+            "type": "array",
+            "title": "Changes"
+          },
+          "has_conversation": {
+            "type": "boolean",
+            "title": "Has Conversation"
+          }
+        },
+        "type": "object",
+        "required": [
+          "input",
+          "output",
+          "files",
+          "changes",
+          "has_conversation"
+        ],
+        "title": "StepDetails"
       },
       "ValidationError": {
         "properties": {

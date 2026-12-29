@@ -84,6 +84,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Agents
+         * @description The definition of each agent, or what is wrong with its file.
+         */
+        get: operations["read_agents_api_agents_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/plans": {
         parameters: {
             query?: never;
@@ -217,6 +237,29 @@ export interface components {
             /** Url */
             url: string;
         };
+        /** Definition */
+        Definition: {
+            /** Description */
+            description: string;
+            /** Model */
+            model: string;
+            /** Version */
+            version: string;
+            /** Prompt */
+            prompt: string;
+            /** Tools */
+            tools: string[];
+            /** Limits */
+            limits: components["schemas"]["Limit"][];
+        };
+        /** DefinitionFile */
+        DefinitionFile: {
+            /** Name */
+            name: string;
+            definition: components["schemas"]["Definition"] | null;
+            /** Problem */
+            problem: string;
+        };
         /** FileChange */
         FileChange: {
             /** Path */
@@ -251,6 +294,15 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** Limit */
+        Limit: {
+            /** Name */
+            name: string;
+            /** Value */
+            value: number;
+            /** Is Own */
+            is_own: boolean;
         };
         /** NewAnswer */
         NewAnswer: {
@@ -622,6 +674,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_agents_api_agents_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DefinitionFile"][];
                 };
             };
         };

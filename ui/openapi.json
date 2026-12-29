@@ -186,6 +186,29 @@
         }
       }
     },
+    "/api/agents": {
+      "get": {
+        "summary": "Read Agents",
+        "description": "The definition of each agent, or what is wrong with its file.",
+        "operationId": "read_agents_api_agents_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DefinitionFile"
+                  },
+                  "type": "array",
+                  "title": "Response Read Agents Api Agents Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/plans": {
       "get": {
         "summary": "Read All Plans",
@@ -536,6 +559,79 @@
         ],
         "title": "DecisionMade"
       },
+      "Definition": {
+        "properties": {
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "prompt": {
+            "type": "string",
+            "title": "Prompt"
+          },
+          "tools": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Tools"
+          },
+          "limits": {
+            "items": {
+              "$ref": "#/components/schemas/Limit"
+            },
+            "type": "array",
+            "title": "Limits"
+          }
+        },
+        "type": "object",
+        "required": [
+          "description",
+          "model",
+          "version",
+          "prompt",
+          "tools",
+          "limits"
+        ],
+        "title": "Definition"
+      },
+      "DefinitionFile": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "definition": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Definition"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "problem": {
+            "type": "string",
+            "title": "Problem"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "definition",
+          "problem"
+        ],
+        "title": "DefinitionFile"
+      },
       "FileChange": {
         "properties": {
           "path": {
@@ -645,6 +741,29 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "Limit": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "value": {
+            "type": "number",
+            "title": "Value"
+          },
+          "is_own": {
+            "type": "boolean",
+            "title": "Is Own"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "value",
+          "is_own"
+        ],
+        "title": "Limit"
       },
       "NewAnswer": {
         "properties": {

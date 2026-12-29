@@ -43,7 +43,7 @@ main { padding: 16px 16px 88px; display: grid; grid-template-columns: minmax(0, 
 @media (max-width: 899px) {
   .rail { inset: auto 0 0; padding-bottom: env(safe-area-inset-bottom); }
   .rail .brand { display: none; }
-  .rail a { flex: 1; justify-content: center; font-size: 14px; min-height: 56px; }
+  .rail a { flex: 1; justify-content: center; text-align: center; font-size: 14px; min-height: 56px; }
 }
 @media (min-width: 900px) {
   .rail { inset: 0 auto 0 0; width: 200px; flex-direction: column; padding: 20px 12px; gap: 4px; }
@@ -256,3 +256,14 @@ mark { background: var(--person); color: inherit; outline: 1px solid var(--perso
 .stop .facts { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
 .stop .facts .muted { font-weight: 400; }
 .queue { display: block; padding: 14px 18px; }
+
+.agent { padding-block: 18px; gap: 14px; overflow-wrap: anywhere; }
+.agent header { display: flex; flex-wrap: wrap; gap: 8px 20px; justify-content: space-between; align-items: start; }
+.agent header > div { flex: 1 1 260px; display: grid; gap: 4px; }
+@media (max-width: 699px) { .agent .tools { grid-column: 1 / -1; } }
+.agent h3 { margin: 0 0 8px; font-size: 15px; }
+.agent .facts small { display: block; font-weight: 400; }
+.agent .limits { grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); }
+@media (min-width: 900px) { .agent .limits { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+.agent h3 + .muted { margin-bottom: 8px; }
+.agent pre { margin: 6px 0 0; max-height: 480px; overflow: auto; padding: 12px 14px; border: 1px solid var(--line); border-radius: 6px; font: 13px/1.55 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; }

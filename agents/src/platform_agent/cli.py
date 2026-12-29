@@ -902,6 +902,7 @@ def serve_ui(env: dict[str, str | None], port: int, *, in_container: bool = Fals
         api.PAGES if has_pages else None,
         save_answer,
         continue_stopped,
+        DEFINITIONS_DIR,
     )
     api.serve(app, port, "0.0.0.0" if in_container else api.HOST)  # noqa: S104 - only when it is asked
 

@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+import AgentList from './pages/AgentList.vue'
 import ApprovalList from './pages/ApprovalList.vue'
 import ConversationPage from './pages/ConversationPage.vue'
 import NotFound from './pages/NotFound.vue'
@@ -10,6 +11,7 @@ export const routes: RouteRecordRaw[] = [
   { path: '/runs/:id', component: RunPage, props: true, meta: { title: 'Run' } },
   { path: '/runs/:id/conversation', component: ConversationPage, props: true, meta: { title: 'Conversation' } },
   { path: '/approvals', component: ApprovalList, meta: { title: 'Approvals' } },
+  { path: '/agents', component: AgentList, meta: { title: 'Agents' } },
   { path: '/:path(.*)*', component: NotFound, meta: { title: 'Not found' } },
 ]
 

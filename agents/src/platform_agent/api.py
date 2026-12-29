@@ -22,6 +22,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from .answers import Answer
 from .approvals import PlanToAnswer, read_plans
 from .continuing import Continued, Stop, read_stop
+from .definitions import DefinitionFile, read_definitions
 from .details import StepDetails
 from .errors import AgentError, NotWaitingError, ServiceError
 from .graph import describe
@@ -123,8 +124,10 @@ def create_app(
     pages: FilePath | None = None,
     save_answer: SaveAnswer | None = None,
     continue_run: Callable[[str, str], Continued] | None = None,
+    definitions: FilePath | None = None,
 ) -> FastAPI:
-    """`clean` takes the keys and tokens out of a text. `pages` is the folder with the built pages.
+    """`clean` takes the keys and tokens out of a text. `pages` is the folder with the built pages,
+    and `definitions` the one with the agents.
 
     Only `save_answer` and `continue_run` change something. The first one gives back the answer that counts.
     """
@@ -174,6 +177,12 @@ def create_app(
         if found is None:
             raise HTTPException(404, f"the run {run_id} has no step {number}")
         return _clean(found, clean)
+
+    @app.get("/api/agents")
+    def read_agents() -> list[DefinitionFile]:
+        """The definition of each agent, or what is wrong with its file."""
+        found = read_definitions(definitions) if definitions else []
+        return _clean(found, clean, list[DefinitionFile])
 
     @app.get("/api/plans")
     def read_all_plans() -> list[PlanToAnswer]:

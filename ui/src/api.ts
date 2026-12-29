@@ -14,6 +14,8 @@ export type Conversation = components['schemas']['Conversation']
 export type RunMessage = components['schemas']['RunMessage']
 export type Stop = components['schemas']['Stop']
 export type Continued = components['schemas']['Continued']
+export type AgentFile = components['schemas']['DefinitionFile']
+export type Limit = components['schemas']['Limit']
 export type Graph = components['schemas']['Graph']
 
 /** While something works, and while nothing does. */

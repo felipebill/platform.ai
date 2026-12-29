@@ -5,6 +5,7 @@ They need TEST_DATABASE_URL, an empty database. The CI sets it.
 
 import http.client
 import json
+import shutil
 import threading
 import time
 import urllib.parse
@@ -20,9 +21,11 @@ from platform_agent.attempts import Attempt
 from platform_agent.cancellations import open_cancellations
 from platform_agent.continuing import Continued
 from platform_agent.conversation import Event, open_conversations
+from platform_agent.definitions import load_named_agent
 from platform_agent.errors import AgentError, NotWaitingError, ServiceError
 from platform_agent.github import task_key
 from platform_agent.graph import open_checkpoints
+from platform_agent.guardrails import MAX_COST
 from platform_agent.hiding import hide_secrets
 from platform_agent.history import open_history
 from platform_agent.runs import open_runs
@@ -135,7 +138,7 @@ def pages(tmp_path):
 
 
 @pytest.fixture
-def server(pages):
+def server(pages, tmp_path):
     with (
         open_history(DATABASE_URL) as history,
         open_model_calls(DATABASE_URL) as calls,
@@ -147,6 +150,8 @@ def server(pages):
         for table in TABLES:
             history.connection.execute(f"DELETE FROM {table}")  # noqa: S608
         found = Server(history, calls, cancellations, writes, events)
+        # A copy of the real ones, so that a test can change them.
+        found.definitions = Path(shutil.copytree(cli.DEFINITIONS_DIR, tmp_path / "definitions"))
 
         def find_held(keys):
             return None if found.held is None else found.held & set(keys)
@@ -160,6 +165,7 @@ def server(pages):
                 pages,
                 found.save_answer,
                 found.continue_run,
+                found.definitions,
             )
             running = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
             thread = threading.Thread(target=running.run, args=([listener],))
@@ -691,6 +697,45 @@ def command(monkeypatch, tmp_path):
         return served[-1]
 
     return start
+
+
+def test_the_agents_come_from_their_files(server):
+    found = {agent["name"]: agent for agent in server.get("/api/agents")}
+    assert list(found) == ["coder", "docs-writer", "planner", "reviewer"]
+    planner = found["planner"]["definition"]
+    agent = load_named_agent(server.definitions, "planner")
+    assert (planner["version"], planner["prompt"]) == (agent.version, agent.prompt)
+    assert planner["tools"] == ["get_repository_tree", "get_file_contents"]
+    limits = {limit["name"]: (limit["value"], limit["is_own"]) for limit in planner["limits"]}
+    assert (limits["max_cost"], limits["max_changes"]) == ((0.25, True), (0, True))
+    limits = {limit["name"]: limit for limit in found["coder"]["definition"]["limits"]}
+    assert limits["max_cost"] == {"name": "max_cost", "value": MAX_COST, "is_own": False}
+
+    coder = (server.definitions / "coder.yaml").read_text(encoding="utf-8")
+    text = coder.replace("an issue", f"a test {KEY}")
+    (server.definitions / "tester.yaml").write_text(text, encoding="utf-8")
+    assert server.get("/api/agents")[-1]["definition"]["description"] == "Implements a test [hidden]"
+
+
+@pytest.mark.parametrize(
+    ("text", "problem"),
+    [
+        ("name: broken", "description: required field is missing"),
+        ("name: [", "cannot read YAML definition"),
+        ("name: 2026-99-99", "cannot read YAML definition"),
+        (b"name: \xff", "cannot read YAML definition"),
+    ],
+)
+def test_an_agent_that_is_not_valid_does_not_hide_the_others(server, text, problem):
+    (server.definitions / "broken.yaml").write_bytes(text if isinstance(text, bytes) else text.encode())
+    broken, *others = server.get("/api/agents")
+    assert (broken["name"], broken["definition"]) == ("broken", None)
+    assert broken["problem"].startswith(problem)
+    assert len(others) == 4 and all(agent["definition"] for agent in others)
+
+
+def test_nobody_changes_an_agent_from_the_page(server):
+    assert server.send({"model": "other"}, "/api/agents") == 405
 
 
 def test_the_command_reads_the_runs_without_redis(server, command, monkeypatch):

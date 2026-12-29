@@ -20,6 +20,7 @@ useRouter().afterEach(async (to, from) => {
     <RouterLink class="brand" to="/" aria-label="platform.ai, first page">platform.ai</RouterLink>
     <RouterLink to="/" :class="{ inside: $route.path.startsWith('/runs/') }">Runs</RouterLink>
     <RouterLink to="/approvals">Approvals</RouterLink>
+    <RouterLink to="/agents">Agents</RouterLink>
     <a :href="LITELLM" target="_blank" rel="noopener">Keys and budgets<span class="sr"> in LiteLLM, in a new tab</span></a>
   </nav>
   <main id="main" ref="main" tabindex="-1">

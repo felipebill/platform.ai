@@ -1,5 +1,6 @@
 """Load the YAML agent format from ADR 0003."""
 
+from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 
@@ -24,6 +25,55 @@ _MAX_LIMITS = {
 }
 
 
+@dataclass(frozen=True)
+class Limit:
+    name: str
+    value: float
+    # False when the definition says nothing, so it is the maximum of the guardrails.
+    is_own: bool
+
+
+@dataclass(frozen=True)
+class Definition:
+    description: str
+    model: str
+    version: str
+    prompt: str
+    tools: list[str]
+    # All of them, also the ones that the file does not have.
+    limits: list[Limit]
+
+
+@dataclass(frozen=True)
+class DefinitionFile:
+    # Without its extension, which is the name for `--agent`.
+    name: str
+    # Empty when the file is not valid, and then `problem` says why.
+    definition: Definition | None
+    problem: str
+
+
+def read_definitions(folder: Path) -> list[DefinitionFile]:
+    """All the files, by name. One that is not valid does not hide the others."""
+    return [_read(path) for path in sorted(folder.glob("*.yaml")) if path.is_file()]
+
+
+def _read(path: Path) -> DefinitionFile:
+    try:
+        agent = load_agent(path)
+    except AgentError as error:
+        # The page already says which file it is.
+        return DefinitionFile(path.stem, None, str(error).removeprefix(f"{path}: "))
+    limits = [
+        Limit(name, agent.limits.get(name, maximum), name in agent.limits)
+        for name, maximum in _MAX_LIMITS.items()
+    ]
+    definition = Definition(
+        agent.description, agent.model, agent.version, agent.prompt, list(agent.tools), limits
+    )
+    return DefinitionFile(path.stem, definition, "")
+
+
 def load_named_agent(folder: Path, name: str) -> Agent:
     definitions = {path.stem: path for path in folder.glob("*.yaml") if path.is_file()}
     if name not in definitions:
@@ -37,7 +87,8 @@ def load_agent(path: str | Path) -> Agent:
     path = Path(path)
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, yaml.YAMLError) as error:
+    except (OSError, ValueError, yaml.YAMLError) as error:
+        # A ValueError is a text that is not UTF-8, or a date that does not exist.
         raise AgentError(f"{path}: cannot read YAML definition: {error}") from error
     if not isinstance(data, dict):
         raise AgentError(f"{path}: expected a mapping of definition fields")

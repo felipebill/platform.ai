@@ -1,8 +1,9 @@
-import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { type DOMWrapper, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import type { Run, Step, StepDetails } from '../src/api'
 import App from '../src/App.vue'
+import { choices } from '../src/sections'
 import { routes } from '../src/router'
 import { GRAPH, makeDetails, makeRun, makeStep } from './make'
 
@@ -25,17 +26,21 @@ async function open(path = '/runs/12-1f3a9c07') {
   await flushPromises()
   return router
 }
-const detail = () => page.get('.detail')
+const detail = () => page.get('.sheet')
+const section = (name: string) => page.get<HTMLDetailsElement>(`[data-section=${name}]`)
+const nameOf = (visit: DOMWrapper<Element>) => visit.get('strong').text().replace(',', '')
+const visits = () => page.findAll('button.visit')
 async function click(name: string) {
   await box(name).trigger('click')
   await flushPromises()
 }
-const box = (name: string) => page.findAll('.step').find((one) => one.get('strong').text().startsWith(name))!
+const box = (name: string) => visits().findLast((one) => nameOf(one) === name)!
 
 beforeEach(() => {
   vi.useFakeTimers()
   vi.stubGlobal('fetch', fetched)
-  vi.stubGlobal('matchMedia', () => ({ matches: false }))
+  localStorage.clear()
+  for (const name of Object.keys(choices)) delete choices[name]
   details = {}
 })
 afterEach(() => {
@@ -45,23 +50,23 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-test('the page has the facts of the run and its graph', async () => {
+test('the page has the facts of the run and its steps, in order', async () => {
   answer(['read', 'code', 'check', 'publish'].map((name) => makeStep(name)), { pull_request: 145 })
   await open()
   expect(page.get('h1').text()).toBe('Add a health check')
   expect(document.title).toBe('Add a health check, platform.ai')
   for (const text of ['Finished', 'Issue #12', 'pull request #145', 'US$ 0.1234', '1 min 01 s'])
     expect(page.text()).toContain(text)
-  expect(page.findAll('.step strong').map((name) => name.text())).toEqual(GRAPH.steps.map(({ name }) => name))
-  expect(box('approve').text()).toContain('did not run')
+  expect(visits().map(nameOf)).toEqual(['read', 'code', 'check', 'publish'])
+  expect(section('steps').text()).toContain('4 steps, all done')
 })
 
 test('the type and the state of each step are in the text, and not only in the color', async () => {
   answer([makeStep('read'), makeStep('approve', 'waiting')], { state: 'waiting for a person' })
   await open()
-  expect(box('read').text()).toContain('Our code, done')
-  expect(box('approve').text()).toContain('You, waits for you')
-  expect(box('code').text()).toContain('Model, not yet')
+  expect(box('read').text()).toBe('read, 1 s, Our code, done')
+  expect(box('approve').text()).toBe('approve, waits for you, You')
+  expect(section('step').get('a').attributes('href')).toBe('/approvals#run-12-1f3a9c07')
 })
 
 test('the highlighted step changes while the run is going', async () => {
@@ -71,7 +76,9 @@ test('the highlighted step changes while the run is going', async () => {
   answer([makeStep('read'), makeStep('code'), makeStep('check'), makeStep('code', 'running')], { state: 'running' })
   await vi.advanceTimersByTimeAsync(2_000)
   await flushPromises()
-  expect(box('code').text()).toContain('ran 2 times')
+  expect(visits()).toHaveLength(4)
+  expect(box('code').text()).toBe('code, running, round 2, Model')
+  expect(page.findAll('.round').map((round) => round.text())).toEqual(['Round 1', 'Round 2, after check'])
   answer([makeStep('read'), makeStep('code'), makeStep('check', 'running')], { state: 'running' })
   await vi.advanceTimersByTimeAsync(2_000)
   await flushPromises()
@@ -83,7 +90,7 @@ test('the highlighted step changes while the run is going', async () => {
 })
 
 test('a type that the page does not know appears with its own name', async () => {
-  answer([], {}, { ...GRAPH, steps: [...GRAPH.steps, { name: 'announce', kind: 'robot' }] })
+  answer([makeStep('announce')], {}, { ...GRAPH, steps: [...GRAPH.steps, { name: 'announce', kind: 'robot' }] })
   await open()
   expect(box('announce').text()).toContain('robot')
 })
@@ -100,18 +107,19 @@ test('a run that does not exist says so', async () => {
   )
   await open('/runs/9-zz')
   expect(page.get('[role=alert]').text()).toContain('there is no run 9-zz')
-  expect(page.find('.step').exists()).toBe(false)
+  expect(page.find('.visit').exists()).toBe(false)
+  expect(page.find('.skeleton').exists()).toBe(false)
 })
 
 test('the page opens the last step, and a click opens another one', async () => {
   details = { 1: { output: [{ title: 'Text of the issue', text: 'Add it' }] }, 2: { files: ['b.py', 'a.py'] } }
   answer([makeStep('read'), { ...makeStep('code'), calls: 2, cost: 0.02, input_tokens: 12345, output_tokens: 67 }])
   const router = await open()
-  expect(detail().get('h2').text()).toBe('code')
+  expect(section('step').get('h2').text()).toBe('code')
   expect(detail().findAll('.files li').map((file) => file.text())).toEqual(['b.py', 'a.py'])
   for (const text of ['US$ 0.0200', '12,345', 'Calls to the model']) expect(detail().text()).toContain(text)
   await click('read')
-  expect(detail().get('h2').text()).toBe('read')
+  expect(section('step').get('h2').text()).toBe('read')
   expect(detail().text()).toContain('Add it')
   expect(box('read').attributes('aria-pressed')).toBe('true')
   expect(router.currentRoute.value.fullPath).toBe('/runs/12-1f3a9c07?step=1')
@@ -129,17 +137,45 @@ test('each time that a step ran has its own details', async () => {
   answer([makeStep('code'), makeStep('check'), makeStep('code')])
   await open()
   expect(detail().text()).toContain('second.py')
-  await detail().get('.chips button').trigger('click')
+  await visits()[0]!.trigger('click')
   await flushPromises()
   expect(detail().text()).toContain('first.py')
   expect(detail().text()).not.toContain('second.py')
 })
 
-test('a step that did not run cannot be opened', async () => {
-  answer([makeStep('read')])
+test('a section stays as the person left it, in another step too', async () => {
+  details = { 1: { output: [{ title: 'Text', text: 'One' }] }, 2: { output: [{ title: 'Text', text: 'Two' }], files: ['a.py'] } }
+  answer([makeStep('read'), makeStep('code')])
   await open()
-  expect(box('publish').element.tagName).toBe('DIV')
-  expect(box('read').element.tagName).toBe('BUTTON')
+  expect(section('result').element.open).toBe(true)
+  expect(section('files').element.open).toBe(false)
+  expect(section('files').get('summary').text()).toContain('1 file')
+  section('result').element.open = false
+  await section('result').trigger('toggle')
+  await click('read')
+  expect(section('result').text()).toContain('One')
+  expect(section('result').element.open).toBe(false)
+  expect(JSON.parse(localStorage.getItem('platform.ai sections')!)).toEqual({ result: false })
+})
+
+test('a skeleton has the place of what did not load yet', async () => {
+  let load: (answer: Response) => void = () => {}
+  fetched.mockImplementation((path) =>
+    path === '/api/graph' ? Promise.resolve(Response.json(GRAPH)) : new Promise((resolve) => (load = resolve)),
+  )
+  await open()
+  expect(page.findAll('.skeleton').length).toBeGreaterThan(5)
+  expect(page.get('[role=status]').text()).toBe('Loading the run…')
+  load(Response.json({ run: makeRun(), steps: [makeStep('code')] }))
+  await flushPromises()
+  // The run is here, and the details of its step are not.
+  expect(page.get('h1').text()).toBe('Add a health check')
+  expect(page.get('[role=status]').text()).toBe('Loading the details…')
+  expect(section('result').find('.skeleton').exists()).toBe(true)
+  load(Response.json(makeDetails({ output: [{ title: 'Answer', text: 'It works' }] })))
+  await flushPromises()
+  expect(page.find('.skeleton').exists()).toBe(false)
+  expect(section('result').text()).toContain('It works')
 })
 
 test('an error is shown, also when another attempt worked', async () => {
@@ -173,7 +209,7 @@ test('HTML of a model or of GitHub is only text', async () => {
   }
   answer([{ ...makeStep('code', 'failed'), error: html, agent: html }], { state: 'failed' })
   await open()
-  expect(page.find('.detail img, .detail script').exists()).toBe(false)
+  expect(page.find('.sheet img, .sheet script').exists()).toBe(false)
   expect(detail().text().split(html)).toHaveLength(10)
 })
 

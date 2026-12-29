@@ -16,6 +16,7 @@ import pytest
 import uvicorn
 from platform_agent import api, cli
 from platform_agent.answers import Answer
+from platform_agent.attempts import Attempt
 from platform_agent.cancellations import open_cancellations
 from platform_agent.continuing import Continued
 from platform_agent.conversation import Event, open_conversations
@@ -267,6 +268,44 @@ def test_a_worker_that_disappeared_left_its_run_stopped(server):
     assert server.state(server.add_request(12, "running")) == "stopped"
 
 
+def wait_for_the_next_attempt(server, number, ago=0):
+    """The first attempt failed, and the worker released the lock."""
+    run_id = server.add_request(number, "running")
+    visit = server.history.start_step(run_id, "code")
+    server.history.end_step(visit, "failed", 1, "GitHub is down")
+    attempt = Attempt(f"r{number}", task_key("me/app", number), 1, run_id, 1)
+    server.requests.try_again(attempt, 30 - ago, "GitHub is down")
+    return run_id, attempt
+
+
+def test_a_run_between_two_attempts_does_not_need_a_person(server):
+    run_id, attempt = wait_for_the_next_attempt(server, 12)
+    found = server.get(f"/api/runs/{run_id}")
+    run = found["run"]
+    assert (run["state"], run["reason"]) == ("trying again", "GitHub is down")
+    assert (run["retry"]["attempt"], run["retry"]["max_attempts"]) == (2, 3)
+    assert 0 < (datetime.fromisoformat(run["retry"]["at"]) - datetime.now(UTC)).total_seconds() <= 30
+    assert found["stop"] is None
+    assert server.get("/api/runs?state=trying%20again")["counts"]["trying again"] == 1
+
+    server.held = {attempt.task_key}
+    server.requests.start(attempt.request_id, attempt.task_key, "unused")
+    run = server.get(f"/api/runs/{run_id}")["run"]
+    assert (run["state"], run["reason"], run["retry"]) == ("running", "", None)
+
+
+def test_a_worker_that_disappeared_between_two_attempts_left_its_run_stopped(server):
+    run_id, _ = wait_for_the_next_attempt(server, 12, ago=50)
+    assert server.state(run_id) == "stopped"
+
+
+def test_the_end_of_the_run_comes_before_the_next_attempt(server):
+    run_id, attempt = wait_for_the_next_attempt(server, 12)
+    server.requests.end(attempt, "failed", "no budget")
+    run = server.get(f"/api/runs/{run_id}")["run"]
+    assert (run["state"], run["reason"], run["retry"]) == ("failed", "no budget", None)
+
+
 def test_a_person_continues_what_the_workers_left(server):
     run_id = server.add_request(12, "failed", "no budget")
     server.add(12, ("code", "running"))
@@ -294,8 +333,8 @@ def test_the_list_starts_with_what_needs_a_person(server):
     found = server.get("/api/runs")
     assert [run["id"] for run in found["runs"]] == ["5-a", "2-a", "4-a", "3-a", "1-a"]
     assert found["counts"] == {
-        "waiting for a person": 2, "failed": 1, "stopped": 0, "running": 0, "waiting": 1, "finished": 1,
-        "cancelled": 0,
+        "waiting for a person": 2, "failed": 1, "stopped": 0, "trying again": 0, "running": 0, "waiting": 1,
+        "finished": 1, "cancelled": 0,
     }  # fmt: skip
     found = server.get("/api/runs?state=waiting%20for%20a%20person&limit=1")
     assert [run["id"] for run in found["runs"]] == ["5-a"]

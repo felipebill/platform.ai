@@ -74,6 +74,24 @@ def test_a_request_runs_once_and_is_confirmed(requests, request_event):  # noqa:
 
 
 @needs_services
+def test_the_wait_between_two_attempts_is_recorded(requests, request_event, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(worker, "RETRY_SECONDS", 20)
+    query = "SELECT state, reason, retry_at > now() FROM requests WHERE request_id = %s"
+    stop, seen = threading.Event(), []
+
+    def look(seconds):
+        seen.append(requests.connection.execute(query, (request_event.request_id,)).fetchone())
+        stop.is_set = lambda: True
+
+    def execute(found, current):
+        raise TemporaryError("GitHub is down")
+
+    stop.wait = look
+    assert not run(request_event, execute, stop)
+    assert seen == [("running", "GitHub is down", True)]
+
+
+@needs_services
 @pytest.mark.parametrize(
     ("error", "reason"),
     [

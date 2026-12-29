@@ -130,6 +130,9 @@ def _try(event: RequestEvent, claim: Claim, execute: Execute, give_up: GiveUp) -
         # All the attempts share the limits of the run, so another one would stop in the same place.
         if tries < MAX_TASK_ATTEMPTS and not isinstance(error, RunLimitError):
             warn(f"attempt {tries} failed: {error}. Trying again in {RETRY_SECONDS} seconds")
+            # It is only for who looks at the run.
+            with suppress(ServiceError):
+                claim.try_again(RETRY_SECONDS, str(error))
             return False
         _fail(event, claim, give_up, error)
         say(f"failed in attempt {tries}: {error}", "error")

@@ -119,3 +119,11 @@ def test_a_strange_task_does_not_hide_the_others(requests, status):  # noqa: F81
     output = status()
     assert "not json for 'coder'" in output
     assert "github me/app 2 for 'coder'" in output
+
+
+@pytest.mark.parametrize(("seconds", "state"), [(30, "trying again"), (-20, "stopped")])
+def test_a_task_between_two_attempts_is_not_stopped(requests, status, seconds, state):  # noqa: F811
+    found = event("r1", task_key("me/app", 1))
+    requests.add(found)
+    requests.try_again(requests.start(found.request_id, found.task_key, "1-a"), seconds, "GitHub is down")
+    assert status("--state", state).splitlines()[1].startswith(state)

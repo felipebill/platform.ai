@@ -5,6 +5,7 @@ export const STATES: Record<RunState, string> = {
   'waiting for a person': 'Waits for you',
   failed: 'Failed',
   stopped: 'Stopped',
+  'trying again': 'Trying again',
   running: 'Running',
   waiting: 'In the queue',
   finished: 'Finished',
@@ -34,9 +35,10 @@ export function needsYou(runs: readonly Run[], now: Date): Run[] {
   })
 }
 
-const isWorking = (run: Run) => run.state === 'running' || run.state === 'waiting'
+/** It goes on without a person. */
+export const goesOn = (run: Run) => ['running', 'trying again', 'waiting'].includes(run.state)
 /** How long until the next question about these runs. */
-export const pauseFor = (runs: readonly Run[]) => (runs.some(isWorking) ? BUSY_MS : CALM_MS)
+export const pauseFor = (runs: readonly Run[]) => (runs.some(goesOn) ? BUSY_MS : CALM_MS)
 
 const site = 'https://github.com'
 export const issueUrl = (run: Run) => (run.issue ? `${site}/${run.repository}/issues/${run.issue}` : undefined)
@@ -59,6 +61,11 @@ export function duration(run: Pick<Run, 'seconds' | 'calls'>): string {
   if (seconds < 1) return 'Under 1 s'
   if (seconds < 60) return `${seconds} s`
   return `${Math.floor(seconds / 60)} min ${String(seconds % 60).padStart(2, '0')} s`
+}
+
+/** What the worker does after an attempt that failed. */
+export function nextAttempt({ at, attempt, max_attempts }: NonNullable<Run['retry']>): string {
+  return `Attempt ${attempt} of ${max_attempts} starts by itself at ${new Date(at).toLocaleTimeString('en-GB')}.`
 }
 
 export function when(text: string, now: Date): string {

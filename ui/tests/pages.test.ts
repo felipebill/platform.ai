@@ -56,6 +56,19 @@ test('a run shows its issue, agent, state, cost, time and pull request', async (
   ])
 })
 
+test('a run between two attempts goes on by itself', async () => {
+  const at = new Date(2026, 11, 29, 11, 27, 24).toISOString()
+  const run = { state: 'trying again', step: 'review', reason: 'Cannot reach the gateway' } as const
+  answer(makeList({ ...run, retry: { at, attempt: 2, max_attempts: 3 } }))
+  await open()
+  expect(page.get('.needs').text()).toContain('0 need you')
+  const row = page.get('.runs li').text()
+  for (const text of ['Trying again', 'in the step review', run.reason, 'Attempt 2 of 3 starts by itself at 11:27:24.'])
+    expect(row).toContain(text)
+  await wait(2000)
+  expect(fetched).toHaveBeenCalledTimes(2)
+})
+
 test('what needs you comes first', async () => {
   answer(makeList({ title: 'A plan', state: 'waiting for a person', step: 'approve' }, { issue: 13 }))
   await open()

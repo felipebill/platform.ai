@@ -7,12 +7,12 @@ import ProblemNote from '../components/ProblemNote.vue'
 import SkeletonLines from '../components/SkeletonLines.vue'
 import StateTag from '../components/StateTag.vue'
 import { byStep, useConversation } from '../conversation'
-import { count, pauseFor, runPath } from '../runs'
+import { count, goesOn, pauseFor, runPath } from '../runs'
 
 const props = defineProps<{ id: string }>()
 const details = usePolling<RunDetails>(`/api/runs/${encodeURIComponent(props.id)}`, ({ run }) => pauseFor([run]))
 const run = computed(() => details.answer.value?.run)
-const isWorking = computed(() => run.value?.state === 'running' || run.value?.state === 'waiting')
+const isWorking = computed(() => run.value !== undefined && goesOn(run.value))
 
 const { messages, last, hasEarlier, hasLater, problem, isAsking, start, showEarlier, showLater, follow, retry } = useConversation(props.id)
 const groups = computed(() => byStep(messages.value))

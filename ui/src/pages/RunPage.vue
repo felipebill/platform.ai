@@ -9,7 +9,7 @@ import RunTimeline from '../components/RunTimeline.vue'
 import StepPanel from '../components/StepPanel.vue'
 import StopCard from '../components/StopCard.vue'
 import StateTag from '../components/StateTag.vue'
-import { conversationPath, duration, issueUrl, money, pauseFor, pullRequestUrl, STATES, when } from '../runs'
+import { conversationPath, duration, issueUrl, money, nextAttempt, pauseFor, pullRequestUrl, STATES, when } from '../runs'
 import { tell } from '../timeline'
 
 const props = defineProps<{ id: string }>()
@@ -82,6 +82,7 @@ watch(run, (found) => {
         {{ run.agent }}, <code>{{ run.id }}</code><template v-if="run.dry_run">, dry run</template>
       </p>
       <p v-if="run.reason" class="reason">{{ run.reason }}</p>
+      <p v-if="run.retry">{{ nextAttempt(run.retry) }}</p>
     </header>
     <p class="sr" aria-live="polite">{{ news }}</p>
     <dl class="facts">

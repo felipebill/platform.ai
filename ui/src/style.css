@@ -138,7 +138,22 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 .section .diff { margin: 0; }
 
 /* The steps in a row. The shape of a node says its type too, with the text. */
-.timeline { overflow-x: auto; margin-inline: -20px; padding: 2px 20px 4px; }
+.frame { position: relative; margin-inline: -20px; }
+.frame::before, .frame::after { content: ''; position: absolute; z-index: 1; inset-block: 0; width: 44px; pointer-events: none; opacity: 0; transition: opacity 0.15s; }
+.frame::before { left: 0; background: linear-gradient(90deg, var(--panel), transparent); }
+.frame::after { right: 0; background: linear-gradient(-90deg, var(--panel), transparent); }
+.frame.before::before, .frame.after::after { opacity: 1; }
+.timeline { overflow-x: auto; padding: 2px 20px 4px; }
+/* The buttons and the strip say the same as the scrollbar. */
+.timeline.long { scrollbar-width: none; user-select: none; }
+.move { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.move .muted { margin-right: 4px; font-variant-numeric: tabular-nums; }
+.move .btn { display: grid; place-items: center; width: 44px; padding: 0; border-radius: 50%; }
+.move svg { width: 18px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.little { display: flex; gap: 3px; }
+.little button { flex: 1; display: grid; align-items: center; height: 28px; padding: 0; border: 0; background: none; cursor: pointer; }
+.little i { height: 6px; border-radius: 3px; background: var(--line); }
+.little .seen i { height: 10px; background: var(--ink); }
 .track { display: grid; grid-auto-columns: minmax(84px, 1fr); }
 .track ol { display: contents; }
 .track li { display: block; grid-row: 2; }
@@ -171,7 +186,7 @@ button.visit:hover strong { text-decoration: underline; }
 .legend > span { display: inline-flex; align-items: center; gap: 7px; }
 .legend .node { width: 13px; height: 13px; border-radius: 3px; }
 .legend .node[data-kind='model'] { border-radius: 50%; }
-@media (prefers-reduced-motion: reduce) { .visit svg { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .visit svg { animation: none !important; } .frame::before, .frame::after { transition: none; } }
 
 /* It waits a moment, because most answers come before anybody sees it. */
 .skeleton { display: block; height: 14px; max-width: 100%; border-radius: 4px; background: var(--arrow); opacity: 0.45; animation: appear 0.2s 0.15s backwards, beat 1.2s 0.35s ease-in-out infinite alternate; }

@@ -106,12 +106,12 @@ SET state = 'waiting', published_at = NULL, reason = '', answered = '', given_ba
     updated_at = now()
 WHERE run_id = %s AND state = 'failed'
 """
-# A run that a person started in a terminal has no request until its first answer in the pages.
+# A run that a person started in a terminal has no request until the pages continue it.
 _RESUME = """
 UPDATE requests
 SET state = 'waiting', published_at = NULL, reason = '', answered = '', given_back = attempt,
     updated_at = now()
-WHERE run_id = %s AND state = 'waiting for a person'
+WHERE run_id = %s AND state = ANY(%s)
 """
 _ADD_FOR_RUN = """
 INSERT INTO requests (request_id, task_key, event, run_id) SELECT %s, %s, %s, %s
@@ -212,10 +212,12 @@ class Requests:
             if self.connection.execute(_SEND_BACK, (run_id,)).rowcount == 0:
                 raise AgentError(f"there is no failed task with the run {run_id}")
 
-    def resume(self, event: RequestEvent, run_id: str) -> bool:
+    def resume(self, event: RequestEvent, run_id: str, *, after_failure: bool = False) -> bool:
         """A run that waited for a person can go on. Returns whether it goes to the queue."""
+        # A person can continue in a terminal a run that waited, and there it can fail.
+        states = ["waiting for a person", *(["failed"] if after_failure else [])]
         with _explained():
-            if self.connection.execute(_RESUME, (run_id,)).rowcount:
+            if self.connection.execute(_RESUME, (run_id, states)).rowcount:
                 return True
             values = (event.request_id, event.task_key, event.to_json(), run_id, run_id, run_id)
             return self.connection.execute(_ADD_FOR_RUN, values).rowcount == 1

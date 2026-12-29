@@ -58,6 +58,7 @@ Any page open in the browser can send a request to `127.0.0.1`, so being local i
 | Its body is `application/json`, and the API never sends CORS headers | A form of another page |
 | Its page cannot be shown inside a frame | A click that the person did not see |
 | It has the code of the plan, and Postgres saves only one answer for each | Two clicks, or an answer to an older plan |
+| To continue a run, it has the code of the stop, which changes with each attempt | Two clicks, or a page that is open since an older error |
 
 This is the defense that [OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html) describes with Fetch Metadata, with the origin as the fallback. There is no login in this version: a program that already runs on this machine as the person can read `agents/.env` and use the terminal anyway.
 

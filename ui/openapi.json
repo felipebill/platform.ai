@@ -262,6 +262,60 @@
         }
       }
     },
+    "/api/runs/{run_id}/continue": {
+      "post": {
+        "summary": "Continue Stopped",
+        "description": "Continue a run that stopped, from its last checkpoint. Only once for each stop.",
+        "operationId": "continue_stopped_api_runs__run_id__continue_post",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[\\w-]{1,64}$",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunToContinue"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Continued"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It cannot continue"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/runs/{run_id}/messages": {
       "get": {
         "summary": "Read Messages",
@@ -403,6 +457,19 @@
           "at"
         ],
         "title": "Answer"
+      },
+      "Continued": {
+        "properties": {
+          "is_new": {
+            "type": "boolean",
+            "title": "Is New"
+          }
+        },
+        "type": "object",
+        "required": [
+          "is_new"
+        ],
+        "title": "Continued"
       },
       "Conversation": {
         "properties": {
@@ -814,12 +881,23 @@
             },
             "type": "array",
             "title": "Steps"
+          },
+          "stop": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Stop"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
         "required": [
           "run",
-          "steps"
+          "steps",
+          "stop"
         ],
         "title": "RunDetails"
       },
@@ -1004,6 +1082,21 @@
           "total_cost"
         ],
         "title": "RunMessage"
+      },
+      "RunToContinue": {
+        "properties": {
+          "stop": {
+            "type": "string",
+            "pattern": "^\\d{1,20}-\\d{1,10}-\\d{1,10}$",
+            "title": "Stop"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "stop"
+        ],
+        "title": "RunToContinue"
       },
       "Step": {
         "properties": {
@@ -1192,6 +1285,57 @@
           "first_message"
         ],
         "title": "StepDetails"
+      },
+      "Stop": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step"
+          },
+          "problem": {
+            "type": "string",
+            "title": "Problem"
+          },
+          "command": {
+            "type": "string",
+            "title": "Command"
+          },
+          "max_cost": {
+            "type": "number",
+            "title": "Max Cost"
+          },
+          "max_calls": {
+            "type": "integer",
+            "title": "Max Calls"
+          },
+          "max_seconds": {
+            "type": "integer",
+            "title": "Max Seconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "step",
+          "problem",
+          "command",
+          "max_cost",
+          "max_calls",
+          "max_seconds"
+        ],
+        "title": "Stop",
+        "description": "Why a run does not go on by itself, and what a person can do."
       },
       "ToolUse": {
         "properties": {

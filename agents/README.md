@@ -290,6 +290,7 @@ Only one of the two can use the port. For the second one, choose another port wi
 - **Click on a step** to see what it received, its result, the files that the agent read, what it changed, and its attempts, tokens and cost. A correction shows only what is new in it. Each section closes with a click on its title, and stays that way in the other runs. After `platform-agent clean`, the task and the files that it read are gone, and the rest stays.
 - **Read the whole conversation** of a run, or go to it from one of its steps: what each agent received and answered, with the time and the cost so far. A tool shows its input and output when you open it. The search looks at all of it, and stays in the address. The number of a message is a link to it. While the run works, new messages appear by themselves.
 - **Answer the plans in Approvals.** It has all the plans that wait, and the ones that you answered in the last 7 days. Only the first answer to a plan counts, also when you click twice or have two tabs open. See [approve a plan first](#approve-a-plan-first).
+- **Continue a run that stopped** with the button on its page, which also shows what is left of [its limits](#guardrails). A worker goes on from the step that failed, and the steps that ended do not run again. Two clicks continue it once. There is no button when the guardrails refused the run, when it has no budget left, or in a dry run. The page then says why, and shows the command to use after you solve it, if there is one.
 - **A filter stays in the address**, such as <http://127.0.0.1:4100/?state=failed>, so you can keep it as a bookmark.
 
 ### Read the runs from the local API
@@ -309,7 +310,7 @@ curl http://127.0.0.1:4100/api/runs
 | `/api/graph` | The steps that a run can have, their type and where each one can go |
 | `/api/plans` | The plans that wait for your answer, and the ones answered in the last 7 days |
 
-- **It only changes one thing**, the answer to a plan, and only for our own page. Another website, another port or a program without the headers of a browser gets a refusal. Everything else is read with read-only connections, so the database refuses any change.
+- **It only changes two things**, and only for our own page: it saves the answer to a plan, and puts a run that stopped in the queue again. Another website, another port or a program without the headers of a browser gets a refusal. Everything else is read with read-only connections, so the database refuses any change.
 - **It listens only on this computer**, and refuses the requests of other websites. There is no login, because a program that runs as you can read `agents/.env` anyway.
 - **A step appears again** each time that the run comes back to it. Another attempt after an error is the same one, with a higher number in `attempts`.
 - **`stopped`** is a run whose process disappeared. Only Redis knows it, so without `PLATFORM_REDIS_URL` it appears as `running`. A dry run always does, because it takes no lock.
@@ -323,6 +324,8 @@ After 3 attempts, the agent gives up on a task, so that it does not spend more o
 platform-agent failed
 platform-agent send-back 12-1f3a9c07
 ```
+
+[The page of the run](#see-the-runs-in-the-browser) has a button for the same.
 
 The first command shows the run, the issue and the reason of each one. The second one puts a task in the queue again, with 3 new attempts.
 

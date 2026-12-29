@@ -76,7 +76,7 @@ def answer_plan(
 ) -> Answer:
     """Save the answer and put the run in the queue. The first answer to a plan is the one that counts."""
     try:
-        event = _event(_waiting_state(runs, run_id, code))
+        event = request_of(_waiting_state(runs, run_id, code))
     except NotWaitingError:
         # Perhaps because of another answer, which can also arrive during the check.
         before = answers.find(code)
@@ -113,7 +113,7 @@ def _plan(run: Run, plan: dict, answer: Answer | None) -> PlanToAnswer:
     return PlanToAnswer(plan["code"], run, plan["summary"], files, answer)
 
 
-def _event(state: RunState) -> RequestEvent:
+def request_of(state: RunState) -> RequestEvent:
     """What a worker needs to continue a run that started in a terminal."""
     key = task_key(state["repo"], state["number"])
     scope = json.loads(key)[1]

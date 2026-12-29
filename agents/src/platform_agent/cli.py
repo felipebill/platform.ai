@@ -23,6 +23,7 @@ from .answers import Answer, Answers, open_answers
 from .approvals import answer_plan
 from .attempts import Claim, End, Failure, claim, open_requests
 from .cancellations import Cancellations, open_cancellations
+from .continuing import Continued, continue_from_page
 from .conversation import Event, EventStore, Recorder, open_conversations
 from .definitions import load_named_agent
 from .errors import AgentError, Cancelled, Refused, ServiceError
@@ -832,7 +833,7 @@ def print_versions(env: dict[str, str | None], of: str | None) -> None:
 
 
 def serve_ui(env: dict[str, str | None], port: int, *, in_container: bool = False) -> None:
-    """The local pages and their API (ADR 0007). They only read, and save the answer to a plan."""
+    """The local pages and their API (ADR 0007). They read, answer a plan and continue a run."""
     database_url = _database_url(env)
     redis_url = env.get("PLATFORM_REDIS_URL")
     # Creates the tables that are missing, because the connections of the API cannot.
@@ -881,6 +882,10 @@ def serve_ui(env: dict[str, str | None], port: int, *, in_container: bool = Fals
                 place=f"{api.HOST}:{port}",
             )
 
+    def continue_stopped(run_id: str, stop: str) -> Continued:
+        with open_runs(database_url, find_held) as runs, open_answers(database_url) as answers:
+            return continue_from_page(runs, answers, publish_waiting, run_id, stop)
+
     secrets = _secrets(env)
     has_pages = (api.PAGES / "index.html").is_file()
     if not has_pages:
@@ -891,6 +896,7 @@ def serve_ui(env: dict[str, str | None], port: int, *, in_container: bool = Fals
         port,
         api.PAGES if has_pages else None,
         save_answer,
+        continue_stopped,
     )
     api.serve(app, port, "0.0.0.0" if in_container else api.HOST)  # noqa: S104 - only when it is asked
 

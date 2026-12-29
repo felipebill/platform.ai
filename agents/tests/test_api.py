@@ -17,9 +17,11 @@ import uvicorn
 from platform_agent import api, cli
 from platform_agent.answers import Answer
 from platform_agent.cancellations import open_cancellations
+from platform_agent.continuing import Continued
 from platform_agent.conversation import Event, open_conversations
 from platform_agent.errors import AgentError, NotWaitingError, ServiceError
 from platform_agent.github import task_key
+from platform_agent.graph import open_checkpoints
 from platform_agent.hiding import hide_secrets
 from platform_agent.history import open_history
 from platform_agent.runs import open_runs
@@ -60,6 +62,12 @@ class Server:
             raise NotWaitingError("there is a newer plan")
         self.answers.append((run_id, approved, text))
         return Answer(code, run_id, approved, text, "me", "here", datetime.now(UTC))
+
+    def continue_run(self, run_id, stop):
+        if self.answers:
+            raise NotWaitingError(f"the key {KEY} has no budget")
+        self.answers.append((run_id, stop))
+        return Continued(True)
 
     def send(self, body, path="/api/runs/12-a/answer", **headers):
         """What the page does when the person presses the button."""
@@ -132,6 +140,7 @@ def server(pages):
         open_model_calls(DATABASE_URL) as calls,
         open_cancellations(DATABASE_URL) as cancellations,
         open_writes(DATABASE_URL) as writes,
+        open_checkpoints(DATABASE_URL),
         open_conversations(DATABASE_URL) as events,
     ):
         for table in TABLES:
@@ -149,6 +158,7 @@ def server(pages):
                 found.port,
                 pages,
                 found.save_answer,
+                found.continue_run,
             )
             running = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
             thread = threading.Thread(target=running.run, args=([listener],))
@@ -443,6 +453,7 @@ def test_our_page_can_answer(server):
 )
 def test_another_site_cannot_answer(server, headers):
     assert server.send({"plan": PLAN, "approved": True}, **headers) == 403
+    assert server.send({"stop": "1-1-0"}, "/api/runs/12-a/continue", **headers) == 403
     assert server.answers == []
     assert "Access-Control-Allow-Origin" not in server.headers
 
@@ -464,6 +475,28 @@ def test_another_site_cannot_answer(server, headers):
 def test_an_answer_that_is_not_clear_is_refused(server, body):
     assert server.send(body) == 422
     assert server.answers == []
+
+
+def test_a_run_that_stopped_says_how_it_can_continue(server):
+    server.add(12, ("read", "done"), ("publish", "failed"))
+    stop = server.get("/api/runs/12-a")["stop"]
+    assert stop["code"].endswith("-1-0")
+    # Nothing of it was saved.
+    assert "before it read the issue" in stop["problem"]
+    assert (stop["max_cost"], stop["max_calls"], stop["max_seconds"]) == (2, 60, 1800)
+    server.add(13, ("read", "done"), finished=True)
+    assert server.get("/api/runs/13-a")["stop"] is None
+
+
+def test_our_page_can_continue_a_run(server):
+    path = "/api/runs/12-a/continue"
+    assert server.send({"stop": "7-1-0"}, path) == 200
+    assert json.loads(server.text) == {"is_new": True}
+    assert server.answers == [("12-a", "7-1-0")]
+    assert server.send({"stop": "7-1-0"}, path) == 409
+    assert json.loads(server.text) == {"detail": "the key [hidden] has no budget"}
+    for body in ({}, {"stop": ""}, {"stop": "x"}, {"stop": 1}, {"stop": "7-1-0", "more": 1}):
+        assert server.send(body, path) == 422
 
 
 def test_an_answer_to_an_older_plan_is_refused(server):
@@ -624,7 +657,7 @@ def command(monkeypatch, tmp_path):
 def test_the_command_reads_the_runs_without_redis(server, command, monkeypatch):
     run_id = server.add(12, ("code", "running"))
     monkeypatch.setenv("LITELLM_KEY_CODER", "a-key-of-the-settings")
-    open_them, clean, port, _, _, address = command()
+    open_them, clean, port, *_, address = command()
     assert (port, address) == (4100, "127.0.0.1")
     assert clean("with a-key-of-the-settings") == "with [hidden]"
     with open_them() as runs:
@@ -650,7 +683,8 @@ def test_the_pages_are_optional(command, monkeypatch, tmp_path, pages, capsys):
     assert command()[3] is None
     assert "the pages are not built" in capsys.readouterr().out
     monkeypatch.setattr(cli.api, "PAGES", pages)
-    assert command("--in-container")[3::2] == (pages, "0.0.0.0")  # noqa: S104
+    *_, address = served = command("--in-container")
+    assert (served[3], address) == (pages, "0.0.0.0")  # noqa: S104
     assert "not built" not in capsys.readouterr().out
 
 

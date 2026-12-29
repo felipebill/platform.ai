@@ -21,6 +21,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .answers import Answer
 from .approvals import PlanToAnswer, read_plans
+from .continuing import Continued, Stop, read_stop
 from .details import StepDetails
 from .errors import AgentError, NotWaitingError, ServiceError
 from .graph import describe
@@ -85,6 +86,8 @@ class RunDetails(BaseModel):
     run: Run
     # In order. A step appears again each time that the run comes back to it.
     steps: list[Step]
+    # Only when it failed or stopped.
+    stop: Stop | None
 
 
 class NewAnswer(BaseModel):
@@ -102,6 +105,13 @@ class NewAnswer(BaseModel):
         return self
 
 
+class RunToContinue(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # The code of the stop that the person saw.
+    stop: Annotated[str, Field(pattern=r"^\d{1,20}-\d{1,10}-\d{1,10}$")]
+
+
 class SaveAnswer(Protocol):
     def __call__(self, run_id: str, code: str, *, approved: bool, text: str) -> Answer: ...
 
@@ -112,10 +122,11 @@ def create_app(
     port: int = PORT,
     pages: FilePath | None = None,
     save_answer: SaveAnswer | None = None,
+    continue_run: Callable[[str, str], Continued] | None = None,
 ) -> FastAPI:
     """`clean` takes the keys and tokens out of a text. `pages` is the folder with the built pages.
 
-    `save_answer` is the only thing here that changes something. It gives back the answer that counts.
+    Only `save_answer` and `continue_run` change something. The first one gives back the answer that counts.
     """
     # The page with the documentation would load its scripts from another site.
     app = FastAPI(title="platform.ai", docs_url=None, redoc_url=None, openapi_url="/api/openapi.json")
@@ -149,10 +160,11 @@ def create_app(
         """One run and its steps, while it works and after it ended."""
         with open_runs() as runs:
             found = runs.find(run_id)
-        if found is None:
-            raise HTTPException(404, f"there is no run {run_id}")
-        run, steps = found
-        return _clean(RunDetails(run=run, steps=steps), clean)
+            if found is None:
+                raise HTTPException(404, f"there is no run {run_id}")
+            run, steps = found
+            stop = read_stop(runs, run)
+        return _clean(RunDetails(run=run, steps=steps, stop=stop), clean)
 
     @app.get("/api/runs/{run_id}/steps/{number}")
     def read_step(run_id: RunId, number: Annotated[int, Path(ge=1, le=MAX_STEPS)]) -> StepDetails:
@@ -180,6 +192,16 @@ def create_app(
         except NotWaitingError as error:
             raise HTTPException(409, str(error)) from error
         return _clean(saved, clean)
+
+    @app.post("/api/runs/{run_id}/continue", responses={409: {"description": "It cannot continue"}})
+    def continue_stopped(run_id: RunId, sent: RunToContinue) -> Continued:
+        """Continue a run that stopped, from its last checkpoint. Only once for each stop."""
+        if continue_run is None:
+            raise HTTPException(405, "this server only reads")
+        try:
+            return continue_run(run_id, sent.stop)
+        except NotWaitingError as error:
+            raise HTTPException(409, clean(str(error))) from error
 
     @app.get("/api/runs/{run_id}/messages")
     def read_messages(

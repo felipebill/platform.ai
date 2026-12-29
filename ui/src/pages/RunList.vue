@@ -25,7 +25,7 @@ const choose = (state: RunState | null) => router.replace({ query: state ? { sta
 
 const ASK: Partial<Record<RunState, string>> = {
   'waiting for a person': 'The plan waits for your answer',
-  stopped: 'Its process disappeared',
+  stopped: 'It stopped before the end',
 }
 const reasonOf = (run: Run) => ASK[run.state] ?? `Failed${run.step ? ` in the step ${run.step}` : ''}`
 </script>

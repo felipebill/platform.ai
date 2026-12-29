@@ -109,7 +109,7 @@ class FakeHistory:
         self.steps.append([run_id, step, "running", ""])
         return len(self.steps) - 1, 1
 
-    def end_step(self, visit, state, seconds, error):
+    def end_step(self, visit, state, seconds, error, cause=""):
         self.steps[visit[0]][2:] = [state, error]
 
 

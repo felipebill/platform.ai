@@ -191,7 +191,7 @@ This starts one source and two workers, with the settings of `agents/.env`. From
 | `PLATFORM_PARALLEL_RUNS` | 2 | How many runs each worker has at the same time, up to 4 |
 
 - **The cost adds up.** Each run has its own [limit](#guardrails), and four can run at once. The budget of the virtual key of each agent limits all its runs together.
-- **There is no plan to approve.** The label is the approval, and you review the pull request. For a plan first, use `run --plan` without the label.
+- **There is no plan to approve.** The label is the approval, and you review the pull request. For a plan first, use `run --plan`, which needs the label too. Stop the workers before you add it, or they start the run without a plan.
 - **A run that fails is tried again**, up to 3 times, from the step where it stopped. All the attempts share the limit of the run. After the last one, the task [waits for you](#look-at-the-failed-tasks). A refusal, or a run that reached its [limit](#guardrails), is not tried again.
 - **A worker that disappears is replaced.** Another one continues its runs after about a minute.
 - **When you stop a worker**, it ends the current step, for up to 2 minutes, and saves it. The next start continues from there, and this does not count as an attempt.
@@ -288,6 +288,7 @@ Only one of the two can use the port. For the second one, choose another port wi
 - **Click on a run** to see its steps in a line, in the order in which they ran, with the time and the state of each one. When a step sends the work back, such as a review that found problems, the next ones appear again as **Round 2**. The shape shows who does the step: the model, our code or you.
 - **A long run moves sideways.** When its steps do not fit, drag them, use the round buttons, or go from step to step with the arrow keys. The strip below shows which ones are on the screen, and a click on it goes there.
 - **Click on a step** to see what it received, its result, the files that the agent read, what it changed, and its attempts, tokens and cost. A correction shows only what is new in it. Each section closes with a click on its title, and stays that way in the other runs. After `platform-agent clean`, the task and the files that it read are gone, and the rest stays.
+- **Read the whole conversation** of a run, or go to it from one of its steps: what each agent received and answered, with the time and the cost so far. A tool shows its input and output when you open it. The search looks at all of it, and stays in the address. The number of a message is a link to it. While the run works, new messages appear by themselves.
 - **Answer the plans in Approvals.** It has all the plans that wait, and the ones that you answered in the last 7 days. Only the first answer to a plan counts, also when you click twice or have two tabs open. See [approve a plan first](#approve-a-plan-first).
 - **A filter stays in the address**, such as <http://127.0.0.1:4100/?state=failed>, so you can keep it as a bookmark.
 
@@ -304,6 +305,7 @@ curl http://127.0.0.1:4100/api/runs
 | `/api/runs` | The runs, with their state, cost and pull request. What needs you comes first. `?state=failed` shows only one state, and `?limit=20` a shorter list |
 | `/api/runs/12-1f3a9c07` | One run and its steps: state, start, end, attempts, tokens, cost and error |
 | `/api/runs/12-1f3a9c07/steps/2` | What the second step of the run received and did: texts, files read and changes. A step that ran again has another number |
+| `/api/runs/12-1f3a9c07/messages` | The conversation of the run, 50 messages at a time. `?after=50` shows the ones after message 50, `?before=50` the last ones before it, `?search=login` only the ones with a text, and `?limit=200` up to 200 of them |
 | `/api/graph` | The steps that a run can have, their type and where each one can go |
 | `/api/plans` | The plans that wait for your answer, and the ones answered in the last 7 days |
 
@@ -346,7 +348,7 @@ platform-agent log RUN --short
 - **Each event is one row** of the table `conversation_events`, with the run, its position in the run, the step, the agent, the repository, the tokens of each kind, the cost and the time. What the gateway did not send is empty. The database refuses to change a row.
 - **Keys and tokens are replaced by `[hidden]`** before they are saved: the ones of the run, and any other with a known format, such as `sk-…`, `ghp_…` or a private key. A secret with another format is not recognized, so never put one in an issue or in a file.
 - **If an event cannot be saved, the run stops**, so a conversation never has a gap that nobody noticed.
-- **To delete the old ones**, run `platform-agent clean`. It deletes the runs without activity in the last 90 days, or in the number of days in `PLATFORM_CONVERSATION_DAYS`. Nothing is deleted by itself, and the checkpoints stay.
+- **To delete the old ones**, run `platform-agent clean`. It deletes the runs without activity in the last 90 days, or in the number of days in `PLATFORM_CONVERSATION_DAYS`. Nothing is deleted by itself, and the checkpoints stay. The pages then say that the conversation was deleted, and still show the steps, the cost and the result.
 
 The conversations have your code and the text of your issues. The checkpoints have them too, and keep the files as they are, without hiding anything. So treat the database as private.
 

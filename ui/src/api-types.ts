@@ -124,6 +124,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runs/{run_id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Messages
+         * @description The first messages after a number or, with `before`, the last ones before it.
+         */
+        get: operations["read_messages_api_runs__run_id__messages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -147,6 +167,30 @@ export interface components {
              * Format: date-time
              */
             at: string;
+        };
+        /** Conversation */
+        Conversation: {
+            /** Messages */
+            messages: components["schemas"]["RunMessage"][];
+            /** Count */
+            count: number;
+            /** Has Earlier */
+            has_earlier: boolean;
+            /** Has Later */
+            has_later: boolean;
+            /** Is Recorded */
+            is_recorded: boolean;
+        };
+        /** DecisionMade */
+        DecisionMade: {
+            /** Author */
+            author: string;
+            /** Place */
+            place: string;
+            /** Approved */
+            approved: boolean;
+            /** Url */
+            url: string;
         };
         /** FileChange */
         FileChange: {
@@ -274,6 +318,46 @@ export interface components {
                 [key: string]: number;
             };
         };
+        /** RunMessage */
+        RunMessage: {
+            /** Number */
+            number: number;
+            /** Step */
+            step: string;
+            /** Agent */
+            agent: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "message" | "tool_call" | "tool_result" | "error" | "decision";
+            /** Role */
+            role: string;
+            /** Text */
+            text: string;
+            /** Tools */
+            tools: components["schemas"]["ToolUse"][];
+            /** Asked */
+            asked: number;
+            decision: components["schemas"]["DecisionMade"] | null;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Input Tokens */
+            input_tokens: number | null;
+            /** Output Tokens */
+            output_tokens: number | null;
+            /** Cached Tokens */
+            cached_tokens: number | null;
+            /** Reasoning Tokens */
+            reasoning_tokens: number | null;
+            /** Cost */
+            cost: number | null;
+            /** Total Cost */
+            total_cost: number | null;
+        };
         /**
          * Step
          * @description One time that a run reached a step. What comes from the model is empty in the other steps.
@@ -326,8 +410,17 @@ export interface components {
             files: string[];
             /** Changes */
             changes: components["schemas"]["FileChange"][];
-            /** Has Conversation */
-            has_conversation: boolean;
+            /** First Message */
+            first_message: number | null;
+        };
+        /** ToolUse */
+        ToolUse: {
+            /** Name */
+            name: string;
+            /** Input */
+            input: string;
+            /** Output */
+            output: string | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -516,6 +609,42 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_messages_api_runs__run_id__messages_get: {
+        parameters: {
+            query?: {
+                after?: number;
+                before?: number | null;
+                search?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Conversation"];
+                };
             };
             /** @description Validation Error */
             422: {

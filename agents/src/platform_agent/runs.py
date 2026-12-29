@@ -16,6 +16,7 @@ from .errors import ServiceError
 from .events import RequestEvent
 from .github import task_key
 from .graph import read_moments
+from .messages import Conversation, read_messages
 
 State = Literal["waiting for a person", "failed", "stopped", "running", "waiting", "finished", "cancelled"]
 # What needs a person comes first.
@@ -175,6 +176,15 @@ class Runs:
             moments = read_moments(self.connection, run_id)
         events = PostgresEvents(self.connection).events(run_id)
         return describe_step([name for (name,) in rows], moments, events)
+
+    def messages(
+        self, run_id: str, *, after: int = 0, before: int | None = None, search: str = "", limit: int = 50
+    ) -> Conversation:
+        """A part of the conversation of a run."""
+        with _explained():
+            return read_messages(
+                self.connection, run_id, after=after, before=before, search=search, limit=limit
+            )
 
     def _read(self, run_id: str | None) -> list[Run]:
         rows = self._rows(run_id)

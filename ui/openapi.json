@@ -261,6 +261,101 @@
           }
         }
       }
+    },
+    "/api/runs/{run_id}/messages": {
+      "get": {
+        "summary": "Read Messages",
+        "description": "The first messages after a number or, with `before`, the last ones before it.",
+        "operationId": "read_messages_api_runs__run_id__messages_get",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[\\w-]{1,64}$",
+              "title": "Run Id"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "default": 0,
+              "title": "After"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "pattern": "^[^\\x00]*$",
+              "default": "",
+              "title": "Search"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Conversation"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -308,6 +403,70 @@
           "at"
         ],
         "title": "Answer"
+      },
+      "Conversation": {
+        "properties": {
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/RunMessage"
+            },
+            "type": "array",
+            "title": "Messages"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "has_earlier": {
+            "type": "boolean",
+            "title": "Has Earlier"
+          },
+          "has_later": {
+            "type": "boolean",
+            "title": "Has Later"
+          },
+          "is_recorded": {
+            "type": "boolean",
+            "title": "Is Recorded"
+          }
+        },
+        "type": "object",
+        "required": [
+          "messages",
+          "count",
+          "has_earlier",
+          "has_later",
+          "is_recorded"
+        ],
+        "title": "Conversation"
+      },
+      "DecisionMade": {
+        "properties": {
+          "author": {
+            "type": "string",
+            "title": "Author"
+          },
+          "place": {
+            "type": "string",
+            "title": "Place"
+          },
+          "approved": {
+            "type": "boolean",
+            "title": "Approved"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "author",
+          "place",
+          "approved",
+          "url"
+        ],
+        "title": "DecisionMade"
       },
       "FileChange": {
         "properties": {
@@ -699,6 +858,153 @@
         ],
         "title": "RunList"
       },
+      "RunMessage": {
+        "properties": {
+          "number": {
+            "type": "integer",
+            "title": "Number"
+          },
+          "step": {
+            "type": "string",
+            "title": "Step"
+          },
+          "agent": {
+            "type": "string",
+            "title": "Agent"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "message",
+              "tool_call",
+              "tool_result",
+              "error",
+              "decision"
+            ],
+            "title": "Kind"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/ToolUse"
+            },
+            "type": "array",
+            "title": "Tools"
+          },
+          "asked": {
+            "type": "integer",
+            "title": "Asked"
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DecisionMade"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At"
+          },
+          "input_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Tokens"
+          },
+          "output_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Tokens"
+          },
+          "cached_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cached Tokens"
+          },
+          "reasoning_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Tokens"
+          },
+          "cost": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost"
+          },
+          "total_cost": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Cost"
+          }
+        },
+        "type": "object",
+        "required": [
+          "number",
+          "step",
+          "agent",
+          "kind",
+          "role",
+          "text",
+          "tools",
+          "asked",
+          "decision",
+          "at",
+          "input_tokens",
+          "output_tokens",
+          "cached_tokens",
+          "reasoning_tokens",
+          "cost",
+          "total_cost"
+        ],
+        "title": "RunMessage"
+      },
       "Step": {
         "properties": {
           "step": {
@@ -865,9 +1171,16 @@
             "type": "array",
             "title": "Changes"
           },
-          "has_conversation": {
-            "type": "boolean",
-            "title": "Has Conversation"
+          "first_message": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Message"
           }
         },
         "type": "object",
@@ -876,9 +1189,39 @@
           "output",
           "files",
           "changes",
-          "has_conversation"
+          "first_message"
         ],
         "title": "StepDetails"
+      },
+      "ToolUse": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "input": {
+            "type": "string",
+            "title": "Input"
+          },
+          "output": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "input",
+          "output"
+        ],
+        "title": "ToolUse"
       },
       "ValidationError": {
         "properties": {

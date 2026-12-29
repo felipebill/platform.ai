@@ -25,6 +25,7 @@ from .details import StepDetails
 from .errors import AgentError, NotWaitingError, ServiceError
 from .graph import describe
 from .log import say, warn
+from .messages import MAX_MESSAGES, Conversation
 from .runs import STATES, Run, Runs, State, Step
 
 HOST = "127.0.0.1"
@@ -36,6 +37,8 @@ MAX_STEPS = 10_000
 MAX_ANSWER = 4000
 
 RunId = Annotated[str, Path(pattern=r"^[\w-]{1,64}$")]
+# The largest number of the database.
+MessageNumber = Annotated[int, Query(ge=0, le=2**31 - 1)]
 
 HEADERS = {
     "Cache-Control": "no-store",
@@ -177,6 +180,21 @@ def create_app(
         except NotWaitingError as error:
             raise HTTPException(409, str(error)) from error
         return _clean(saved, clean)
+
+    @app.get("/api/runs/{run_id}/messages")
+    def read_messages(
+        run_id: RunId,
+        after: MessageNumber = 0,
+        before: MessageNumber | None = None,
+        search: Annotated[str, Query(max_length=200, pattern=r"^[^\x00]*$")] = "",
+        limit: Annotated[int, Query(ge=1, le=MAX_MESSAGES)] = 50,
+    ) -> Conversation:
+        """The first messages after a number or, with `before`, the last ones before it."""
+        with open_runs() as runs:
+            found = runs.messages(run_id, after=after, before=before, search=search, limit=limit)
+            if not found.is_recorded and runs.find(run_id) is None:
+                raise HTTPException(404, f"there is no run {run_id}")
+        return _clean(found, clean)
 
     if pages:
         _add_pages(app, pages.resolve())

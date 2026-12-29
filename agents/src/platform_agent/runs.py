@@ -10,15 +10,19 @@ from typing import Literal
 import psycopg
 from psycopg.rows import class_row
 
+from .attempts import IS_TRYING_AGAIN
 from .conversation import PostgresEvents
 from .details import StepDetails, describe_step
 from .errors import ServiceError
 from .events import RequestEvent
 from .github import task_key
 from .graph import read_moments
+from .guardrails import MAX_TASK_ATTEMPTS
 from .messages import Conversation, read_messages
 
-State = Literal["waiting for a person", "failed", "stopped", "running", "waiting", "finished", "cancelled"]
+State = Literal[
+    "waiting for a person", "failed", "stopped", "trying again", "running", "waiting", "finished", "cancelled"
+]
 # What needs a person comes first.
 STATES: tuple[State, ...] = State.__args__
 StepState = Literal["running", "done", "waiting", "failed", "cancelled", "stopped"]
@@ -27,16 +31,19 @@ StepState = Literal["running", "done", "waiting", "failed", "cancelled", "stoppe
 FindHeld = Callable[[Collection[str]], Collection[str] | None]
 
 # A run is in `runs` since v0.7.0, and in `requests` when it came from the queue.
-_RUNS = """
+_RUNS = f"""
 SELECT coalesce(h.run_id, q.run_id) AS run_id, h.repository, h.issue, h.agent, h.title,
     coalesce(h.dry_run, false) AS dry_run,
     coalesce(h.finished_at, CASE WHEN q.state = 'finished' THEN q.updated_at END) AS finished_at,
     coalesce(h.started_at, q.created_at) AS started_at,
     q.event, q.state AS request_state, coalesce(q.reason, '') AS reason, c.run_id IS NOT NULL AS is_cancelled,
+    CASE WHEN q.is_trying_again THEN q.retry_at END AS retry_at, q.attempt - q.given_back AS tries,
     s.step, s.state AS step_state, coalesce(s.error, '') AS step_error,
     coalesce(t.seconds, 0) AS seconds, m.calls, m.cost, w.pull_request
 FROM runs h
-FULL JOIN (SELECT * FROM requests WHERE run_id IS NOT NULL) q USING (run_id)
+FULL JOIN (
+    SELECT *, {IS_TRYING_AGAIN} AS is_trying_again FROM requests WHERE run_id IS NOT NULL
+) q USING (run_id)
 LEFT JOIN cancellations c USING (run_id)
 LEFT JOIN run_times t USING (run_id)
 LEFT JOIN LATERAL (
@@ -53,7 +60,7 @@ LEFT JOIN LATERAL (
 ) w ON true
 WHERE %(run_id)s::text IS NULL OR coalesce(h.run_id, q.run_id) = %(run_id)s
 ORDER BY started_at DESC
-"""
+"""  # noqa: S608 - only our own text
 
 # The calls between the start of a step and the start of the next one are of that step, because only
 # one process works on a run. A sum with a call that did not say its tokens would be wrong, so it is empty.
@@ -92,6 +99,9 @@ class Row:
     request_state: str | None
     reason: str
     is_cancelled: bool
+    # Only while a worker waits to start the next attempt.
+    retry_at: datetime | None
+    tries: int | None
     step: str | None
     step_state: str | None
     step_error: str
@@ -109,6 +119,15 @@ class Row:
 
 
 @dataclass(frozen=True)
+class Retry:
+    """The next attempt, which starts by itself."""
+
+    at: datetime
+    attempt: int
+    max_attempts: int
+
+
+@dataclass(frozen=True)
 class Run:
     id: str
     repository: str
@@ -116,8 +135,10 @@ class Run:
     title: str
     agent: str
     state: State
-    # Why it failed.
+    # Why it failed, or why the last attempt did.
     reason: str
+    # Only when it is trying again.
+    retry: Retry | None
     # The one where it is, or where it stopped. Empty in the runs from before v0.7.0.
     step: str | None
     dry_run: bool
@@ -211,6 +232,9 @@ def _state(row: Row, held: Collection[str] | None) -> State:
         return "finished"
     if row.request_state == "waiting":
         return "waiting"
+    if row.retry_at:
+        # Nobody has the lock, and the worker did not disappear.
+        return "trying again"
     knows = held is not None and row.task_key is not None
     is_held = knows and row.task_key in held
     if row.request_state == "running":
@@ -250,7 +274,8 @@ def _run(row: Row, state: State) -> Run:
         title=title,
         agent=row.agent or event.agent,
         state=state,
-        reason=(row.reason or row.step_error) if state == "failed" else "",
+        reason=(row.reason or row.step_error) if state in ("failed", "trying again") else "",
+        retry=Retry(row.retry_at, row.tries + 1, MAX_TASK_ATTEMPTS) if state == "trying again" else None,
         step=row.step,
         dry_run=row.dry_run,
         started_at=row.started_at,

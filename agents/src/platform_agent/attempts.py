@@ -52,6 +52,13 @@ IF NOT EXISTS (
     ALTER TABLE requests ADD COLUMN answered text NOT NULL DEFAULT '';
 END IF;
 IF NOT EXISTS (
+    SELECT FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'requests' AND column_name = 'retry_at'
+) THEN
+    -- When the worker starts the next attempt. Only between two attempts.
+    ALTER TABLE requests ADD COLUMN retry_at timestamptz;
+END IF;
+IF NOT EXISTS (
     SELECT FROM pg_constraint
     WHERE conrelid = 'requests'::regclass AND conname = 'requests_state_check'
         AND pg_get_constraintdef(oid) LIKE '%cancelled%'
@@ -63,6 +70,10 @@ IF NOT EXISTS (
 END IF;
 END $$;
 """
+
+# Between two attempts nobody has the lock. The time after it is for the worker to start, and then
+# it probably disappeared.
+IS_TRYING_AGAIN = "coalesce(state = 'running' AND retry_at + interval '15 seconds' > now(), false)"
 
 # Another process can publish at the same time, and takes a different row.
 _NEXT_TO_PUBLISH = """
@@ -78,7 +89,8 @@ WHERE task_key = %s AND request_id <> %s AND state = 'running'
 # All the attempts continue the same run, so the id of the first one stays.
 _START = """
 UPDATE requests
-SET state = 'running', attempt = attempt + 1, run_id = coalesce(run_id, %s), updated_at = now()
+SET state = 'running', attempt = attempt + 1, run_id = coalesce(run_id, %s), reason = '', retry_at = NULL,
+    updated_at = now()
 WHERE request_id = %s AND state IN ('waiting', 'running')
 RETURNING attempt, run_id, attempt - given_back
 """
@@ -90,6 +102,10 @@ _NOT_ANSWERED = """
 SELECT event, state, run_id FROM requests
 WHERE state IN ('finished', 'failed', 'cancelled') AND answered <> state AND event::jsonb ->> 'source' = %s
 ORDER BY updated_at
+"""
+_TRY_AGAIN = """
+UPDATE requests SET retry_at = now() + make_interval(secs => %s), reason = %s, updated_at = now()
+WHERE request_id = %s AND attempt = %s AND state = 'running'
 """
 _END = """
 UPDATE requests SET state = %s, reason = %s, updated_at = now()
@@ -277,6 +293,11 @@ class Requests:
         if ended.rowcount == 0:
             raise _lost(attempt, self.state(attempt.request_id)[0])
 
+    def try_again(self, attempt: Attempt, seconds: float, reason: str) -> None:
+        """This worker waits, and then starts the next attempt."""
+        with _explained():
+            self.connection.execute(_TRY_AGAIN, (seconds, reason, attempt.request_id, attempt.number))
+
     def give_back(self, attempt: Attempt) -> None:
         """This worker stops, and the request waits for another one."""
         with _explained():
@@ -298,6 +319,9 @@ class Claim:
 
     def end(self, state: End, reason: str = "") -> None:
         self.requests.end(self.attempt, state, reason)
+
+    def try_again(self, seconds: float, reason: str) -> None:
+        self.requests.try_again(self.attempt, seconds, reason)
 
     def give_back(self) -> None:
         self.requests.give_back(self.attempt)

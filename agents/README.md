@@ -214,6 +214,7 @@ finished              9-77c01b2e            1  US$ 0.0935  2026-12-27 09:40  git
 1 running, 1 waiting, 1 finished. Cost of all: US$ 0.1347
 ```
 
+- **`trying again`** is a task whose last attempt failed. The worker waits 30 seconds and starts the next one by itself.
 - **`stopped`** is a task whose worker disappeared. It continues when a worker is running again. This needs `PLATFORM_REDIS_URL`.
 - Use `--state STATE` to show only tasks in that state, for example `--state failed`.
 - **The last 10 finished tasks** are shown. Use `--all` for the others.
@@ -313,6 +314,7 @@ curl http://127.0.0.1:4100/api/runs
 - **It only changes two things**, and only for our own page: it saves the answer to a plan, and puts a run that stopped in the queue again. Another website, another port or a program without the headers of a browser gets a refusal. Everything else is read with read-only connections, so the database refuses any change.
 - **It listens only on this computer**, and refuses the requests of other websites. There is no login, because a program that runs as you can read `agents/.env` anyway.
 - **A step appears again** each time that the run comes back to it. Another attempt after an error is the same one, with a higher number in `attempts`.
+- **`trying again`** is a run between two attempts. `reason` has the error of the last one, and `retry` the number and the time of the next one.
 - **`stopped`** is a run whose process disappeared. Only Redis knows it, so without `PLATFORM_REDIS_URL` it appears as `running`. A dry run always does, because it takes no lock.
 - **Older runs have no steps**, because they are recorded since v0.7.0. The older ones that you started in the terminal are not in the list.
 

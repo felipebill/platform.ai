@@ -41,6 +41,7 @@
                     "waiting for a person",
                     "failed",
                     "stopped",
+                    "trying again",
                     "running",
                     "waiting",
                     "finished",
@@ -748,6 +749,31 @@
         ],
         "title": "PlannedChange"
       },
+      "Retry": {
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At"
+          },
+          "attempt": {
+            "type": "integer",
+            "title": "Attempt"
+          },
+          "max_attempts": {
+            "type": "integer",
+            "title": "Max Attempts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "at",
+          "attempt",
+          "max_attempts"
+        ],
+        "title": "Retry",
+        "description": "The next attempt, which starts by itself."
+      },
       "Run": {
         "properties": {
           "id": {
@@ -783,6 +809,7 @@
               "waiting for a person",
               "failed",
               "stopped",
+              "trying again",
               "running",
               "waiting",
               "finished",
@@ -793,6 +820,16 @@
           "reason": {
             "type": "string",
             "title": "Reason"
+          },
+          "retry": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Retry"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "step": {
             "anyOf": [
@@ -859,6 +896,7 @@
           "agent",
           "state",
           "reason",
+          "retry",
           "step",
           "dry_run",
           "started_at",
@@ -919,6 +957,7 @@
                 "waiting for a person",
                 "failed",
                 "stopped",
+                "trying again",
                 "running",
                 "waiting",
                 "finished",

@@ -289,6 +289,21 @@ export interface components {
             /** Change */
             change: string;
         };
+        /**
+         * Retry
+         * @description The next attempt, which starts by itself.
+         */
+        Retry: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Attempt */
+            attempt: number;
+            /** Max Attempts */
+            max_attempts: number;
+        };
         /** Run */
         Run: {
             /** Id */
@@ -305,9 +320,10 @@ export interface components {
              * State
              * @enum {string}
              */
-            state: "waiting for a person" | "failed" | "stopped" | "running" | "waiting" | "finished" | "cancelled";
+            state: "waiting for a person" | "failed" | "stopped" | "trying again" | "running" | "waiting" | "finished" | "cancelled";
             /** Reason */
             reason: string;
+            retry: components["schemas"]["Retry"] | null;
             /** Step */
             step: string | null;
             /** Dry Run */
@@ -518,7 +534,7 @@ export interface operations {
     read_runs_api_runs_get: {
         parameters: {
             query?: {
-                state?: ("waiting for a person" | "failed" | "stopped" | "running" | "waiting" | "finished" | "cancelled") | null;
+                state?: ("waiting for a person" | "failed" | "stopped" | "trying again" | "running" | "waiting" | "finished" | "cancelled") | null;
                 limit?: number;
             };
             header?: never;

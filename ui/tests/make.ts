@@ -8,6 +8,7 @@ export const makeRun = (changes: Partial<Run> = {}): Run => ({
   agent: 'coder',
   state: 'finished',
   reason: '',
+  retry: null,
   step: null,
   dry_run: false,
   started_at: new Date().toISOString(),

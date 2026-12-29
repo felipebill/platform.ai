@@ -6,19 +6,30 @@ from datetime import datetime
 
 import psycopg
 
+from .attempts import IS_TRYING_AGAIN
 from .errors import ServiceError
 from .events import RequestEvent
 
 FINISHED_SHOWN = 10
 
 # The order in which a person wants to see them.
-_ORDER = ("running", "stopped", "waiting", "waiting for a person", "failed", "cancelled", "finished")
+_ORDER = (
+    "running",
+    "trying again",
+    "stopped",
+    "waiting",
+    "waiting for a person",
+    "failed",
+    "cancelled",
+    "finished",
+)
 
-_TASKS = """
-SELECT r.event, r.state, r.run_id, r.attempt, r.updated_at, coalesce(sum(c.cost), 0)
+_TASKS = f"""
+SELECT r.event, CASE WHEN {IS_TRYING_AGAIN} THEN 'trying again' ELSE r.state END,
+    r.run_id, r.attempt, r.updated_at, coalesce(sum(c.cost), 0)
 FROM requests r LEFT JOIN model_calls c USING (run_id)
 GROUP BY r.request_id ORDER BY r.updated_at DESC
-"""
+"""  # noqa: S608 - only our own text
 
 
 @dataclass(frozen=True)

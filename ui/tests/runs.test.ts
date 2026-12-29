@@ -25,7 +25,7 @@ test('a failure is over when the same issue has a newer run', () => {
   expect(ids(failed, { id: 'b', state: 'finished', started_at: ago(1), repository: 'other/repo' })).toEqual(['a'])
 })
 
-test.each(['running', 'waiting', 'finished', 'cancelled'] as const)('a run that is %s does not need you', (state) => {
+test.each(['running', 'trying again', 'waiting', 'finished', 'cancelled'] as const)('a run that is %s does not need you', (state) => {
   expect(ids({ state, started_at: ago(0) })).toEqual([])
 })
 

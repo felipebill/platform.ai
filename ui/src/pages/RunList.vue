@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { type Run, type RunList, type RunState, usePolling } from '../api'
+import ProblemNote from '../components/ProblemNote.vue'
 import RunRow from '../components/RunRow.vue'
-import { issueUrl, isState, isWorking, needsYou, STATES } from '../runs'
+import { issueUrl, isState, needsYou, pauseFor, runPath, STATES } from '../runs'
 
 const MAX = 500
 const route = useRoute()
 const router = useRouter()
 const { answer, problem, updatedAt, ask } = usePolling<RunList>(`/api/runs?limit=${MAX}`, (found) =>
-  found.runs.some(isWorking),
+  pauseFor(found.runs),
 )
 
 const runs = computed(() => answer.value?.runs ?? [])
@@ -27,23 +28,19 @@ const ASK: Partial<Record<RunState, string>> = {
   stopped: 'Its process disappeared',
 }
 const reasonOf = (run: Run) => ASK[run.state] ?? `Failed${run.step ? ` in the step ${run.step}` : ''}`
-const clock = (date: Readonly<Date>) => date.toLocaleTimeString('en-GB')
 </script>
 
 <template>
   <h1>Runs</h1>
-  <p v-if="problem" class="problem" role="alert">
-    <span v-if="answer && updatedAt"><strong>This is from {{ clock(updatedAt) }}.</strong> The server has a problem: {{ problem }}. Trying again.</span>
-    <span v-else><strong>The runs did not load.</strong> The server has a problem: {{ problem }}. Is <code>platform-agent ui</code> still open?</span>
-    <button class="btn" @click="ask">Try now</button>
-  </p>
+  <ProblemNote v-if="problem" what="The runs" :problem="problem" :updated-at="updatedAt" @retry="ask" />
   <p v-if="!answer && !problem" class="muted">Loading the runs…</p>
   <template v-if="answer">
     <section class="needs" :class="{ calm: !urgent.length }" aria-labelledby="needs">
       <h2 id="needs" class="readout" aria-live="polite"><b>{{ urgent.length }}</b> <span>{{ urgent.length === 1 ? 'needs you' : 'need you' }}</span></h2>
       <ul v-if="urgent.length">
         <li v-for="run in urgent.slice(0, 5)" :key="run.id">
-          <a :href="issueUrl(run)" target="_blank" rel="noopener"><small>{{ reasonOf(run) }}</small><strong>{{ run.title || run.id }}</strong></a>
+          <a v-if="run.state === 'waiting for a person'" :href="issueUrl(run)" target="_blank" rel="noopener"><small>{{ reasonOf(run) }}</small><strong>{{ run.title || run.id }}</strong></a>
+          <RouterLink v-else :to="runPath(run)"><small>{{ reasonOf(run) }}</small><strong>{{ run.title || run.id }}</strong></RouterLink>
         </li>
         <li v-if="urgent.length > 5"><p>And {{ urgent.length - 5 }} more in the list below.</p></li>
       </ul>

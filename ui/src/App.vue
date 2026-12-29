@@ -18,10 +18,12 @@ useRouter().afterEach(async (to, from) => {
   <a class="skip" href="#main">Skip to the content</a>
   <nav class="rail" aria-label="Pages">
     <RouterLink class="brand" to="/" aria-label="platform.ai, first page">platform.ai</RouterLink>
-    <RouterLink to="/">Runs</RouterLink>
+    <RouterLink to="/" :class="{ inside: $route.path.startsWith('/runs/') }">Runs</RouterLink>
     <a :href="LITELLM" target="_blank" rel="noopener">Keys and budgets<span class="sr"> in LiteLLM, in a new tab</span></a>
   </nav>
   <main id="main" ref="main" tabindex="-1">
-    <RouterView />
+    <RouterView v-slot="{ Component, route }">
+      <component :is="Component" :key="route.path" />
+    </RouterView>
   </main>
 </template>

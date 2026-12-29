@@ -1,4 +1,4 @@
-import type { Run, RunState } from './api'
+import { BUSY_MS, CALM_MS, type Run, type RunState } from './api'
 
 /** In the order in which a person wants to see them, which is the one of the API. */
 export const STATES: Record<RunState, string> = {
@@ -34,10 +34,13 @@ export function needsYou(runs: readonly Run[], now: Date): Run[] {
   })
 }
 
-export const isWorking = (run: Run) => run.state === 'running' || run.state === 'waiting'
+const isWorking = (run: Run) => run.state === 'running' || run.state === 'waiting'
+/** How long until the next question about these runs. */
+export const pauseFor = (runs: readonly Run[]) => (runs.some(isWorking) ? BUSY_MS : CALM_MS)
 
 const site = 'https://github.com'
 export const issueUrl = (run: Run) => (run.issue ? `${site}/${run.repository}/issues/${run.issue}` : undefined)
+export const runPath = (run: Run) => `/runs/${encodeURIComponent(run.id)}`
 export const pullRequestUrl = (run: Run) => `${site}/${run.repository}/pull/${run.pull_request}`
 
 export const money = (amount: number) => `US$ ${amount.toFixed(4)}`

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { RouterLink } from 'vue-router'
 import type { Run } from '../api'
-import { duration, issueUrl, money, pullRequestUrl, when } from '../runs'
+import { duration, issueUrl, money, pullRequestUrl, runPath, when } from '../runs'
 import StateTag from './StateTag.vue'
 
 const props = defineProps<{ run: Run; now: Date }>()
@@ -17,9 +18,9 @@ const place = computed(() => {
   <li>
     <div class="what">
       <StateTag :state="run.state" />
-      <a :href="issueUrl(run)" target="_blank" rel="noopener">{{ run.title || run.id }}<span class="sr">, issue on GitHub, in a new tab</span></a>
+      <RouterLink :to="runPath(run)">{{ run.title || run.id }}</RouterLink>
       <small>
-        #{{ run.issue ?? '?' }}, {{ run.agent }}, {{ when(run.started_at, now) }}<template v-if="place">, {{ place }}</template><template v-if="run.dry_run">, dry run</template>
+        <a v-if="run.issue" :href="issueUrl(run)" target="_blank" rel="noopener"><span class="sr">Issue </span>#{{ run.issue }}<span class="sr"> on GitHub, in a new tab</span></a><template v-else>No issue</template>, {{ run.agent }}, {{ when(run.started_at, now) }}<template v-if="place">, {{ place }}</template><template v-if="run.dry_run">, dry run</template>
       </small>
       <p v-if="run.reason" class="reason">{{ run.reason }}</p>
     </div>

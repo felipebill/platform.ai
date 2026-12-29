@@ -120,6 +120,13 @@ class FakeCancellations:
         pass
 
 
+class FakeAnswers:
+    """Nobody answered in the pages. The tests of the answers use the database."""
+
+    def find(self, plan):
+        return None
+
+
 class FakeWrites:
     """The table of the writes, in memory."""
 
@@ -448,6 +455,7 @@ def gateway(monkeypatch, tmp_path):
     server.model_calls = FakeModelCalls()
     monkeypatch.setattr(cli, "open_model_calls", lambda url: nullcontext(server.model_calls))
     monkeypatch.setattr(cli, "open_cancellations", lambda url: nullcontext(FakeCancellations()))
+    monkeypatch.setattr(cli, "open_answers", lambda url: nullcontext(FakeAnswers()))
     server.history = FakeHistory()
     monkeypatch.setattr(cli, "open_history", lambda url: nullcontext(server.history))
     server.record = FakeWrites()

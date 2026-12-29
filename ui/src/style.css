@@ -53,6 +53,10 @@ main { padding: 16px 16px 88px; display: grid; grid-template-columns: minmax(0, 
 }
 
 .btn { flex: none; font: 600 16px var(--font); min-height: 44px; padding: 8px 16px; border: 1.5px solid; border-radius: 6px; background: transparent; color: var(--ink); cursor: pointer; }
+a.btn { display: inline-flex; align-items: center; text-decoration: none; }
+.btn.primary { background: var(--ink); border-color: var(--ink); color: var(--panel); }
+.btn[aria-disabled='true'] { opacity: 0.5; cursor: default; }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
 .problem { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; background: var(--panel); border: 2px solid var(--red); border-radius: 8px; padding: 14px 18px; overflow-wrap: anywhere; }
 .problem span { flex: 1 1 260px; }
 
@@ -178,3 +182,18 @@ summary { cursor: pointer; padding: 8px 0; font-weight: 500; }
 .add { background: var(--code); }
 .delete { background: light-dark(#fbdcd9, #4d211e); }
 .place { color: var(--muted); }
+
+.plan { padding-block: 20px; gap: 14px; scroll-margin-top: 12px; }
+.plan:focus { outline: 3px solid var(--focus); outline-offset: 2px; }
+.plan header { display: grid; gap: 4px; overflow-wrap: anywhere; }
+.plan h2 a { text-decoration: none; }
+.plan h2 a:hover { text-decoration: underline; }
+.plan h3 { margin: 0 0 6px; font-size: 15px; }
+.plan .text { max-width: 75ch; }
+.plan ul { padding-left: 20px; gap: 8px; }
+.plan form { display: grid; gap: 4px; max-width: 75ch; }
+.answered { border-left: 4px solid var(--ink); padding: 4px 0 4px 14px; display: grid; gap: 6px; overflow-wrap: anywhere; }
+.between { font: 700 20px/1.2 var(--font); margin-top: 12px; }
+label { font-weight: 600; }
+textarea { font: 16px/1.45 var(--font); width: 100%; min-height: 88px; padding: 9px 12px; border: 1.5px solid var(--muted); border-radius: 6px; background: var(--panel); color: var(--ink); resize: vertical; }
+textarea[aria-invalid='true'] { border-color: var(--red); }

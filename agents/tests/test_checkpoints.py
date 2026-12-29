@@ -11,6 +11,7 @@ import psycopg
 import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 from platform_agent import cli
+from platform_agent.answers import open_answers
 from platform_agent.cancellations import open_cancellations
 from platform_agent.conversation import open_conversations
 from platform_agent.errors import AgentError
@@ -40,6 +41,7 @@ def saved(request, gateway, monkeypatch):  # noqa: F811
     monkeypatch.setattr(cli, "open_model_calls", open_model_calls)
     monkeypatch.setattr(cli, "open_conversations", open_conversations)
     monkeypatch.setattr(cli, "open_cancellations", open_cancellations)
+    monkeypatch.setattr(cli, "open_answers", open_answers)
     monkeypatch.setattr(cli, "open_history", open_history)
     monkeypatch.setattr(cli, "open_writes", open_writes)
 

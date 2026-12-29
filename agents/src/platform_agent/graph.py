@@ -241,6 +241,12 @@ def read_moments(connection: psycopg.Connection, run_id: str) -> list[Moment]:
     return [moment for moment in reversed(moments) if moment.next_step != START]
 
 
+def read_last_moment(connection: psycopg.Connection, run_id: str) -> Moment | None:
+    """Where the run is. Nothing when it stopped before it saved anything."""
+    saved = build(None, _checkpoints(connection)).get_state(_config(run_id))
+    return Moment(saved.next[0] if saved.next else None, saved.values) if saved.values else None
+
+
 def new_run_id(number: int) -> str:
     return f"{number}-{secrets.token_hex(4)}"
 

@@ -19,6 +19,8 @@ from confluent_kafka import Message
 from dotenv import dotenv_values
 
 from . import api, log
+from .answers import Answer, Answers, open_answers
+from .approvals import answer_plan
 from .attempts import Claim, End, Failure, claim, open_requests
 from .cancellations import Cancellations, open_cancellations
 from .conversation import Event, EventStore, Recorder, open_conversations
@@ -250,11 +252,12 @@ def run(
         open_model_calls(database_url) as calls,
         open_conversations(database_url) as events,
         open_history(database_url) as history,
+        open_answers(database_url) as answers,
         open_cancellations(database_url) as cancellations,
         _lock(env, state) as check_lock,
     ):
         budget, before_write = _with_cancel(cancellations, calls, run_id, check_lock)
-        steps = _steps(env, state, budget, events, history, before_write)
+        steps = _steps(env, state, budget, events, history, answers, before_write)
         history.start_run(run_id, repo, number, agent_name, dry_run=dry_run)
         say(f"Run {run_id}. If it stops: platform-agent continue {run_id}")
         _run_and_explain(env, steps, checkpoints, run_id, state)
@@ -267,6 +270,7 @@ def continue_run(env: dict[str, str | None], run_id: str) -> None:
         open_model_calls(database_url) as calls,
         open_conversations(database_url) as events,
         open_history(database_url) as history,
+        open_answers(database_url) as answers,
         open_cancellations(database_url) as cancellations,
     ):
         state = saved_state(checkpoints, run_id)
@@ -275,7 +279,7 @@ def continue_run(env: dict[str, str | None], run_id: str) -> None:
             raise AgentError(f"run {run_id} is from another version, which cannot be continued")
         with _lock(env, state) as check_lock:
             budget, before_write = _with_cancel(cancellations, calls, run_id, check_lock)
-            steps = _steps(env, state, budget, events, history, before_write)
+            steps = _steps(env, state, budget, events, history, answers, before_write)
             step = next_step(steps, checkpoints, run_id)
             history.start_run(
                 run_id, state["repo"], state["number"], state["agent"], dry_run=state["dry_run"]
@@ -499,6 +503,7 @@ def _run_request(
         open_model_calls(database_url) as calls,
         open_conversations(database_url) as events,
         open_history(database_url) as history,
+        open_answers(database_url) as answers,
         open_cancellations(database_url) as cancellations,
     ):
         repo, number = _issue(event)
@@ -516,7 +521,7 @@ def _run_request(
         if state.get("version") != STATE_VERSION:
             raise Refused(f"run {run_id} is from another version, which cannot be continued")
         budget, _ = _with_cancel(cancellations, calls, run_id, None)
-        steps = _steps(env, state, budget, events, history, current.check, before_step)
+        steps = _steps(env, state, budget, events, history, answers, current.check, before_step)
         history.start_run(run_id, repo, number, event.agent, dry_run=False)
         steps.on_start = lambda: _try_to_comment_start(env, repo, number, event.agent, current)
         if saved and next_step(steps, checkpoints, run_id) is None:
@@ -804,7 +809,7 @@ def print_versions(env: dict[str, str | None], of: str | None) -> None:
 
 
 def serve_ui(env: dict[str, str | None], port: int, *, in_container: bool = False) -> None:
-    """The local pages and their API (ADR 0007). They read the records, and cannot change them."""
+    """The local pages and their API (ADR 0007). They only read, and save the answer to a plan."""
     database_url = _database_url(env)
     redis_url = env.get("PLATFORM_REDIS_URL")
     # Creates the tables that are missing, because the connections of the API cannot.
@@ -812,6 +817,7 @@ def serve_ui(env: dict[str, str | None], port: int, *, in_container: bool = Fals
         open_history(database_url),
         open_model_calls(database_url),
         open_cancellations(database_url),
+        open_answers(database_url),
         open_writes(database_url),
         open_conversations(database_url),
         open_checkpoints(database_url),
@@ -829,6 +835,29 @@ def serve_ui(env: dict[str, str | None], port: int, *, in_container: bool = Fals
             warn(f"nobody knows which runs stopped: {error}")
             return None
 
+    queue = None
+
+    def publish_waiting(answers: Answers) -> None:
+        nonlocal queue
+        # Only now, because the pages also work without Kafka.
+        queue = queue or TaskQueue(env.get("PLATFORM_KAFKA_SERVERS") or DEFAULT_SERVERS)
+        while answers.requests.publish_next(queue.publish):
+            pass
+
+    def save_answer(run_id: str, code: str, *, approved: bool, text: str) -> Answer:
+        with open_runs(database_url, find_held) as runs, open_answers(database_url) as answers:
+            return answer_plan(
+                runs,
+                answers,
+                publish_waiting,
+                run_id,
+                code,
+                approved=approved,
+                text=text,
+                by=env.get("PLATFORM_USER") or _user(),
+                place=f"{api.HOST}:{port}",
+            )
+
     secrets = _secrets(env)
     has_pages = (api.PAGES / "index.html").is_file()
     if not has_pages:
@@ -838,6 +867,7 @@ def serve_ui(env: dict[str, str | None], port: int, *, in_container: bool = Fals
         lambda text: hide_secrets(text, secrets),
         port,
         api.PAGES if has_pages else None,
+        save_answer,
     )
     api.serve(app, port, "0.0.0.0" if in_container else api.HOST)  # noqa: S104 - only when it is asked
 
@@ -977,6 +1007,7 @@ def _steps(
     budget: RunBudget,
     events: EventStore,
     history: History,
+    answers: Answers,
     before_write: Callable[[], None] | None = None,
     before_step: Callable[[], None] | None = None,
 ) -> Steps:
@@ -1020,6 +1051,7 @@ def _steps(
         before_step=before_step,
         app_login=lambda: app_login(env, repo),
         open_reader=open_reader,
+        find_answer=answers.find,
     )
 
 

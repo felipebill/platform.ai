@@ -319,15 +319,16 @@ class Repository:
             page += 1
         return found
 
-    def comment(self, issue_number: int, text: str) -> None:
+    def comment(self, issue_number: int, text: str) -> str:
+        """Returns the link of the comment, or nothing when GitHub did not say it."""
         write = comment_on(issue_number, text)
         # When the answer of an attempt before got lost, only the issue can say if it is there.
         if self.record.is_open(write):
             for comment in self.issue_comments(issue_number):
                 if _lines(comment.text) == _lines(text):
                     self.confirm(write, comment.url)
-                    return
-        self._write(write, "add_issue_comment", issue_number=issue_number, body=text)
+                    return comment.url
+        return self._link(self._write(write, "add_issue_comment", issue_number=issue_number, body=text))
 
     def create_issue(self, title: str, body: str, labels: Collection[str]) -> int:
         """Returns its number."""

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue'
+import { RouterLink } from 'vue-router'
 import { BUSY_MS, CALM_MS, type Step, type StepDetails, usePolling } from '../api'
 import { kindName } from '../graph'
 import { count, duration, money, when } from '../runs'
@@ -63,6 +64,7 @@ const changesTitle = computed(() => {
   <div v-if="visits.length > 1" class="chips" role="group" aria-label="Times that this step ran">
     <button v-for="(visit, n) in visits" :key="visit" :aria-pressed="visit === number" @click="$emit('select', visit)">Time {{ n + 1 }}</button>
   </div>
+  <p v-if="step.state === 'waiting'"><RouterLink class="btn primary" :to="{ path: '/approvals', hash: `#run-${runId}` }">Answer the plan</RouterLink></p>
   <p v-if="step.error" class="error"><strong>{{ step.state === 'done' ? 'An attempt before it failed:' : 'It stopped here:' }}</strong> {{ step.error }}</p>
   <dl class="facts">
     <div v-for="[name, value] in facts" :key="name"><dt>{{ name }}</dt><dd>{{ value }}</dd></div>

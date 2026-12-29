@@ -96,6 +96,17 @@ def plan_comment(plan: Mapping[str, Any], run_id: str) -> str:
     )
 
 
+def answer_mark(code: str) -> str:
+    return f"## Answer to the plan `{code}`"
+
+
+def answer_comment(code: str, *, approved: bool, text: str) -> str:
+    """Keeps on the issue an answer that was given in the pages. It is a quote, and not a command."""
+    done = "Approved" if approved else "Rejected"
+    quote = "\n".join(f"> {line}".rstrip() for line in text.splitlines())
+    return f"{answer_mark(code)}\n\n{done} in the UI of platform.ai.\n\n{quote}".strip()
+
+
 def find_decision(comments: Iterable[IssueComment], code: str, owner: str) -> Decision | None:
     """The last answer of the owner to this plan. Anyone can comment, so the others do not count."""
     decision = None

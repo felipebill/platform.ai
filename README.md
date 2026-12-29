@@ -55,8 +55,8 @@ flowchart TB
     litellm -->|keys and spend| postgres
     litellm -->|prompts| openai
     litellm -->|MCP tools| repo
-    postgres -->|read-only| pages
-    pages -->|show the runs| person
+    postgres <-->|runs, and answers to plans| pages
+    pages <-->|show the runs, approve a plan| person
 ```
 
 | Component | Role | Status |
@@ -72,7 +72,7 @@ flowchart TB
 | Kafka | Holds the tasks until a worker is free | Works |
 | Workers | Take tasks from the queue and run the agents, several in parallel | Works |
 | Redis | Lock that keeps two workers away from the same issue | Works |
-| Pages | Show the runs in the browser, only on this computer | Works |
+| Pages | Show the runs in the browser and take your answer to a plan, only on this computer | Works |
 
 ### Current agent graph
 

@@ -184,10 +184,131 @@
           }
         }
       }
+    },
+    "/api/plans": {
+      "get": {
+        "summary": "Read All Plans",
+        "description": "The plans that wait for a person, and the ones that were answered here in the last days.",
+        "operationId": "read_all_plans_api_plans_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PlanToAnswer"
+                  },
+                  "type": "array",
+                  "title": "Response Read All Plans Api Plans Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runs/{run_id}/answer": {
+      "post": {
+        "summary": "Answer",
+        "description": "Approve a plan, or reject it with a reason. Only the first answer to a plan counts.",
+        "operationId": "answer_api_runs__run_id__answer_post",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[\\w-]{1,64}$",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewAnswer"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Answer"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The run does not wait for it"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "Answer": {
+        "properties": {
+          "plan": {
+            "type": "string",
+            "title": "Plan"
+          },
+          "run_id": {
+            "type": "string",
+            "title": "Run Id"
+          },
+          "approved": {
+            "type": "boolean",
+            "title": "Approved"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "by": {
+            "type": "string",
+            "title": "By"
+          },
+          "place": {
+            "type": "string",
+            "title": "Place"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "plan",
+          "run_id",
+          "approved",
+          "text",
+          "by",
+          "place",
+          "at"
+        ],
+        "title": "Answer"
+      },
       "FileChange": {
         "properties": {
           "path": {
@@ -298,6 +419,32 @@
         "type": "object",
         "title": "HTTPValidationError"
       },
+      "NewAnswer": {
+        "properties": {
+          "plan": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}$",
+            "title": "Plan"
+          },
+          "approved": {
+            "type": "boolean",
+            "title": "Approved"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Text",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "plan",
+          "approved"
+        ],
+        "title": "NewAnswer"
+      },
       "Part": {
         "properties": {
           "title": {
@@ -315,6 +462,65 @@
           "text"
         ],
         "title": "Part"
+      },
+      "PlanToAnswer": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "run": {
+            "$ref": "#/components/schemas/Run"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/PlannedChange"
+            },
+            "type": "array",
+            "title": "Files"
+          },
+          "answer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Answer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "run",
+          "summary",
+          "files",
+          "answer"
+        ],
+        "title": "PlanToAnswer"
+      },
+      "PlannedChange": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "change": {
+            "type": "string",
+            "title": "Change"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "change"
+        ],
+        "title": "PlannedChange"
       },
       "Run": {
         "properties": {

@@ -210,7 +210,7 @@ Replace `N` with the issue number. The agent accepts only open issues written by
 
 To start an issue only by adding the label, without the terminal, [run the workers](agents/README.md#run-the-workers).
 
-The last delivery took 3 minutes from its plan to the pull request, with an approval in the browser and one correction asked for by the reviewer, and cost US$ 0.51. You can [cancel a run](agents/README.md#cancel-a-run) at any moment. See [what the agents delivered](docs/deliveries.md).
+A recent delivery took 3 minutes from its plan to the pull request, with an approval in the browser and one correction asked for by the reviewer, and cost US$ 0.51. You can [cancel a run](agents/README.md#cancel-a-run) at any moment. See [what the agents delivered](docs/deliveries.md).
 
 ## Follow the runs in the browser
 

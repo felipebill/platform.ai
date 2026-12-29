@@ -567,7 +567,7 @@ def test_the_next_attempt_continues_from_the_checkpoint(gateway, work, requests)
     assert len(gateway.prompts) == 2
     [(token, comment)] = gateway.comments
     assert token == "Bearer ghs_comment"
-    assert f"`coder` started to work on this issue, in the run `{run_of(requests, work)}`" in comment
+    assert f"### 🚀 Run started\n\n- **Run:** `{run_of(requests, work)}`\n- **Agent:** `coder`" in comment
     assert len(gateway.pulls) == 1
 
 
@@ -577,13 +577,13 @@ def test_the_last_failure_is_explained_on_the_issue(gateway, work, requests):  #
     cli.main()
     assert requests.state(work.request_id) == ("failed", 3)
     [_, (_, comment)] = gateway.comments
-    assert "gave up on this issue after 3 attempts" in comment
-    assert "stopped in the step `publish`" in comment
+    assert "- **Attempts:** 3\n" in comment
+    assert "- **Step:** `publish`" in comment
     # The attempts share the cost, and none of them paid again.
-    assert "It made 3 calls to the model" in comment
+    assert "in 3 calls to the model" in comment
     assert len(gateway.prompts) == 2
     [failure] = requests.failed()
-    assert f"`platform-agent send-back {failure.run_id}`" in comment
+    assert f"\nplatform-agent send-back {failure.run_id}\n" in comment
     details = {"run_id": failure.run_id, "attempts": 3}
     assert cli.queue.failed == [(work, work.task_key, failure.reason, details)]
 
@@ -628,8 +628,8 @@ def test_a_task_that_was_sent_back_has_the_same_limit_of_cost(gateway, work, req
     # Another attempt would stop in the same place, so there was only one.
     assert requests.state(work.request_id) == ("failed", 1)
     _, comment = gateway.comments[-1]
-    assert "gave up on this issue after 1 attempt." in comment
-    assert "`platform-agent run --issue 12`" in comment
+    assert "- **Attempts:** 1\n" in comment
+    assert "\nplatform-agent run --issue 12\n" in comment
     assert "send-back" not in comment
     requests.send_back(requests.failed()[0].run_id)
     cli.main()
@@ -661,9 +661,9 @@ def test_a_crash_of_every_worker_is_explained_on_the_issue(gateway, work, reques
         requests.start(work.request_id, work.task_key, "12-a")
     cli.main()
     [(_, comment)] = gateway.comments
-    assert "gave up on this issue after 3 attempts" in comment
+    assert "- **Attempts:** 3\n" in comment
     assert "it did not end in 3 attempts" in comment
-    assert "stopped in the step `read`" in comment
+    assert "- **Step:** `read`" in comment
 
 
 @needs_kafka

@@ -27,7 +27,7 @@ def waiting(gateway, saved, capsys, monkeypatch):  # noqa: F811
 
 
 def code(gateway):  # noqa: F811
-    return re.match(r"## Plan `([0-9a-f]{8})`", gateway.comments[-1][1])[1]
+    return re.match(r"## 📋 Plan `([0-9a-f]{8})`", gateway.comments[-1][1])[1]
 
 
 def test_the_plan_is_on_the_issue_and_nothing_is_written(gateway, waiting):  # noqa: F811
@@ -48,7 +48,10 @@ def test_continues_after_the_approval(gateway, waiting, monkeypatch):  # noqa: F
     assert "<plan>\nAdd a section with the command." in gateway.prompts[0]
     assert "<plan>\nAdd a section with the command." in gateway.review_requests[0]["messages"][-1]["content"]
     [pull] = gateway.pulls
-    assert "[approved the plan](https://github.com/me/app/issues/12#issuecomment-2)" in pull["body"]
+    assert (
+        "**Plan:** ✅ [approved by the owner of the repository](https://github.com/me/app/issues/12#issuecomment-2)"
+        in pull["body"]
+    )
     assert "| planner |" in pull["body"]
     assert "Written by the platform.ai agent `coder`" in pull["body"]
     assert len(gateway.comments) == 1
@@ -140,7 +143,7 @@ def test_the_plan_is_commented_once(gateway, capsys, monkeypatch, error):  # noq
         cli.main()
     else:
         continue_run(monkeypatch, stop(capsys, error))
-    assert sum("## Plan" in comment for _, comment in gateway.comments) == 1
+    assert sum("## 📋 Plan" in comment for _, comment in gateway.comments) == 1
 
 
 @pytest.mark.parametrize(
@@ -187,5 +190,5 @@ def test_an_app_that_cannot_comment_stops_before_the_model(gateway, monkeypatch)
 def test_a_run_without_a_plan_does_not_wait(gateway):  # noqa: F811
     cli.main()
     assert gateway.plan_requests == []
-    assert "approved the plan" not in gateway.pulls[0]["body"]
+    assert "**Plan:**" not in gateway.pulls[0]["body"]
     assert gateway.answers == [] and PROPOSAL["title"] == gateway.pulls[0]["title"]

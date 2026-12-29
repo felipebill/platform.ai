@@ -119,10 +119,10 @@ def test_an_approval_continues_in_a_worker(gateway, page):  # noqa: F811
 
     # The issue has the answer, but not the name of the user of the computer.
     comment = gateway.conversation[1]
-    assert comment["body"].startswith(f"## Answer to the plan `{plan.code}`\n\nApproved")
+    assert comment["body"].startswith(f"## ✅ Answer to the plan `{plan.code}`\n\n**Approved** in")
     assert "> Keep it short." in comment["body"]
     assert "ana" not in comment["body"]
-    assert f"[approved the plan]({comment['html_url']})" in gateway.pulls[0]["body"]
+    assert f"[approved by the owner of the repository]({comment['html_url']})" in gateway.pulls[0]["body"]
     [saved_decision] = decision(page.run_id)
     assert (saved_decision["author"], saved_decision["place"]) == ("ana", "127.0.0.1:4100")
 
@@ -186,7 +186,7 @@ def test_the_answer_is_commented_once(gateway, page):  # noqa: F811
     page.answer(code(gateway))
     page.work()
     assert page.state() == "finished"
-    assert sum("## Answer to the plan" in comment["body"] for comment in gateway.conversation) == 1
+    assert sum("Answer to the plan" in comment["body"] for comment in gateway.conversation) == 1
 
 
 def test_an_issue_that_changed_stops_the_run(gateway, page):  # noqa: F811

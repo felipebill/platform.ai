@@ -3,6 +3,7 @@
 import unicodedata
 
 from .errors import NoBudgetError, RunLimitError, ServiceError, TemporaryError
+from .markdown import command, cost_text, facts, heading
 
 MAX_REASON = 500
 
@@ -11,44 +12,60 @@ def failure_comment(
     error: Exception, *, run_id: str, step: str, calls: int, cost: float, attempts: int = 0
 ) -> str:
     """With `attempts`, a worker gave up. Without, a person was running the agent."""
-    stopped = f"The run `{run_id}` stopped in the step `{step}`."
-    command = f"To continue it: `platform-agent continue {run_id}`"
-    if attempts:
-        times = "1 attempt" if attempts == 1 else f"{attempts} attempts"
-        stopped = f"The agent gave up on this issue after {times}. {stopped}"
-        command = f"To put it in the queue again: `platform-agent send-back {run_id}`"
     if isinstance(error, RunLimitError):
-        # The id of a run starts with the number of its issue.
-        issue = run_id.partition("-")[0]
-        command = (
-            "It cannot continue, because the limit is for all its attempts. "
-            f"To start over, with a new limit: `platform-agent run --issue {issue}`"
+        next_action = (
+            "it cannot continue, because the limit is for all its attempts. Start over, with a new limit:"
         )
-    return (
-        f"{stopped}\n\n"
-        # In a block of code, a name does not notify anybody and a link is not a link.
-        f"```text\n{_reason(error)}\n```\n\n"
-        f"It made {calls} calls to the model, which cost US$ {cost:.4f}.\n\n"
-        f"{command}"
+        next_command = f"platform-agent run --issue {_issue(run_id)}"
+    else:
+        next_action = (
+            f"correct the cause. Then continue from the step `{step}`, on the page of the run or with:"
+        )
+        next_command = f"platform-agent {'send-back' if attempts else 'continue'} {run_id}"
+    return "\n\n".join(
+        (
+            heading("❌", "Run failed"),
+            facts(
+                Run=f"`{run_id}`",
+                Step=f"`{step}`",
+                Attempts=str(attempts or ""),
+                Cost=cost_text(calls, cost),
+            ),
+            # In a block of code, a name does not notify anybody and a link is not a link.
+            f"```text\n{_reason(error)}\n```",
+            f"**What to do:** {next_action}",
+            command(next_command),
+        )
     )
 
 
 def started_comment(*, run_id: str, agent: str) -> str:
-    return (
-        f"The agent `{agent}` started to work on this issue, in the run `{run_id}`.\n\n"
-        "If something has to change, the result is a pull request with the same run in its text.\n\n"
-        f"To follow it: `platform-agent status`, and `platform-agent log {run_id}` for the details."
+    return "\n\n".join(
+        (
+            heading("🚀", "Run started"),
+            facts(Run=f"`{run_id}`", Agent=f"`{agent}`"),
+            "If something has to change, the result is a pull request with the same run in its text.",
+            "**To follow it:** open the page of the run, or use:",
+            command(f"platform-agent log {run_id}"),
+        )
     )
 
 
 def cancelled_comment(*, run_id: str, calls: int, cost: float, left: str) -> str:
-    issue = run_id.partition("-")[0]
-    return (
-        f"The run `{run_id}` was cancelled by a person, and will not continue.\n\n"
-        f"{left}\n\n"
-        f"It made {calls} calls to the model, which cost US$ {cost:.4f}.\n\n"
-        f"To start over: `platform-agent run --issue {issue}`"
+    return "\n\n".join(
+        (
+            heading("🛑", "Run cancelled"),
+            facts(Run=f"`{run_id}`", Cost=cost_text(calls, cost)),
+            f"A person cancelled it, and it will not continue. {left}",
+            "**To start over:**",
+            command(f"platform-agent run --issue {_issue(run_id)}"),
+        )
     )
+
+
+def _issue(run_id: str) -> str:
+    """The id of a run starts with the number of its issue."""
+    return run_id.partition("-")[0]
 
 
 def _reason(error: Exception) -> str:

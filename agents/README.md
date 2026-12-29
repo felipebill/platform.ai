@@ -365,7 +365,7 @@ The conversations have your code and the text of your issues. The checkpoints ha
 | Temporary: no connection, too many requests (HTTP 429) or a server error (5xx) | The call is tried again, and then the step, after 5, 15 and 45 seconds |
 | Final: a guardrail, a budget that ended, a key or token that was refused | The run stops at once |
 
-When a run stops, the App comments the reason on the issue. The issue is public, so an error of another service appears there without its text, which stays in your terminal. A dry run and a refused issue get no comment. Only this comment and the plan are written to issues, with a token that can do nothing else. The token of the run can only read them.
+When a run stops, the App comments the reason on the issue. The issue is public, so an error of another service appears there without its text, which stays in your terminal. A dry run and a refused issue get no comment. Only this comment and the plan are written to issues, with a token that can do nothing else. The token of the run can only read them. Every message has the same format: a title with the state, the main facts, and what you can do.
 
 ### What the agent reads from a review
 

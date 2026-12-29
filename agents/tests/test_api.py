@@ -7,6 +7,7 @@ import http.client
 import json
 import threading
 import time
+from pathlib import Path
 
 import psycopg
 import pytest
@@ -84,7 +85,18 @@ class Server:
 
 
 @pytest.fixture
-def server():
+def pages(tmp_path):
+    """What the build of `ui/` leaves, and a file next to it that nobody can read."""
+    folder = tmp_path / "dist"
+    (folder / "assets").mkdir(parents=True)
+    (folder / "index.html").write_text("<title>platform.ai</title>")
+    (folder / "assets" / "index.js").write_text("start()")
+    (tmp_path / "secret.txt").write_text("a secret")
+    return folder
+
+
+@pytest.fixture
+def server(pages):
     with (
         open_history(DATABASE_URL) as history,
         open_model_calls(DATABASE_URL) as calls,
@@ -104,6 +116,7 @@ def server():
                 lambda: open_runs(found.database_url, find_held),
                 lambda text: hide_secrets(text, [KEY]),
                 found.port,
+                pages,
             )
             running = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
             thread = threading.Thread(target=running.run, args=([listener],))
@@ -204,6 +217,7 @@ def test_the_state_of_a_run_of_the_workers(server, state):
     run = server.get(f"/api/runs/{server.add_request(12, state, 'no budget')}")["run"]
     assert (run["state"], run["repository"], run["issue"]) == (state, "me/app", 12)
     assert run["title"]
+    assert bool(run["finished_at"]) == (state == "finished")
     assert run["reason"] == ("no budget" if state == "failed" else "")
 
 
@@ -338,8 +352,40 @@ def test_what_does_not_exist_is_explained(server):
     assert "there is no run 12-nothing" in server.text
     assert server.ask("/api/runs/12%00") == 422
     assert server.ask("/api/runs?state=lost") == 422
-    # This page would load scripts from another site.
-    assert server.ask("/docs") == 404
+    assert server.ask("/api/nothing") == 404
+
+
+def test_the_pages_are_served(server):
+    for path in ("/", "/runs/12-a", "/index.html"):
+        assert server.ask(path) == 200
+        assert server.text == "<title>platform.ai</title>"
+        assert "script-src 'self';" in server.headers["Content-Security-Policy"]
+    assert server.ask("/assets/index.js") == 200
+    assert "javascript" in server.headers["Content-Type"]
+    # After an update, an open page can ask for a file that is gone.
+    assert server.ask("/assets/old.js") == 404
+
+
+@pytest.mark.parametrize("path", ["/../secret.txt", "/assets/../../secret.txt", "/%2e%2e/secret.txt"])
+def test_only_the_files_of_the_pages_are_served(server, path):
+    server.ask(path)
+    assert "a secret" not in server.text
+
+
+def test_a_link_of_another_site_opens_a_page_and_not_the_api(server):
+    link = {"Sec_Fetch_Site": "cross-site", "Sec_Fetch_Mode": "navigate", "Sec_Fetch_Dest": "document"}
+    assert server.ask("/runs/12-a", **link) == 200
+    assert server.ask("/api/runs", **link) == 403
+    assert server.ask("/", **{**link, "Sec_Fetch_Dest": "iframe"}) == 403
+    assert server.ask("/", **{**link, "Host": "evil.example"}) == 403
+
+
+def test_the_types_of_the_pages_come_from_this_api():
+    file = Path(__file__).resolve().parents[2] / "ui" / "openapi.json"
+    assert json.loads(file.read_text(encoding="utf-8")) == json.loads(api.openapi()), (
+        "Run in agents: python -c 'from platform_agent.api import openapi; print(openapi(), end=str())' "
+        "> ../ui/openapi.json, and then `npm run types` in ui"
+    )
 
 
 def test_a_problem_in_the_database_is_only_in_the_terminal(server, capsys):
@@ -355,9 +401,9 @@ def command(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "ENV_FILE", tmp_path / ".env")
     monkeypatch.setenv("PLATFORM_DATABASE_URL", DATABASE_URL)
     monkeypatch.delenv("PLATFORM_REDIS_URL", raising=False)
-    monkeypatch.setattr(cli.api, "create_app", lambda open_runs, clean, port: (open_runs, clean, port))
+    monkeypatch.setattr(cli.api, "create_app", lambda *settings: settings)
     served = []
-    monkeypatch.setattr(cli.api, "serve", lambda app, port: served.append(app))
+    monkeypatch.setattr(cli.api, "serve", lambda app, port, address: served.append((*app, address)))
 
     def start(*options):
         monkeypatch.setattr("sys.argv", ["platform-agent", "ui", *options])
@@ -370,8 +416,8 @@ def command(monkeypatch, tmp_path):
 def test_the_command_reads_the_runs_without_redis(server, command, monkeypatch):
     run_id = server.add(12, ("code", "running"))
     monkeypatch.setenv("LITELLM_KEY_CODER", "a-key-of-the-settings")
-    open_them, clean, port = command()
-    assert port == 4100
+    open_them, clean, port, _, address = command()
+    assert (port, address) == (4100, "127.0.0.1")
     assert clean("with a-key-of-the-settings") == "with [hidden]"
     with open_them() as runs:
         assert runs.find(run_id)[0].state == "running"
@@ -385,10 +431,19 @@ def test_the_runs_are_still_shown_when_redis_does_not_answer(server, command, mo
 
     monkeypatch.setenv("PLATFORM_REDIS_URL", "redis://unused")
     monkeypatch.setattr(cli, "open_locks", fail)
-    open_them, _, _ = command()
+    open_them, *_ = command()
     with open_them() as runs:
         assert runs.find(run_id)[0].state == "running"
     assert "nobody knows which runs stopped" in capsys.readouterr().out
+
+
+def test_the_pages_are_optional(command, monkeypatch, tmp_path, pages, capsys):
+    monkeypatch.setattr(cli.api, "PAGES", tmp_path / "nothing")
+    assert command()[3] is None
+    assert "the pages are not built" in capsys.readouterr().out
+    monkeypatch.setattr(cli.api, "PAGES", pages)
+    assert command("--in-container")[3:] == (pages, "0.0.0.0")  # noqa: S104
+    assert "not built" not in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("port", ["80", "65536", "x"])

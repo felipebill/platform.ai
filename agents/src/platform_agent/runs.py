@@ -25,7 +25,9 @@ FindHeld = Callable[[Collection[str]], Collection[str] | None]
 # A run is in `runs` since v0.7.0, and in `requests` when it came from the queue.
 _RUNS = """
 SELECT coalesce(h.run_id, q.run_id) AS run_id, h.repository, h.issue, h.agent, h.title,
-    coalesce(h.dry_run, false) AS dry_run, h.finished_at, coalesce(h.started_at, q.created_at) AS started_at,
+    coalesce(h.dry_run, false) AS dry_run,
+    coalesce(h.finished_at, CASE WHEN q.state = 'finished' THEN q.updated_at END) AS finished_at,
+    coalesce(h.started_at, q.created_at) AS started_at,
     q.event, q.state AS request_state, coalesce(q.reason, '') AS reason, c.run_id IS NOT NULL AS is_cancelled,
     s.step, s.state AS step_state, coalesce(s.error, '') AS step_error,
     coalesce(t.seconds, 0) AS seconds, m.calls, m.cost, w.pull_request

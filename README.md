@@ -36,6 +36,7 @@ flowchart TB
 
     redis[(Redis<br/>one worker per issue)]
     postgres[(Postgres<br/>keys and spend<br/>checkpoints and conversations)]
+    pages[Pages<br/>what each run did]
     litellm{{LiteLLM gateway<br/>keys, budget, tools}}
     openai[OpenAI<br/>models]
 
@@ -54,6 +55,8 @@ flowchart TB
     litellm -->|keys and spend| postgres
     litellm -->|prompts| openai
     litellm -->|MCP tools| repo
+    postgres -->|read-only| pages
+    pages -->|show the runs| person
 ```
 
 | Component | Role | Status |
@@ -69,6 +72,7 @@ flowchart TB
 | Kafka | Holds the tasks until a worker is free | Works |
 | Workers | Take tasks from the queue and run the agents, several in parallel | Works |
 | Redis | Lock that keeps two workers away from the same issue | Works |
+| Pages | Show the runs in the browser, only on this computer | Works |
 
 ### Current agent graph
 

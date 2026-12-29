@@ -1,18 +1,20 @@
-"""The local API that the pages read (ADR 0007). It only answers questions, and changes nothing.
+"""The local API and the pages that read it (ADR 0007). It only answers questions, and changes nothing.
 
 Any page that is open in the browser can send a request to this machine. So being local is not a
 protection, and `OnlyThisSite` refuses what does not come from our own address.
 """
 
+import json
 import socket
 import sys
 from collections.abc import Callable, Iterator
-from contextlib import AbstractContextManager, contextmanager, suppress
+from contextlib import AbstractContextManager, contextmanager, nullcontext, suppress
+from pathlib import Path as FilePath
 from typing import Annotated, Any, TypeVar
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Path, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -24,12 +26,19 @@ from .runs import STATES, Run, Runs, State, Step
 
 HOST = "127.0.0.1"
 PORT = 4100
+# Built from the folder `ui/` of the repository. In the image it is in the same place, from the root.
+PAGES = FilePath(__file__).resolve().parents[3] / "ui" / "dist"
 MAX_RUNS = 500
 
 HEADERS = {
     "Cache-Control": "no-store",
-    "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+    # Only our own files, so a text from a model or from GitHub can never bring a script.
+    "Content-Security-Policy": (
+        "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; "
+        "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    ),
     "Cross-Origin-Resource-Policy": "same-origin",
+    "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
 }
 
@@ -69,9 +78,12 @@ class RunDetails(BaseModel):
 
 
 def create_app(
-    open_runs: Callable[[], AbstractContextManager[Runs]], clean: Callable[[str], str], port: int = PORT
+    open_runs: Callable[[], AbstractContextManager[Runs]],
+    clean: Callable[[str], str],
+    port: int = PORT,
+    pages: FilePath | None = None,
 ) -> FastAPI:
-    """`clean` takes the keys and tokens out of a text."""
+    """`clean` takes the keys and tokens out of a text. `pages` is the folder with the built pages."""
     # The page with the documentation would load its scripts from another site.
     app = FastAPI(title="platform.ai", docs_url=None, redoc_url=None, openapi_url="/api/openapi.json")
     app.add_middleware(OnlyThisSite, port=port)
@@ -109,7 +121,28 @@ def create_app(
         run, steps = found
         return _clean(RunDetails(run=run, steps=steps), clean)
 
+    if pages:
+        _add_pages(app, pages.resolve())
     return app
+
+
+def _add_pages(app: FastAPI, folder: FilePath) -> None:
+    @app.get("/{path:path}", include_in_schema=False)
+    def read_page(path: str) -> FileResponse:
+        """A file, or the application, which knows the address of each page."""
+        file = (folder / path).resolve()
+        if file.is_relative_to(folder) and file.is_file():
+            return FileResponse(file)
+        # A file that is missing must not look like a page.
+        if path.startswith(("api/", "assets/")):
+            raise HTTPException(404, "there is nothing here")
+        return FileResponse(folder / "index.html")
+
+
+def openapi() -> str:
+    """The description of the API, from which `ui/` makes its types."""
+    app = create_app(lambda: nullcontext(None), str)
+    return json.dumps(app.openapi(), indent=2) + "\n"
 
 
 class OnlyThisSite:
@@ -132,11 +165,11 @@ class OnlyThisSite:
             await send(message)
 
         app = self.app
-        if problem := self._problem(Headers(scope=scope)):
+        if problem := self._problem(Headers(scope=scope), scope["path"]):
             app = JSONResponse({"detail": problem}, 403)
         await app(scope, receive, send_with_headers)
 
-    def _problem(self, headers: Headers) -> str:
+    def _problem(self, headers: Headers, path: str) -> str:
         host = headers.getlist("host")
         # A site can make its own name point to this machine (DNS rebinding).
         if len(host) != 1 or host[0].lower() not in self.hosts:
@@ -144,12 +177,17 @@ class OnlyThisSite:
         site = headers.get("sec-fetch-site")
         if site is not None:
             # "same-site" is another port of this machine. "none" is an address that the person typed.
-            allowed = site in ("same-origin", "none")
+            allowed = site in ("same-origin", "none") or self._is_link(headers, path)
         else:
             # An old browser, or a program that is not one and sends no origin.
             origin = headers.get("origin")
             allowed = origin is None or origin == f"http://{host[0].lower()}"
         return "" if allowed else "another site sent this request"
+
+    def _is_link(self, headers: Headers, path: str) -> bool:
+        """The person clicked on a link to a page, such as one on GitHub. A page has no data of its own."""
+        is_page = headers.get("sec-fetch-mode") == "navigate" and headers.get("sec-fetch-dest") == "document"
+        return is_page and not path.startswith("/api")
 
 
 def _clean(answer: Answer, clean: Callable[[str], str]) -> Answer:
@@ -168,27 +206,27 @@ def _clean(answer: Answer, clean: Callable[[str], str]) -> Answer:
 
 
 @contextmanager
-def listen(port: int) -> Iterator[socket.socket]:
-    """Only programs of this machine can connect."""
+def listen(port: int, address: str = HOST) -> Iterator[socket.socket]:
+    """By default, only programs of this machine can connect."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         if sys.platform != "win32":
             # On Windows this would let two programs share the port. In the others, it only
             # avoids to wait after a restart.
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
-            listener.bind((HOST, port))
+            listener.bind((address, port))
             listener.listen()
         except OSError as error:
-            raise AgentError(f"cannot listen on {HOST}:{port}: {error.strerror}") from error
+            raise AgentError(f"cannot listen on {address}:{port}: {error.strerror}") from error
         yield listener
 
 
-def serve(app: FastAPI, port: int = PORT) -> None:
+def serve(app: FastAPI, port: int = PORT, address: str = HOST) -> None:
     """Until the person presses Ctrl+C."""
     config = uvicorn.Config(
         app, log_level="warning", access_log=False, server_header=False, proxy_headers=False
     )
     # uvicorn ends in order, and then raises it again.
-    with listen(port) as listener, suppress(KeyboardInterrupt):
-        say(f"Listening on http://{HOST}:{port}. Press Ctrl+C to stop.")
+    with listen(port, address) as listener, suppress(KeyboardInterrupt):
+        say(f"Open http://{HOST}:{port}. Press Ctrl+C to stop.")
         uvicorn.Server(config).run(sockets=[listener])

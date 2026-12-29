@@ -106,6 +106,38 @@ jobs:
           docker compose config --quiet
           docker compose build --quiet
           docker run --rm --read-only platform-ai-agent graph > /dev/null
+          docker run --rm --entrypoint test platform-ai-agent -f /ui/dist/index.html
+
+  ui:
+    name: ui
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.1
+          package-manager-cache: false
+
+      - name: Install the packages
+        run: npm ci --no-audit --no-fund
+
+      - name: Check that the types are the ones of the API
+        run: |
+          npm run types
+          git diff --exit-code src/api-types.ts
+
+      - name: Lint, build and test
+        run: |
+          npm run lint
+          npm run build
+          npm test
 
   gateway:
     name: gateway

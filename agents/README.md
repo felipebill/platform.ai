@@ -261,12 +261,30 @@ platform-agent writes               # the last 20
 - **A write that GitHub refused** has its error. Keys and tokens are replaced by `[hidden]`.
 - **Older runs have no records**, and `platform-agent clean` does not delete them.
 
-### Read the runs from the local API
+### See the runs in the browser
 
-The pages of the UI will read everything from one place ([ADR 0007](../docs/adr/0007-local-ui-with-vue.md)). There are no pages yet, but you can already use it:
+The pages show the runs, and first the ones that need you ([ADR 0007](../docs/adr/0007-local-ui-with-vue.md)). `docker compose up -d --build` starts them with the workers. Open <http://127.0.0.1:4100>.
+
+To use them without Docker, build them once, and again after each update. It needs [Node](https://nodejs.org) 22.22 or newer:
 
 ```bash
+cd ../ui
+npm ci
+npm run build
 platform-agent ui
+```
+
+Only one of the two can use the port. For the second one, choose another port with `platform-agent ui --port 4200`.
+
+- **What needs you** is a plan that waits for your answer, or a run that failed or stopped in the last 7 days. A failure leaves this place when the same issue has a newer run.
+- **The list updates by itself**, every 2 seconds while a run is going and every 10 seconds otherwise. A page in a hidden tab asks nothing.
+- **A filter stays in the address**, such as <http://127.0.0.1:4100/?state=failed>, so you can keep it as a bookmark.
+
+### Read the runs from the local API
+
+The pages read everything from an API, and you can use it too:
+
+```bash
 curl http://127.0.0.1:4100/api/runs
 ```
 

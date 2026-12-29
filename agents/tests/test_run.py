@@ -442,7 +442,7 @@ def text(value):
 @pytest.fixture
 def gateway(monkeypatch, tmp_path):
     server = FakeGateway()
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
     monkeypatch.setattr(cli, "ENV_FILE", tmp_path / ".env")
     monkeypatch.setattr(
         cli,

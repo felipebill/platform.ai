@@ -16,6 +16,47 @@ concurrency:
 # replaced release cannot change what runs here.
 # The job names are required status checks on main: renaming one blocks merges.
 jobs:
+  # Decides which of the slow jobs have something to check. A skipped job counts as a success for the
+  # required checks, so they run unless this one says "false", also when it fails.
+  changes:
+    name: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      agents: ${{ steps.find.outputs.agents }}
+      image: ${{ steps.find.outputs.image }}
+      ui: ${{ steps.find.outputs.ui }}
+      gateway: ${{ steps.find.outputs.gateway }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the parents of the merge
+          persist-credentials: false
+
+      - name: Find what changed
+        id: find
+        run: |
+          # In a pull request, HEAD is its merge with main. The first parent is main in both cases.
+          git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed"
+          if [ "$GITHUB_EVENT_NAME" = push ] && merged="$(git rev-parse --verify --quiet 'HEAD^2^{tree}')" &&
+            [ "$merged" = "$(git rev-parse 'HEAD^{tree}')" ]; then
+            echo "The pull request was up to date, so its checks already saw these same files."
+            : > "$RUNNER_TEMP/changed"
+          fi
+          cat "$RUNNER_TEMP/changed"
+          find_in() {
+            if grep -qE "^(\.github/workflows/ci\.yml$|$2)" "$RUNNER_TEMP/changed"; then
+              echo "$1=true"
+            else
+              echo "$1=false"
+            fi | tee -a "$GITHUB_OUTPUT"
+          }
+          # The tests of the agents also use the services, the diagram of the README and the API of the pages.
+          find_in agents 'agents/|gateway/|ui/openapi\.json$|README\.md$|ruff\.toml$'
+          find_in image 'agents/|ui/'
+          find_in ui 'ui/'
+          find_in gateway 'gateway/'
+
   lint:
     name: lint
     runs-on: ubuntu-24.04
@@ -69,6 +110,8 @@ jobs:
 
   agents:
     name: agents
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.outputs.agents != 'false' || needs.changes.outputs.image != 'false') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -77,6 +120,7 @@ jobs:
           persist-credentials: false
 
       - name: Start the services, and create the database of the agents
+        if: ${{ needs.changes.outputs.agents != 'false' }}
         working-directory: gateway
         run: |
           # Compose refuses empty variables, so fill the example with dummy values.
@@ -91,13 +135,15 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Run the tests
+        if: ${{ needs.changes.outputs.agents != 'false' }}
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --quiet --editable "agents[dev]"
           cd agents
-          "$RUNNER_TEMP/venv/bin/pytest"
+          "$RUNNER_TEMP/venv/bin/pytest" --durations=15
 
       - name: Build the image of the workers
+        if: ${{ needs.changes.outputs.image != 'false' }}
         working-directory: agents
         run: |
           # Compose needs the file to exist. The example has no secrets.
@@ -110,6 +156,8 @@ jobs:
 
   ui:
     name: ui
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.ui != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     defaults:
@@ -141,6 +189,8 @@ jobs:
 
   gateway:
     name: gateway
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.gateway != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

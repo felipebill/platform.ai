@@ -13,9 +13,10 @@ from .answers import Answer
 from .coder import Proposal, check_proposal, check_write_limits, diff, task_for
 from .conversation import AgentRecorder, Recorder
 from .errors import AgentError, Cancelled, NoTimeError, Paused, Refused, ServiceError
+from .flow import Flow
 from .formatting import SETTINGS_FILE, PythonFormatter
 from .github import Comment, File, Issue, IssueComment, PullRequest, Repository, comment_on, label_of
-from .guardrails import MAX_REVIEWS, check_contents, check_issue, check_text
+from .guardrails import check_contents, check_issue, check_text
 from .history import RunHistory
 from .locks import TaskLost
 from .log import say, warn
@@ -52,6 +53,8 @@ class RunState(TypedDict, total=False):
     number: int
     dry_run: bool
     plan_first: bool
+    # From the file with the options, when the run started. The runs from before it have none.
+    flow: dict[str, Any]
     # From `read`.
     issue: dict[str, Any]
     pull_request: dict[str, Any] | None
@@ -98,6 +101,7 @@ class Steps:
         app_login: Callable[[], str] | None = None,
         open_reader: Callable[[str], Repository] | None = None,
         find_answer: Callable[[str], Answer | None] | None = None,
+        flow: Flow | None = None,
     ) -> None:
         """`comments` has a token that writes to issues, and only a run that asks for approval needs it.
 
@@ -108,6 +112,7 @@ class Steps:
         `find_answer` gives the answer to a plan that a person gave in the pages.
         """
         self.repository = repository
+        self.flow = flow or Flow()
         self.open_reader = open_reader
         self.find_answer = find_answer
         self.agent = agent
@@ -170,6 +175,7 @@ class Steps:
             gateway=self.gateway,
             budget=self.budget,
             record=AgentRecorder(self.recorder, "plan", self.planner.name),
+            harness=self.flow.harness,
         )
         _print_usage(usage)
         plan = answer.model_dump()
@@ -271,6 +277,7 @@ class Steps:
                 gateway=self.gateway,
                 budget=self.budget,
                 record=AgentRecorder(self.recorder, "code", self.agent.name),
+                harness=self.flow.harness,
             )
         except (Refused, Cancelled, Paused, ServiceError, NoTimeError):
             raise
@@ -332,7 +339,7 @@ class Steps:
         proposal = state["proposal"]
         changes = diff(state["originals"], state["after"])
         rounds, usages = state["rounds"], state["usages"]
-        say(f"Review {len(rounds) + 1} of up to {MAX_REVIEWS}")
+        say(f"Review {len(rounds) + 1} of up to {self.flow.max_reviews}")
         problems, failure = [], ""
         try:
             verdict, usage = run_agent(
@@ -353,6 +360,7 @@ class Steps:
                 gateway=self.gateway,
                 budget=self.budget,
                 record=AgentRecorder(self.recorder, "review", self.reviewer.name),
+                harness=self.flow.harness,
             )
         except (Refused, Cancelled, Paused, ServiceError, NoTimeError):
             raise
@@ -370,7 +378,7 @@ class Steps:
         # A correction only starts if it can end, because the change that exists must not be lost.
         needs_correction = (
             bool(problems)
-            and len(rounds) < MAX_REVIEWS
+            and len(rounds) < self.flow.max_reviews
             and self.budget.has_room_for(self.agent.limits, self.reviewer.limits)
         )
         if state["dry_run"] and not needs_correction:

@@ -13,11 +13,14 @@ from platform_agent.approvals import read_plans
 from platform_agent.cancellations import open_cancellations
 from platform_agent.errors import NotWaitingError, TemporaryError
 from platform_agent.github import task_key
+from platform_agent.graph import new_run_id
 from platform_agent.runs import open_runs
 from test_approval import PLAN, code, waiting  # noqa: F401 - a fixture
 from test_checkpoints import DATABASE_URL, continue_run, saved  # noqa: F401 - a fixture
 from test_locks import REDIS_URL, client  # noqa: F401 - a fixture
 from test_run import gateway, read  # noqa: F401 - a fixture
+from test_source import requests  # noqa: F401 - a fixture
+from test_worker import without_waiting, work  # noqa: F401 - fixtures
 
 pytestmark = [
     pytest.mark.skipif(not (DATABASE_URL and REDIS_URL), reason="a service is not set"),
@@ -195,3 +198,36 @@ def test_an_issue_that_changed_stops_the_run(gateway, page):  # noqa: F811
     page.work()
     assert page.state() == "failed"
     assert gateway.writes == []
+
+
+def test_a_task_of_the_queue_waits_for_its_plan(
+    gateway,  # noqa: F811
+    saved,  # noqa: F811
+    work,  # noqa: F811
+    requests,  # noqa: F811
+    monkeypatch,
+    tmp_path,
+):
+    """With `plan_first` in the file of options, as the workers have no `--plan`."""
+    (tmp_path / "flow.yaml").write_text("plan_first: true")
+    monkeypatch.setattr(cli, "FLOW_FILE", tmp_path / "flow.yaml")
+    # Its own id, because its checkpoints stay in the database.
+    run_id = new_run_id(12)
+    requests.connection.execute("UPDATE requests SET run_id = %s", (run_id,))
+    gateway.plan_answers = [read("README.md"), PLAN]
+    cli.main()
+    assert cli.results == [True]
+    assert requests.state(work.request_id) == ("waiting for a person", 1)
+    assert gateway.prompts == gateway.writes == []
+
+    served = []
+    monkeypatch.setattr(cli.api, "create_app", lambda *settings: settings)
+    monkeypatch.setattr(cli.api, "serve", lambda app, port, address: served.append(app))
+    cli.serve_ui(dict(os.environ), 4100)
+    # What the source published is not another run.
+    cli.queue.sent.clear()
+    served[0][4](run_id, code(gateway), approved=True, text="")
+    assert [event.request_id for event in cli.queue.sent] == [work.request_id]
+    cli.main()
+    assert requests.state(work.request_id)[0] == "finished"
+    assert len(gateway.pulls) == 1

@@ -1,0 +1,18 @@
+# The options of the flow of every run. Each one is optional, and these are the defaults.
+# README.md explains them: "Options of the flow".
+
+# The agents, which are files in `definitions/`.
+coder: coder
+reviewer: reviewer
+planner: planner
+
+# Wait for the approval of a plan before the change.
+plan_first: false
+# How many times a change can be reviewed. The maximum is 3.
+max_reviews: 3
+
+harness:
+  # How many times a call that failed is tried again, to the model or to a tool. The maximum is 3.
+  call_retries: 3
+  # What the agent receives when its answer does not pass the checks.
+  rejection: "Rejected: {problem}. Answer again, in full, without this problem."

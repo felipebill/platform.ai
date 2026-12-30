@@ -93,11 +93,21 @@ class FakeHistory:
 
     def __init__(self):
         self.titles = {}
+        self.configurations = []
         self.finished = set()
         self.steps = []
 
     def start_run(self, run_id, repo, issue, agent, *, dry_run):
         self.titles.setdefault(run_id, "")
+
+    def save_configuration(self, run_id, hash_, content):
+        self.configurations.append((run_id, hash_, content))
+
+    def configurations_of(self, run_id):
+        return [hash_ for run, hash_, _ in self.configurations if run == run_id]
+
+    def configuration(self, hash_):
+        return next((content for _, found, content in self.configurations if found == hash_), None)
 
     def save_title(self, run_id, title):
         self.titles[run_id] = title

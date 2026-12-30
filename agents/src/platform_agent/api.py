@@ -42,6 +42,7 @@ from .log import say, warn
 from .messages import MAX_MESSAGES, Conversation
 from .pauses import Pause, find_pause
 from .results import AgentResults, read_results
+from .run_attempts import RunAttempt
 from .runs import STATES, Run, Runs, State, Step
 from .writes import WriteList, WriteState, list_writes
 
@@ -107,6 +108,8 @@ class RunDetails(BaseModel):
     run: Run
     # In order. A step appears again each time that the run comes back to it.
     steps: list[Step]
+    # In order. The ones from before they were recorded are not here.
+    attempts: list[RunAttempt]
     # Only when it failed or stopped.
     stop: Stop | None
 
@@ -240,8 +243,9 @@ def create_app(
             if found is None:
                 raise HTTPException(404, f"there is no run {run_id}")
             run, steps = found
+            attempts = runs.attempts(run)
             stop = read_stop(runs, run)
-        return _clean(RunDetails(run=run, steps=steps, stop=stop), clean)
+        return _clean(RunDetails(run=run, steps=steps, attempts=attempts, stop=stop), clean)
 
     @app.get("/api/runs/{run_id}/steps/{number}")
     def read_step(run_id: RunId, number: Annotated[int, Path(ge=1, le=MAX_STEPS)]) -> StepDetails:

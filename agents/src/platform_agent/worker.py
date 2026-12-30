@@ -120,12 +120,13 @@ def _run_until_it_ends(
 
 def _work(event: RequestEvent, claim: Claim, execute: Execute, give_up: GiveUp) -> bool:
     """One attempt. Returns whether the request ended."""
-    with context(run_id=claim.attempt.run_id, attempt=claim.attempt.number):
+    record = claim.attempt.record
+    with context(run_id=claim.attempt.run_id, attempt=record.number, attempt_id=str(record.id)):
         try:
             return _try(event, claim, execute, give_up)
         except Paused:
             # Also when it was about to give up, which writes on the issue.
-            claim.give_back()
+            claim.give_back("all the agents were paused")
             raise
 
 
@@ -140,7 +141,7 @@ def _try(event: RequestEvent, claim: Claim, execute: Execute, give_up: GiveUp) -
     try:
         end = execute(event, claim)
     except StopRequested:
-        claim.give_back()
+        claim.give_back("the worker was asked to stop")
         raise
     except (TaskLost, Cancelled, Paused):
         raise

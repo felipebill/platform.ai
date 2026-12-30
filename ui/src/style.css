@@ -148,6 +148,14 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 .section > summary:focus-visible { outline-offset: -3px; }
 .section > .body { padding: 0 20px 20px; display: grid; gap: 14px; }
 .section .facts { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
+.attempts { list-style: none; margin: 0; padding: 0; display: grid; gap: 16px; }
+.attempts li { display: grid; gap: 10px; }
+.attempts li + li { border-top: 1px solid var(--line); padding-top: 16px; }
+.attempts p { margin: 0; }
+.attempts .name { display: flex; align-items: center; gap: 10px; }
+.attempts .facts { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+.attempts dd { overflow-wrap: anywhere; }
+.attempts small { display: block; font-weight: 400; }
 .section h3 { margin: 0 0 2px; font-size: 14px; font-weight: 500; color: var(--muted); }
 .section .diff { margin: 0; }
 

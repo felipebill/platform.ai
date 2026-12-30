@@ -180,11 +180,11 @@ The same `source` can also read a project of Jira Cloud. It copies each approved
 A worker takes the tasks from Kafka and does the same as `platform-agent run`, without anybody at the terminal. In this folder, with the [services of the gateway](../gateway/README.md#kafka-and-redis) and their profile `events` running:
 
 ```bash
-docker compose up -d --build
+bash up.sh
 platform-agent status
 ```
 
-This starts one source and two workers, with the settings of `agents/.env`. From then on, **an issue starts by itself when it receives the label `agent`**. The agent comments there when it starts, and the result is a pull request. To stop everything, run `docker compose down`.
+This builds the image and starts one source, two workers and the pages, with the settings of `agents/.env`. From then on, **an issue starts by itself when it receives the label `agent`**. The agent comments there when it starts, and the result is a pull request. To stop everything, run `docker compose down`.
 
 | Setting in `agents/.env` | Default | What it changes |
 |---|---|---|
@@ -198,7 +198,28 @@ This starts one source and two workers, with the settings of `agents/.env`. From
 - **When you stop a worker**, it ends the current step, for up to 2 minutes, and saves it. The next start continues from there, and this does not count as an attempt.
 - **An issue is never worked on twice at the same time**, because of the [lock](#keep-two-runs-away-from-the-same-issue).
 
-After a change in the code or in the definitions, run `docker compose up -d --build` again. To run one worker without Docker, use `platform-agent worker`, with `PLATFORM_REDIS_URL` set.
+After a change in the code or in the definitions, run `bash up.sh` again. It is `docker compose up --detach --build` with the commit of the code, which each [attempt](#see-which-worker-and-code-a-run-used) records. Without the script, the image says that its commit is unknown. To run one worker without Docker, use `platform-agent worker`, with `PLATFORM_REDIS_URL` set.
+
+### See which worker and code a run used
+
+A run keeps its id in all its attempts, and each attempt can run in another worker, from another image. The page of the run shows them in "Attempts of the run", and so does the terminal, with the versions of the agents in each one:
+
+```bash
+platform-agent versions 12-1f3a9c07
+```
+
+```text
+Attempt 1, 2026-12-30 10:02:11, worker 3f2a9b1c0d2e, commit eb69d8a6cbb6, disappeared
+  18dd4a74f974  coder, platform 0.7.0, openai/gpt-5: 5 calls, US$ 0.0913
+Attempt 2, 2026-12-30 10:04:30, worker 9e8d7c6b5a40, commit eb69d8a6cbb6, finished
+  4be1c07d92aa  reviewer, platform 0.7.0, openai/gpt-5: 2 calls, US$ 0.0196
+```
+
+- **The worker** is the id of its container, so `docker logs 3f2a9b1c0d2e` finds it while it exists. Outside a container, it is the name of the computer and the number of the process.
+- **The commit** is the one of the code when the process started. It also says when the folder `agents` had changes that were not in a commit. If nobody knows it, it says `unknown`, and never a guess.
+- **`disappeared`** is an attempt whose process ended without a word, such as after a power cut. The page says it as soon as the lock of the run ends, and the terminal when the next attempt starts.
+- **An attempt in a terminal** is recorded too, also of a dry run. The number counts all of them, so it can be higher than the one in `platform-agent status`, which only counts the ones of the workers.
+- **The records are in the table `run_attempts`.** Each call to the model and each write to GitHub has the `attempt_id` of its attempt. Nothing is known about the attempts from before this table.
 
 ### Follow the workers
 
@@ -223,7 +244,7 @@ finished              9-77c01b2e            1  US$ 0.0935  2026-12-27 09:40  git
 
 **The id of the run follows a request from the issue to the pull request.** It is in the comment that announces the start, in each line of the log, in the text of the pull request and in the comment of a failure. `platform-agent log RUN` shows [the conversation](#see-what-the-agents-did) of the same run.
 
-In the containers, the log has one JSON object per line, with the time, the level, the message and the ids: `request_id`, `task_key`, `run_id`, `attempt` and `step`. To see one run:
+In the containers, the log has one JSON object per line, with the time, the level, the message and the ids: `request_id`, `task_key`, `run_id`, `attempt`, `attempt_id` and `step`. To see one run:
 
 ```bash
 docker compose logs --no-log-prefix worker | grep 12-1f3a9c07
@@ -291,7 +312,7 @@ The page **Writes** of the [UI](#see-the-runs-in-the-browser) has the same recor
 
 ### See the runs in the browser
 
-The pages show the runs, and first the ones that need you ([ADR 0007](../docs/adr/0007-local-ui-with-vue.md)). `docker compose up -d --build` starts them with the workers. Open <http://127.0.0.1:4100>.
+The pages show the runs, and first the ones that need you ([ADR 0007](../docs/adr/0007-local-ui-with-vue.md)). `bash up.sh` starts them with the workers. Open <http://127.0.0.1:4100>.
 
 To use them without Docker, build them once, and again after each update. It needs [Node](https://nodejs.org) 22.22 or newer:
 
@@ -312,7 +333,7 @@ Only one of the two can use the port. For the second one, choose another port wi
 - **Read the whole conversation** of a run, or go to it from one of its steps: what each agent received and answered, with the time and the cost so far. A tool shows its input and output when you open it. The search looks at all of it, and stays in the address. The number of a message is a link to it. While the run works, new messages appear by themselves.
 - **Answer the plans in Approvals.** It has all the plans that wait, and the ones that you answered in the last 7 days. Only the first answer to a plan counts, also when you click twice or have two tabs open. See [approve a plan first](#approve-a-plan-first).
 - **Continue a run that stopped** with the button on its page, which also shows what is left of [its limits](#guardrails). A worker goes on from the step that failed, and the steps that ended do not run again. Two clicks continue it once. There is no button when the guardrails refused the run, when it has no budget left, or in a dry run. The page then says why, and shows the command to use after you solve it, if there is one.
-- **See the agents** with their description, model, version, prompt, tools and limits. A limit that a definition does not have is the maximum of the [guardrails](#guardrails). A file that is not valid appears with its error. With Docker, these are the files in the image, which the workers use too, so a change appears after `docker compose up -d --build`.
+- **See the agents** with their description, model, version, prompt, tools and limits. A limit that a definition does not have is the maximum of the [guardrails](#guardrails). A file that is not valid appears with its error. With Docker, these are the files in the image, which the workers use too, so a change appears after `bash up.sh`.
 - **Create or edit an agent** with a form. It starts from the files that are on GitHub now, checks every field, and shows the change in each file. Then it opens a pull request, and nothing changes before you merge it. See [agent definitions](#agent-definitions).
 - **See the results of an agent**, from its card: the runs of each version, with the cost, the failures, the rounds of review, and how many pull requests were merged or closed. Two versions appear side by side, and each average says how many runs it has. The versions worked on different issues, so the numbers do not say which one is better. The `source` finds out how a pull request ended, so it says "not checked yet" until the source runs.
 - **Pause all the agents** with the button in every page. During the pause, a bar at the top says since when and by whom, and has the button to go on. See [what a pause does](#pause-all-the-agents).
@@ -329,7 +350,7 @@ curl http://127.0.0.1:4100/api/runs
 | Address | What it answers |
 |---|---|
 | `/api/runs` | The runs, with their state, cost and pull request. What needs you comes first. `?state=failed` shows only one state, and `?limit=20` a shorter list |
-| `/api/runs/12-1f3a9c07` | One run and its steps: state, start, end, attempts, tokens, cost and error |
+| `/api/runs/12-1f3a9c07` | One run and its steps: state, start, end, attempts, tokens, cost and error. Also each attempt of the run, with its worker and commit |
 | `/api/runs/12-1f3a9c07/steps/2` | What the second step of the run received and did: texts, files read and changes. A step that ran again has another number |
 | `/api/runs/12-1f3a9c07/messages` | The conversation of the run, 50 messages at a time. `?after=50` shows the ones after message 50, `?before=50` the last ones before it, `?search=login` only the ones with a text, and `?limit=200` up to 200 of them |
 | `/api/graph` | The steps that a run can have, their type and where each one can go |
@@ -470,7 +491,7 @@ Every run uses it, whichever agent writes the change. See [the review by another
 - **No option turns off a check**, the review or the publishing step, or goes over a maximum of [`guardrails.py`](src/platform_agent/guardrails.py). An unknown option, or an agent that does not exist, stops the run before it pays for anything.
 - **The attempts to give a valid answer** are not here, because each agent has its own: `max_attempts` in its [limits](#agent-definitions).
 - **A run keeps the options that it started with**, also if you change the file and then use `continue`.
-- **The workers use the file of their image**, so a change needs `docker compose up -d --build`.
+- **The workers use the file of their image**, so a change needs `bash up.sh`.
 
 ### Versions
 
@@ -485,7 +506,7 @@ platform-agent versions 4be1c07d92aa    # all that a version says
 - **The pull request shows it** next to each agent, so you can tell which prompt wrote a change.
 - **The content of each version is kept** in the table `agent_versions`, also after the files change. The workers use the files of their image, so a change in a definition needs a new build.
 - **A run can have two versions of an agent**, when it continues after a change. Both are recorded, with their calls and cost.
-- **`unknown`** is a call from before the versions were recorded.
+- **`unknown`** in the place of a version is a call from before the versions were recorded.
 - **The whole configuration of a run** has an identifier too, in the last line of `platform-agent versions RUN`. It covers the [options of the flow](#options-of-the-flow), the version of each agent, the maximums and the version of the platform. Two runs with the same one used the same configuration. `platform-agent versions` with that identifier shows it. It does not say which model is behind an alias such as `default`: the lines above it do. A run that continued after a change has more than one.
 
 ## Guardrails

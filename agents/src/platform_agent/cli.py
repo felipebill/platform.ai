@@ -68,9 +68,10 @@ from .mcp import McpClient, McpError, McpTemporaryError
 from .pauses import WAIT_SECONDS, Pause, Pauses, open_pauses
 from .publisher import what_is_left
 from .reporting import cancelled_comment, failure_comment, started_comment
+from .run_attempts import RunAttempt, RunAttempts, code_version, open_run_attempts, worker_name
 from .runs import open_runs
 from .runtime import Gateway
-from .spending import ModelCalls, RunBudget, open_model_calls
+from .spending import AgentUse, ModelCalls, RunBudget, open_model_calls
 from .status import _ORDER, describe_tasks, read_tasks
 from .steps import STATE_VERSION, RunState, Steps
 from .task_queue import DEFAULT_SERVERS, FAILED_TASKS, TaskQueue
@@ -293,13 +294,15 @@ def _start_run(env: dict[str, str | None], state: RunState) -> None:
         open_answers(database_url) as answers,
         open_cancellations(database_url) as cancellations,
         open_pauses(database_url) as pauses,
+        open_run_attempts(database_url) as attempts,
         _lock(env, state) as check_lock,
     ):
         budget, before_write = _with_checks(cancellations, pauses, calls, run_id, check_lock)
         steps = _steps(env, state, budget, events, history, answers, before_write, pauses.check)
         history.start_run(run_id, repo, number, agent_name, dry_run=dry_run)
         say(f"Run {run_id}. If it stops: platform-agent continue {run_id}")
-        _run_and_explain(env, steps, checkpoints, run_id, state)
+        with _attempt(attempts, run_id) as end:
+            end(_run_and_explain(env, steps, checkpoints, run_id, state))
 
 
 def continue_run(env: dict[str, str | None], run_id: str) -> None:
@@ -345,6 +348,7 @@ def _continue_run(env: dict[str, str | None], run_id: str) -> None:
         open_answers(database_url) as answers,
         open_cancellations(database_url) as cancellations,
         open_pauses(database_url) as pauses,
+        open_run_attempts(database_url) as attempts,
     ):
         state = saved_state(checkpoints, run_id)
         cancellations.check(run_id)
@@ -362,7 +366,16 @@ def _continue_run(env: dict[str, str | None], run_id: str) -> None:
                 say(f"Run {run_id} already finished.")
                 return
             say(f"Continuing run {run_id} from the step '{step}'")
-            _run_and_explain(env, steps, checkpoints, run_id)
+            with _attempt(attempts, run_id) as end:
+                end(_run_and_explain(env, steps, checkpoints, run_id))
+
+
+@contextmanager
+def _attempt(attempts: RunAttempts, run_id: str) -> Iterator[Callable[[End], None]]:
+    """Record an attempt in this terminal. Gives how to say its end, when there is no error."""
+    record = attempts.start(run_id, "terminal")
+    with attempts.ending(record), log.context(attempt=record.number, attempt_id=str(record.id)):
+        yield lambda end: attempts.end(record, end)
 
 
 def _with_checks(
@@ -604,6 +617,9 @@ def work(env: dict[str, str | None], parallel: int) -> None:
     def run_event(event: RequestEvent) -> bool:
         return run_until_it_ends(event, open_claim, execute, give_up, stop, check_pause)
 
+    # Now, because in a repository the files can change after this process read them.
+    code = code_version()
+    say(f"This is the worker {worker_name()}, with the {_describe_commit(code.commit, code.has_changes)}.")
     say(f"Waiting for tasks, up to {parallel} at the same time.")
     Worker(run_event, reject, stop, parallel=parallel, servers=servers).work()
     say("Stopped.")
@@ -960,18 +976,19 @@ def print_versions(env: dict[str, str | None], of: str | None) -> None:
             agent = load_named_agent(DEFINITIONS_DIR, path.stem)
             print(_printable(f"{agent.version}  {path.stem}: {agent.description}"))
         return
-    with open_model_calls(_database_url(env)) as calls, open_history(_database_url(env)) as history:
+    database_url = _database_url(env)
+    with (
+        open_model_calls(database_url) as calls,
+        open_history(database_url) as history,
+        open_run_attempts(database_url) as attempts,
+    ):
         if "-" in of:
             # Only the id of a run has it.
-            uses = calls.uses(of)
-            if not uses:
-                raise AgentError(f"there is no call to the model in the run {of}")
-            for use in uses:
-                platform = f"platform {use.platform}" if use.platform else "unknown platform"
-                print(
-                    f"{use.version or 'unknown':<12}  {_printable(use.agent)}, {platform}, "
-                    f"{_printable(use.model)}: {use.calls} calls, US$ {use.cost:.4f}"
-                )
+            uses, records = calls.uses(of), attempts.of_run(of)
+            if not uses and not records:
+                raise AgentError(f"there is no attempt and no call to the model in the run {of}")
+            for line in _describe_attempts(records, uses):
+                print(line)
             for hash_ in history.configurations_of(of):
                 print(f"{hash_}  the whole configuration")
             return
@@ -992,6 +1009,37 @@ def print_versions(env: dict[str, str | None], of: str | None) -> None:
         print(_printable(line))
 
 
+def _describe_attempts(attempts: list[RunAttempt], uses: list[AgentUse]) -> Iterator[str]:
+    """Each attempt with its agents. First the calls that did not say their attempt."""
+    if unknown := [use for use in uses if use.attempt_id is None]:
+        yield "Before the attempts were recorded, so the worker and the commit are unknown:"
+        yield from map(_describe_use, unknown)
+    for attempt in attempts:
+        # Nobody knows whether the last one still works: the lock says it, and `status` reads it.
+        end = "without an end yet" if attempt.state == "running" else attempt.state
+        reason = f": {attempt.reason}" if attempt.reason else ""
+        yield _printable(
+            f"Attempt {attempt.number}, {attempt.started_at.astimezone():%Y-%m-%d %H:%M:%S}, "
+            f"{attempt.kind} {attempt.worker}, {_describe_commit(attempt.commit, attempt.has_changes)}, "
+            f"{end}{reason}"
+        )
+        yield from (_describe_use(use) for use in uses if use.attempt_id == attempt.id)
+
+
+def _describe_use(use: AgentUse) -> str:
+    platform = f"platform {use.platform}" if use.platform else "unknown platform"
+    return (
+        f"  {use.version or 'unknown':<12}  {_printable(use.agent)}, {platform}, "
+        f"{_printable(use.model)}: {use.calls} calls, US$ {use.cost:.4f}"
+    )
+
+
+def _describe_commit(commit: str | None, has_changes: bool) -> str:
+    if commit is None:
+        return "commit unknown"
+    return f"commit {commit[:12]}{' with changes that are not in it' if has_changes else ''}"
+
+
 def serve_ui(env: dict[str, str | None], port: int, *, in_container: bool = False) -> None:
     """The local pages and their API (ADR 0007). They change little, and an agent only by pull request."""
     database_url = _database_url(env)
@@ -1006,6 +1054,7 @@ def serve_ui(env: dict[str, str | None], port: int, *, in_container: bool = Fals
         open_conversations(database_url),
         open_checkpoints(database_url),
         open_pauses(database_url),
+        open_run_attempts(database_url),
     ):
         pass
 
@@ -1153,7 +1202,7 @@ def _run_and_explain(
     checkpoints: BaseCheckpointSaver,
     run_id: str,
     state: RunState | None = None,
-) -> None:
+) -> End:
     try:
         started = state or saved_state(checkpoints, run_id)
         _record_configuration(steps, run_id, plan_first=started["plan_first"])
@@ -1164,8 +1213,9 @@ def _run_and_explain(
         # A run that ended without an error and has a next step waits for a person.
         if next_step(steps, checkpoints, run_id):
             say(f"Waiting for your answer on the issue. After it: platform-agent continue {run_id}")
-        else:
-            steps.history.history.finish_run(run_id)
+            return "waiting for a person"
+        steps.history.history.finish_run(run_id)
+        return "finished"
     except Refused as error:
         _record_error(steps, checkpoints, run_id, error)
         # The owner did not approve this issue, or took the approval back. Nothing is written there.

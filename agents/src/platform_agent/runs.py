@@ -19,6 +19,7 @@ from .github import task_key
 from .graph import read_moments
 from .guardrails import MAX_TASK_ATTEMPTS
 from .messages import Conversation, read_messages
+from .run_attempts import RunAttempt, attempts_of
 
 State = Literal[
     "waiting for a person", "failed", "stopped", "trying again", "running", "waiting", "finished", "cancelled"
@@ -187,6 +188,14 @@ class Runs:
         with _explained(), self.connection.cursor(row_factory=class_row(Step)) as cursor:
             steps = cursor.execute(_STEPS, {"run_id": run_id}).fetchall()
         return found[0], [_as_seen(step, found[0].state) for step in steps]
+
+    def attempts(self, run: Run) -> list[RunAttempt]:
+        """In order. Empty for a run from before they were recorded."""
+        found = attempts_of(self.connection, run.id)
+        if run.state == "running":
+            return found
+        # The record of a process that disappeared still says that it works.
+        return [replace(one, state="disappeared") if one.state == "running" else one for one in found]
 
     def details(self, run_id: str, number: int) -> StepDetails | None:
         """What the step with this number did, from 1, in the order of `find`."""

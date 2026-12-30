@@ -17,7 +17,6 @@ import pytest
 import uvicorn
 from platform_agent import api, cli
 from platform_agent.answers import Answer
-from platform_agent.attempts import Attempt
 from platform_agent.cancellations import open_cancellations
 from platform_agent.continuing import Continued
 from platform_agent.conversation import Event, open_conversations
@@ -28,7 +27,9 @@ from platform_agent.graph import open_checkpoints
 from platform_agent.guardrails import MAX_COST
 from platform_agent.hiding import hide_secrets
 from platform_agent.history import open_history
+from platform_agent.log import context
 from platform_agent.pauses import open_pauses
+from platform_agent.run_attempts import open_run_attempts, worker_name
 from platform_agent.runs import open_runs
 from platform_agent.spending import open_model_calls
 from platform_agent.tokens import Tokens
@@ -42,7 +43,7 @@ KEY = "sk-virtual-coder"
 PLAN = "1f3a9c07"
 TABLES = (
     "runs", "step_visits", "requests", "model_calls", "cancellations", "github_writes", "run_times",
-    "conversation_events", "pull_request_states", "pauses",
+    "conversation_events", "pull_request_states", "pauses", "run_attempts",
 )  # fmt: skip
 
 
@@ -116,7 +117,7 @@ class Server:
         found = event(f"r{number}", task_key("me/app", number))
         self.requests.add(found, f"{number}-a")
         if state != "waiting":
-            attempt = self.requests.start(found.request_id, found.task_key, "unused")
+            attempt = self.attempt = self.requests.start(found.request_id, found.task_key, "unused")
             if state != "running":
                 self.requests.end(attempt, state, reason)
         return f"{number}-a"
@@ -152,6 +153,7 @@ def server(pages, tmp_path):
         open_writes(DATABASE_URL) as writes,
         open_checkpoints(DATABASE_URL),
         open_pauses(DATABASE_URL),
+        open_run_attempts(DATABASE_URL),
         open_conversations(DATABASE_URL) as events,
     ):
         for table in TABLES:
@@ -287,7 +289,7 @@ def wait_for_the_next_attempt(server, number, ago=0):
     run_id = server.add_request(number, "running")
     visit = server.history.start_step(run_id, "code")
     server.history.end_step(visit, "failed", 1, "GitHub is down")
-    attempt = Attempt(f"r{number}", task_key("me/app", number), 1, run_id, 1)
+    attempt = server.attempt
     server.requests.try_again(attempt, 30 - ago, "GitHub is down")
     return run_id, attempt
 
@@ -358,6 +360,7 @@ def test_the_list_starts_with_what_needs_a_person(server):
 def test_a_run_has_its_pull_request(server):
     run_id = server.add(12, finished=True)
     values = {"run_id": run_id, "step": "publish", "agent": "coder", "repository": "me/app", "key": ""}
+    values["attempt_id"] = None
     number = server.writes.start({**values, "kind": "pull request", "target": "b", "pull_request": None})
     server.writes.end(number, "done", "https://github.com/me/app/pull/50", "", 50)
     assert server.get(f"/api/runs/{run_id}")["run"]["pull_request"] == 50
@@ -449,6 +452,29 @@ def test_what_does_not_exist_is_explained(server):
     assert server.ask("/api/runs/12%00") == 422
     assert server.ask("/api/runs?state=lost") == 422
     assert server.ask("/api/nothing") == 404
+
+
+def test_the_attempts_of_a_run_say_their_worker(server):
+    run_id = server.add_request(12, "running")
+    server.requests.try_again(server.attempt, 0, f"the key {KEY} is wrong")
+    second = server.requests.start("r12", task_key("me/app", 12), "unused").record
+    with context(attempt_id=str(second.id)):
+        server.calls.add(run_id, "coder", "model", Tokens(10), 0.5)
+    server.held = {task_key("me/app", 12)}
+    names = ("number", "kind", "state", "calls", "cost")
+    found = server.get(f"/api/runs/{run_id}")["attempts"]
+    assert [tuple(one[name] for name in names) for one in found] == [
+        (1, "worker", "failed", 0, 0),
+        (2, "worker", "running", 1, 0.5),
+    ]
+    assert found[1]["worker"] == worker_name()
+    assert found[0]["ended_at"]
+    assert KEY not in found[0]["reason"]
+
+    server.held = set()
+    assert server.get(f"/api/runs/{run_id}")["attempts"][1]["state"] == "disappeared"
+    # A run from before the attempts were recorded.
+    assert server.get(f"/api/runs/{server.add(13)}")["attempts"] == []
 
 
 def test_the_pages_are_served(server):
@@ -766,7 +792,7 @@ def test_the_results_of_each_version(server):
             server.writes.save_pull_request("Me/App", *pull)
             write = server.writes.start({
                 "run_id": f"{number}-a", "step": "publish", "agent": agent, "repository": "me/app",
-                "kind": "pull request", "target": "b", "key": "", "pull_request": pull[0],
+                "kind": "pull request", "target": "b", "key": "", "pull_request": pull[0], "attempt_id": None,
             })  # fmt: skip
             server.writes.end(write, "done", "", "", pull[0])
 
@@ -814,7 +840,7 @@ def test_the_writes_are_the_ones_of_the_command(server, monkeypatch, capsys):
     ):
         number = server.writes.start({
             "run_id": run_id, "step": "publish", "agent": agent, "repository": "me/app", "kind": "comment",
-            "target": f"{state} {run_id}", "key": "", "pull_request": None,
+            "target": f"{state} {run_id}", "key": "", "pull_request": None, "attempt_id": None,
         })  # fmt: skip
         if state != "started":
             is_done = state == "done"

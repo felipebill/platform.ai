@@ -10,6 +10,7 @@ from dataclasses import replace
 import pytest
 from platform_agent import cli
 from platform_agent.definitions import load_agent, load_named_agent
+from platform_agent.run_attempts import open_run_attempts
 from platform_agent.runtime import Agent
 from platform_agent.spending import open_model_calls
 from platform_agent.tokens import Tokens
@@ -99,6 +100,7 @@ def test_lists_the_definitions_of_the_checkout(definitions, monkeypatch, capsys)
 @needs_postgres
 def test_shows_a_run_and_the_content_of_a_version(gateway, monkeypatch, capsys):  # noqa: F811
     monkeypatch.setattr(cli, "open_model_calls", lambda _: open_model_calls(DATABASE_URL))
+    monkeypatch.setattr(cli, "open_run_attempts", lambda _: open_run_attempts(DATABASE_URL))
     with open_model_calls(DATABASE_URL) as calls:
         calls.connection.execute("DELETE FROM model_calls WHERE run_id = '1-versions'")
         calls.add("1-versions", "coder", "model", Tokens(1), 0.1)
@@ -107,16 +109,17 @@ def test_shows_a_run_and_the_content_of_a_version(gateway, monkeypatch, capsys):
         for _ in range(2):
             calls.save_version(AGENT.name, AGENT.version, AGENT.content)
             calls.add("1-versions", "coder", "model", Tokens(1), 0.1, AGENT.version)
-    old, new = show(monkeypatch, capsys, "1-versions").splitlines()
-    assert old == "unknown       coder, unknown platform, model: 1 calls, US$ 0.1000"
-    assert new.startswith(f"{AGENT.version}  coder, platform ")
+    title, old, new = show(monkeypatch, capsys, "1-versions").splitlines()
+    assert title == "Before the attempts were recorded, so the worker and the commit are unknown:"
+    assert old == "  unknown       coder, unknown platform, model: 1 calls, US$ 0.1000"
+    assert new.startswith(f"  {AGENT.version}  coder, platform ")
     assert new.endswith(", model: 2 calls, US$ 0.2000")
 
     output = show(monkeypatch, capsys, AGENT.version)
     assert json.loads(output[output.index("{") : output.rindex("}") + 1])["limits"] == {"max_cost": 0.5}
     assert output.endswith("\nPrompt\n")
     for unknown, message in [
-        ("2-x", "no call to the model in the run 2-x"),
+        ("2-x", "no attempt and no call to the model in the run 2-x"),
         ("abc", "no run used the version"),
     ]:
         with pytest.raises(SystemExit, match=message):

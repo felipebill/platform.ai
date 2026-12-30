@@ -640,11 +640,54 @@ export interface components {
             /** Pull Request */
             pull_request: number | null;
         };
+        /** RunAttempt */
+        RunAttempt: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Number */
+            number: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "worker" | "terminal";
+            /** Worker */
+            worker: string;
+            /** Commit */
+            commit: string | null;
+            /** Has Changes */
+            has_changes: boolean;
+            /** Platform */
+            platform: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "running" | "finished" | "waiting for a person" | "failed" | "stopped" | "cancelled" | "disappeared";
+            /** Reason */
+            reason: string;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Ended At */
+            ended_at: string | null;
+            /** Calls */
+            calls: number;
+            /** Cost */
+            cost: number;
+        };
         /** RunDetails */
         RunDetails: {
             run: components["schemas"]["Run"];
             /** Steps */
             steps: components["schemas"]["Step"][];
+            /** Attempts */
+            attempts: components["schemas"]["RunAttempt"][];
             stop: components["schemas"]["Stop"] | null;
         };
         /** RunList */

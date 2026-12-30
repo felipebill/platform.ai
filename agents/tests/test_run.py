@@ -5,7 +5,8 @@ import shutil
 import socket
 import sys
 import threading
-from contextlib import nullcontext
+import uuid
+from contextlib import contextmanager, nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -21,6 +22,7 @@ from platform_agent.formatting import PythonFormatter
 from platform_agent.github_app import READ_FILES_PERMISSIONS
 from platform_agent.guardrails import MAX_ATTEMPTS, MAX_MODEL_CALLS, MAX_TOOL_CALLS
 from platform_agent.mcp import McpClient
+from platform_agent.run_attempts import AttemptRecord
 
 FILES = {"README.md": "# Demo", "src/app.py": "print('hi')"}
 ISSUE = {
@@ -138,6 +140,27 @@ class FakePauses:
 
     def check(self):
         pass
+
+
+class FakeAttempts:
+    """The table of the attempts, in memory."""
+
+    def __init__(self):
+        self.rows = []
+
+    def start(self, run_id, kind):
+        self.rows.append([run_id, kind, "running"])
+        return AttemptRecord(uuid.uuid4(), len(self.rows))
+
+    def end(self, record, state, reason=""):
+        self.rows[record.number - 1][2] = state
+
+    @contextmanager
+    def ending(self, record):
+        yield
+
+    def of_run(self, run_id):
+        return []
 
 
 class FakeAnswers:
@@ -482,9 +505,11 @@ def gateway(monkeypatch, tmp_path):
     monkeypatch.setenv("PLATFORM_DATABASE_URL", "unused")
     server.checkpoints = InMemorySaver()
     server.model_calls = FakeModelCalls()
+    server.attempts = FakeAttempts()
     monkeypatch.setattr(cli, "open_model_calls", lambda url: nullcontext(server.model_calls))
     monkeypatch.setattr(cli, "open_cancellations", lambda url: nullcontext(FakeCancellations()))
     monkeypatch.setattr(cli, "open_pauses", lambda url: nullcontext(FakePauses()))
+    monkeypatch.setattr(cli, "open_run_attempts", lambda url: nullcontext(server.attempts))
     monkeypatch.setattr(cli, "open_answers", lambda url: nullcontext(FakeAnswers()))
     server.history = FakeHistory()
     monkeypatch.setattr(cli, "open_history", lambda url: nullcontext(server.history))

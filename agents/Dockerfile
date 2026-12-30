@@ -22,6 +22,9 @@ RUN pip install --no-cache-dir --editable .
 # The program looks for the pages next to its own folder, like in the repository.
 COPY --from=ui /ui/dist /ui/dist
 
+# Each attempt of a run records it. `up.sh` gives it, and without it the records say "unknown".
+ARG PLATFORM_COMMIT=""
+ENV PLATFORM_COMMIT=${PLATFORM_COMMIT}
 ENV PYTHONUNBUFFERED=1
 USER 1000:1000
 ENTRYPOINT ["platform-agent"]

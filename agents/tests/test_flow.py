@@ -110,7 +110,7 @@ def test_the_command_shows_the_configuration(gateway, options, monkeypatch, caps
     cli.main()
     [(run_id, hash_, content)] = gateway.history.configurations
     calls = SimpleNamespace(
-        uses=lambda run: [AgentUse("coder", "v", "p", "m", 1, 0.1)], version=lambda of: None
+        uses=lambda run: [AgentUse("coder", "v", "p", "m", 1, 0.1, None)], version=lambda of: None
     )
     monkeypatch.setattr(cli, "open_model_calls", lambda url: nullcontext(calls))
     capsys.readouterr()

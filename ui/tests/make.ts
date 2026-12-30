@@ -1,4 +1,4 @@
-import type { Graph, Run, RunList, Step, StepDetails } from '../src/api'
+import type { Attempt, Graph, Run, RunList, Step, StepDetails } from '../src/api'
 
 export const makeRun = (changes: Partial<Run> = {}): Run => ({
   id: '12-1f3a9c07',
@@ -26,6 +26,23 @@ export function makeList(...runs: Partial<Run>[]): RunList {
   for (const { state } of made) counts[state] = (counts[state] ?? 0) + 1
   return { runs: made, counts }
 }
+
+export const makeAttempt = (number: number, changes: Partial<Attempt> = {}): Attempt => ({
+  id: `0199-${number}`,
+  number,
+  kind: 'worker',
+  worker: '3f2a9b1c0d2e',
+  commit: '0123456789abcdef0123456789abcdef01234567',
+  has_changes: false,
+  platform: '0.8.0',
+  state: 'finished',
+  reason: '',
+  started_at: new Date().toISOString(),
+  ended_at: new Date().toISOString(),
+  calls: 3,
+  cost: 0.1234,
+  ...changes,
+})
 
 export const makeStep = (step: string, state: Step['state'] = 'done'): Step => ({
   step,

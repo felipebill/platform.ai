@@ -128,7 +128,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', warn))
       <ol>
         <li><code>git pull</code></li>
         <li><code>python gateway/scripts/create_key.py</code>, which gives the agent a key for its model and tools</li>
-        <li><code>cd agents && docker compose up -d --build</code></li>
+        <li><code>bash agents/up.sh</code></li>
       </ol>
     </div>
   </section>

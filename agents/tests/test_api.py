@@ -151,6 +151,7 @@ def server(pages, tmp_path):
         open_cancellations(DATABASE_URL) as cancellations,
         open_writes(DATABASE_URL) as writes,
         open_checkpoints(DATABASE_URL),
+        open_pauses(DATABASE_URL),
         open_conversations(DATABASE_URL) as events,
     ):
         for table in TABLES:

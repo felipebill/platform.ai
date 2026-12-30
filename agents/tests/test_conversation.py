@@ -16,6 +16,7 @@ from platform_agent import cli
 from platform_agent.conversation import Event, Recorder, open_conversations
 from platform_agent.errors import ServiceError
 from platform_agent.hiding import HIDDEN
+from platform_agent.tokens import Tokens
 from test_checkpoints import DATABASE_URL, KEY, TOKEN, continue_run, saved, stop  # noqa: F401 - a fixture
 from test_run import PROPOSAL, FakeEvents, gateway, read  # noqa: F401 - a fixture
 
@@ -236,6 +237,55 @@ def test_prints_the_conversation(gateway, saved, capsys, monkeypatch):  # noqa: 
     monkeypatch.setattr("sys.argv", ["platform-agent", "log", "12-nothing"])
     with pytest.raises(SystemExit, match="there is no conversation of run 12-nothing"):
         cli.main()
+
+
+@pytest.fixture
+def log_command(monkeypatch, tmp_path):
+    run_id = "12-log"
+    store = FakeEvents()
+    recorder = Recorder(store, run_id, "me/app")
+    for step, agent, text, tokens in (
+        ("review", "reviewer", "First review", Tokens(100, 90, 10, 45)),
+        ("code", "coder", "Correction", Tokens(200, 180, 20, 0)),
+        ("review", "reviewer", "Second review", Tokens(40, 30, 10, 15)),
+    ):
+        recorder.add("message", {"text": text}, step=step, agent=agent, tokens=tokens)
+    monkeypatch.setattr(cli, "ENV_FILE", tmp_path / ".env")
+    monkeypatch.setenv("PLATFORM_DATABASE_URL", "unused")
+    monkeypatch.setattr(cli, "open_conversations", lambda url: nullcontext(store))
+
+    def show(*options):
+        monkeypatch.setattr("sys.argv", ["platform-agent", "log", run_id, *options])
+        cli.main()
+
+    return show
+
+
+@pytest.mark.parametrize("options", [(), ("--short",)])
+def test_log_shows_only_the_chosen_step_with_original_numbers(log_command, capsys, options):
+    log_command(*options)
+    full = capsys.readouterr().out
+    log_command(*options, "--step", "review")
+    filtered = capsys.readouterr().out
+    headers = [line for line in full.splitlines() if line.startswith(("#1 ", "#3 "))]
+    assert len(headers) == 2
+    assert [line for line in filtered.splitlines() if line.startswith("#")] == headers
+    assert "Correction" not in filtered
+    assert ('"text": "First review"' in filtered) == (not options)
+    assert ('"text": "Second review"' in filtered) == (not options)
+    assert filtered.splitlines()[-1] == (
+        "2 calls to the model, with 140 tokens. From the cache: 60 of 120 input tokens (50%)."
+    )
+
+
+def test_log_lists_recorded_steps_when_the_chosen_step_has_no_messages(log_command, capsys):
+    with pytest.raises(SystemExit) as stopped:
+        log_command("--step", "plan")
+    assert stopped.value.code not in (None, 0)
+    message = str(stopped.value)
+    for step in ("plan", "code", "review"):
+        assert step in message
+    assert capsys.readouterr().out == ""
 
 
 def test_log_tool_headlines_and_short_mode(monkeypatch, capsys, tmp_path):

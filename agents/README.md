@@ -228,16 +228,17 @@ platform-agent status
 ```
 
 ```text
-STATE                 RUN               TRIES        COST  SINCE             TASK
-running               12-1f3a9c07           1  US$ 0.0412  2026-12-27 10:02  github me/app 12 for 'coder': Explain how to run
-waiting               14-5be20d11          0  US$ 0.0000  2026-12-27 10:03  github me/app 14 for 'coder': Add a license
-finished              9-77c01b2e            1  US$ 0.0935  2026-12-27 09:40  github me/app 9 for 'coder': Correct the links
+STATE                 RUN               TRIES        COST  SINCE             WORKER        TASK
+running               12-1f3a9c07           1  US$ 0.0412  2026-12-27 10:02  3f2a9b1c0d2e  github me/app 12 for 'coder': Explain how to run
+waiting               14-5be20d11           0  US$ 0.0000  2026-12-27 10:03  -             github me/app 14 for 'coder': Add a license
+finished              9-77c01b2e            1  US$ 0.0935  2026-12-27 09:40  -             github me/app 9 for 'coder': Correct the links
 
 1 running, 1 waiting, 1 finished. Cost of all: US$ 0.1347
 ```
 
 - **`trying again`** is a task whose last attempt failed. The worker waits 30 seconds and starts the next one by itself.
 - **`stopped`** is a task whose worker disappeared. It continues when a worker is running again. This needs `PLATFORM_REDIS_URL`.
+- **The worker** is the one of the [last attempt](#see-which-worker-and-code-a-run-used), for a task that one has now. `docker logs` accepts it.
 - Use `--state STATE` to show only tasks in that state, for example `--state failed`.
 - **The last 10 finished tasks** are shown. Use `--all` for the others.
 - **The cost** is of the whole run, with all its attempts. Runs that you start with `platform-agent run` are not here.
@@ -333,6 +334,8 @@ Only one of the two can use the port. For the second one, choose another port wi
 - **Read the whole conversation** of a run, or go to it from one of its steps: what each agent received and answered, with the time and the cost so far. A tool shows its input and output when you open it. The search looks at all of it, and stays in the address. The number of a message is a link to it. While the run works, new messages appear by themselves.
 - **Answer the plans in Approvals.** It has all the plans that wait, and the ones that you answered in the last 7 days. Only the first answer to a plan counts, also when you click twice or have two tabs open. See [approve a plan first](#approve-a-plan-first).
 - **Continue a run that stopped** with the button on its page, which also shows what is left of [its limits](#guardrails). A worker goes on from the step that failed, and the steps that ended do not run again. Two clicks continue it once. There is no button when the guardrails refused the run, when it has no budget left, or in a dry run. The page then says why, and shows the command to use after you solve it, if there is one.
+- **See the queue**: what each worker does now, what waits for one and what failed, with the same numbers as `platform-agent status`. A task whose worker disappeared has a warning, which can take up to a minute. A task that waits and is not in Kafka yet says so. Without Redis the page still opens, and says that it does not know if the workers are alive. The page reads Postgres and Redis, and never takes a task or a lock.
+- **Run a failed task again** from the queue. It is the same as to continue its run: from the step where it stopped, in the same limits, and only once for each failure. It never opens a second pull request.
 - **See the agents** with their description, model, version, prompt, tools and limits. A limit that a definition does not have is the maximum of the [guardrails](#guardrails). A file that is not valid appears with its error. With Docker, these are the files in the image, which the workers use too, so a change appears after `bash up.sh`.
 - **Create or edit an agent** with a form. It starts from the files that are on GitHub now, checks every field, and shows the change in each file. Then it opens a pull request, and nothing changes before you merge it. See [agent definitions](#agent-definitions).
 - **See the results of an agent**, from its card: the runs of each version, with the cost, the failures, the rounds of review, and how many pull requests were merged or closed. Two versions appear side by side, and each average says how many runs it has. The versions worked on different issues, so the numbers do not say which one is better. The `source` finds out how a pull request ended, so it says "not checked yet" until the source runs.
@@ -350,6 +353,7 @@ curl http://127.0.0.1:4100/api/runs
 | Address | What it answers |
 |---|---|
 | `/api/runs` | The runs, with their state, cost and pull request. What needs you comes first. `?state=failed` shows only one state, and `?limit=20` a shorter list |
+| `/api/queue` | The tasks that a worker has, that wait and that failed, and how many there are in each state |
 | `/api/runs/12-1f3a9c07` | One run and its steps: state, start, end, attempts, tokens, cost and error. Also each attempt of the run, with its worker and commit |
 | `/api/runs/12-1f3a9c07/steps/2` | What the second step of the run received and did: texts, files read and changes. A step that ran again has another number |
 | `/api/runs/12-1f3a9c07/messages` | The conversation of the run, 50 messages at a time. `?after=50` shows the ones after message 50, `?before=50` the last ones before it, `?search=login` only the ones with a text, and `?limit=200` up to 200 of them |
@@ -374,7 +378,7 @@ platform-agent failed --last 10
 platform-agent send-back 12-1f3a9c07
 ```
 
-[The page of the run](#see-the-runs-in-the-browser) has a button for the same.
+[The page of the queue and the page of the run](#see-the-runs-in-the-browser) have a button for the same.
 
 `platform-agent failed` shows the run, the issue and the reason of each failed task. Add `--last 10` to show only the newest ten failures, with the newest at the end. `platform-agent send-back` puts a task in the queue again, with 3 new attempts.
 

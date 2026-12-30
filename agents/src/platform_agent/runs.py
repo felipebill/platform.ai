@@ -274,8 +274,8 @@ def _run(row: Row, state: State) -> Run:
     event = RequestEvent.from_json(row.event) if row.event else None
     repository, issue = row.repository, row.issue
     if repository is None:
-        repository, issue = _issue(event)
-    title = row.title or (event.text.partition("\n")[0].removeprefix("# ") if event else "")
+        repository, issue = issue_of(event)
+    title = row.title or (title_of(event) if event else "")
     return Run(
         id=row.run_id,
         repository=repository,
@@ -296,13 +296,17 @@ def _run(row: Row, state: State) -> Run:
     )
 
 
-def _issue(event: RequestEvent) -> tuple[str, int | None]:
+def issue_of(event: RequestEvent) -> tuple[str, int | None]:
     """One strange record must not hide the others."""
     try:
         _, repo, number = json.loads(event.task_key)
         return str(repo), int(number)
     except (ValueError, TypeError):
         return event.task_key, None
+
+
+def title_of(event: RequestEvent) -> str:
+    return event.text.partition("\n")[0].removeprefix("# ")
 
 
 @contextmanager

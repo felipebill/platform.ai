@@ -20,6 +20,7 @@ useRouter().afterEach(async (to, from) => {
   <nav class="rail" aria-label="Pages">
     <RouterLink class="brand" to="/" aria-label="platform.ai, first page">platform.ai</RouterLink>
     <RouterLink to="/" :class="{ inside: $route.path.startsWith('/runs/') }">Runs</RouterLink>
+    <RouterLink to="/queue">Queue</RouterLink>
     <RouterLink to="/approvals">Approvals</RouterLink>
     <RouterLink to="/agents" :class="{ inside: $route.path.startsWith('/agents/') }">Agents</RouterLink>
     <RouterLink to="/writes">Writes</RouterLink>

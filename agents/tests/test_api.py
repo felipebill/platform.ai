@@ -454,6 +454,49 @@ def test_what_does_not_exist_is_explained(server):
     assert server.ask("/api/nothing") == 404
 
 
+def test_the_queue_shows_what_needs_a_worker(server):
+    states = ["running", "running", "waiting", "failed", "finished", "waiting for a person"]
+    for number, state in enumerate(states, 1):
+        server.add_request(number, state, f"the key {KEY} is wrong" if state == "failed" else "")
+    server.history.start_step("1-a", "code")
+    server.held = {task_key("me/app", 1)}
+    found = server.get("/api/queue")
+    assert [(task["issue"], task["state"]) for task in found["tasks"]] == [
+        (1, "running"), (2, "stopped"), (3, "waiting"), (4, "failed"),
+    ]  # fmt: skip
+    running, stopped, waiting, failed = found["tasks"]
+    assert (running["worker"], running["step"], running["attempts"]) == (worker_name(), "code", 1)
+    assert stopped["worker"] == worker_name()
+    assert (waiting["worker"], waiting["attempts"], waiting["is_published"]) == (None, 0, False)
+    assert failed["reason"]
+    assert KEY not in failed["reason"]
+    assert [task["stop"] for task in found["tasks"]] == [None, None, None, "0-0-1"]
+    assert found["knows_workers"] is True
+    assert {state: count for state, count in found["counts"].items() if count} == {
+        "running": 1, "stopped": 1, "waiting": 1, "failed": 1, "finished": 1, "waiting for a person": 1,
+    }  # fmt: skip
+    # The counts are of all of them.
+    assert len(server.get("/api/queue?limit=2")["tasks"]) == 2
+    assert server.get("/api/queue?limit=2")["counts"] == found["counts"]
+
+
+def test_the_queue_opens_without_redis(server):
+    server.add_request(1, "running")
+    server.held = None
+    found = server.get("/api/queue")
+    assert found["knows_workers"] is False
+    assert found["tasks"][0]["state"] == "running"
+
+
+def test_a_task_waits_since_it_was_asked_and_not_since_kafka_has_it(server):
+    server.add_request(1)
+    [before] = server.get("/api/queue")["tasks"]
+    server.requests.publish_next(lambda _: None)
+    [after] = server.get("/api/queue")["tasks"]
+    assert after["is_published"] is True
+    assert after["since"] == before["since"]
+
+
 def test_the_attempts_of_a_run_say_their_worker(server):
     run_id = server.add_request(12, "running")
     server.requests.try_again(server.attempt, 0, f"the key {KEY} is wrong")

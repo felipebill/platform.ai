@@ -13,6 +13,7 @@ from platform_agent.attempts import open_requests
 from platform_agent.continuing import continue_from_page, read_stop
 from platform_agent.errors import NotWaitingError, TemporaryError
 from platform_agent.runs import open_runs
+from platform_agent.status import read_queue
 from test_checkpoints import DATABASE_URL, continue_run, saved, stop  # noqa: F401 - a fixture
 from test_locks import REDIS_URL, client  # noqa: F401 - a fixture
 from test_run import gateway  # noqa: F401 - a fixture
@@ -112,6 +113,13 @@ def test_a_click_continues_from_the_step_that_failed(failed, gateway, work):  # 
     assert len(gateway.pulls) == 1
     # The steps that ended did not run, nor pay, again.
     assert len(gateway.prompts) == prompts
+
+
+def test_the_page_of_the_queue_has_the_same_code(failed):
+    with open_runs(DATABASE_URL, lambda keys: ()) as runs:
+        [task] = read_queue(runs.connection, runs.find_held, 10).tasks
+    assert (task.state, task.stop, task.step) == ("failed", failed.read()[1].code, "publish")
+    assert failed.click(task.stop)
 
 
 def test_two_clicks_continue_it_once(failed):

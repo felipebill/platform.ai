@@ -188,7 +188,7 @@ class Requests:
             request_id, text = found
             event = RequestEvent.from_json(text)
             publish(event)
-            query = "UPDATE requests SET published_at = now(), updated_at = now() WHERE request_id = %s"
+            query = "UPDATE requests SET published_at = now() WHERE request_id = %s"
             self.connection.execute(query, (request_id,))
             return event
 

@@ -44,6 +44,7 @@ from .pauses import Pause, find_pause
 from .results import AgentResults, read_results
 from .run_attempts import RunAttempt
 from .runs import STATES, Run, Runs, State, Step
+from .status import Queue, read_queue
 from .writes import WriteList, WriteState, list_writes
 
 HOST = "127.0.0.1"
@@ -254,6 +255,13 @@ def create_app(
             found = runs.details(run_id, number)
         if found is None:
             raise HTTPException(404, f"the run {run_id} has no step {number}")
+        return _clean(found, clean)
+
+    @app.get("/api/queue")
+    def read_tasks_of_workers(limit: Annotated[int, Query(ge=1, le=MAX_RUNS)] = MAX_RUNS) -> Queue:
+        """What the workers do, what waits for them and what failed. It reads Postgres, and never Kafka."""
+        with open_runs() as runs:
+            found = read_queue(runs.connection, runs.find_held, limit)
         return _clean(found, clean)
 
     @app.get("/api/agents")

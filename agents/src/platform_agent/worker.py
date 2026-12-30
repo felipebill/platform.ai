@@ -17,11 +17,12 @@ from confluent_kafka import Consumer, KafkaException, Message, TopicPartition
 from pydantic import ValidationError
 
 from .attempts import Claim, End
-from .errors import AgentError, Cancelled, Refused, RunLimitError, ServiceError, TemporaryError
+from .errors import AgentError, Cancelled, Paused, Refused, RunLimitError, ServiceError, TemporaryError
 from .events import RequestEvent
 from .guardrails import MAX_TASK_ATTEMPTS
 from .locks import TaskBusy, TaskLost
 from .log import context, say, warn
+from .pauses import WAIT_SECONDS
 from .task_queue import DEFAULT_SERVERS, TASKS
 
 GROUP = "agent.workers"
@@ -43,21 +44,38 @@ OpenClaim = Callable[[RequestEvent], AbstractContextManager[Claim | None]]
 
 
 def run_until_it_ends(
-    event: RequestEvent, open_claim: OpenClaim, execute: Execute, give_up: GiveUp, stop: threading.Event
+    event: RequestEvent,
+    open_claim: OpenClaim,
+    execute: Execute,
+    give_up: GiveUp,
+    stop: threading.Event,
+    check_pause: Callable[[], None] = lambda: None,
 ) -> bool:
-    """Whether the message can be confirmed. If not, Kafka delivers it again."""
+    """Whether the message can be confirmed. If not, Kafka delivers it again.
 
+    `check_pause` raises an error while all the agents are paused.
+    """
     with context(request_id=event.request_id, task_key=event.task_key):
-        return _run_until_it_ends(event, open_claim, execute, give_up, stop)
+        return _run_until_it_ends(event, open_claim, execute, give_up, stop, check_pause)
 
 
 def _run_until_it_ends(
-    event: RequestEvent, open_claim: OpenClaim, execute: Execute, give_up: GiveUp, stop: threading.Event
+    event: RequestEvent,
+    open_claim: OpenClaim,
+    execute: Execute,
+    give_up: GiveUp,
+    stop: threading.Event,
+    check_pause: Callable[[], None],
 ) -> bool:
-    is_waiting = False
+    is_waiting = is_paused = False
     while not stop.is_set():
         seconds = RETRY_SECONDS
         try:
+            # Before the claim, so that a pause never starts an attempt.
+            check_pause()
+            if is_paused:
+                say("the pause ended")
+                is_paused = False
             with open_claim(event) as claim:
                 if claim is None:
                     say("already ended, so there is nothing to do")
@@ -71,6 +89,12 @@ def _run_until_it_ends(
             say(str(error))
             # The next claim gives nothing, and explains it on the issue.
             continue
+        except Paused as error:
+            # Its lock is free, and the request waits.
+            if not is_paused:
+                say(f"{error}. Waiting for the end of the pause")
+            is_paused = True
+            seconds = WAIT_SECONDS
         except TaskBusy:
             # Its worker is alive, or stopped a moment ago and its lock did not end yet.
             if not is_waiting:
@@ -97,7 +121,12 @@ def _run_until_it_ends(
 def _work(event: RequestEvent, claim: Claim, execute: Execute, give_up: GiveUp) -> bool:
     """One attempt. Returns whether the request ended."""
     with context(run_id=claim.attempt.run_id, attempt=claim.attempt.number):
-        return _try(event, claim, execute, give_up)
+        try:
+            return _try(event, claim, execute, give_up)
+        except Paused:
+            # Also when it was about to give up, which writes on the issue.
+            claim.give_back()
+            raise
 
 
 def _try(event: RequestEvent, claim: Claim, execute: Execute, give_up: GiveUp) -> bool:
@@ -113,7 +142,7 @@ def _try(event: RequestEvent, claim: Claim, execute: Execute, give_up: GiveUp) -
     except StopRequested:
         claim.give_back()
         raise
-    except (TaskLost, Cancelled):
+    except (TaskLost, Cancelled, Paused):
         raise
     except Refused as error:
         # The same rule would refuse it again.

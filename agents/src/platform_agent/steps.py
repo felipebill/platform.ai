@@ -12,7 +12,7 @@ from typing import Any, TypedDict
 from .answers import Answer
 from .coder import Proposal, check_proposal, check_write_limits, diff, task_for
 from .conversation import AgentRecorder, Recorder
-from .errors import AgentError, Cancelled, NoTimeError, Refused, ServiceError
+from .errors import AgentError, Cancelled, NoTimeError, Paused, Refused, ServiceError
 from .formatting import SETTINGS_FILE, PythonFormatter
 from .github import Comment, File, Issue, IssueComment, PullRequest, Repository, comment_on, label_of
 from .guardrails import MAX_REVIEWS, check_contents, check_issue, check_text
@@ -272,7 +272,7 @@ class Steps:
                 budget=self.budget,
                 record=AgentRecorder(self.recorder, "code", self.agent.name),
             )
-        except (Refused, Cancelled, ServiceError, NoTimeError):
+        except (Refused, Cancelled, Paused, ServiceError, NoTimeError):
             raise
         except AgentError as error:
             if not is_correction:
@@ -354,7 +354,7 @@ class Steps:
                 budget=self.budget,
                 record=AgentRecorder(self.recorder, "review", self.reviewer.name),
             )
-        except (Refused, Cancelled, ServiceError, NoTimeError):
+        except (Refused, Cancelled, Paused, ServiceError, NoTimeError):
             raise
         except AgentError as error:
             # The change already passed the guardrails, and a person reviews it anyway.
@@ -405,7 +405,7 @@ class Steps:
         if LABEL not in published.labels:
             try:
                 self.repository.add_label(published, LABEL)
-            except (TaskLost, Cancelled):
+            except (TaskLost, Cancelled, Paused):
                 raise
             except AgentError as error:
                 # The pull request is complete without it.

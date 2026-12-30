@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { nextTick, useTemplateRef } from 'vue'
 import { RouterLink, RouterView, useRouter } from 'vue-router'
+import PauseBar from './components/PauseBar.vue'
 
 // The port of gateway/docker-compose.yml.
 const LITELLM = 'http://127.0.0.1:4000/ui'
@@ -24,6 +25,7 @@ useRouter().afterEach(async (to, from) => {
     <RouterLink to="/writes">Writes</RouterLink>
     <a :href="LITELLM" target="_blank" rel="noopener">Keys and budgets<span class="sr"> in LiteLLM, in a new tab</span></a>
   </nav>
+  <PauseBar />
   <main id="main" ref="main" tabindex="-1">
     <RouterView v-slot="{ Component, route }">
       <component :is="Component" :key="route.path" />

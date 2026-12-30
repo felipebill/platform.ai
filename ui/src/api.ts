@@ -21,6 +21,7 @@ export type AgentRun = components['schemas']['AgentRun']
 export type Write = components['schemas']['ShownWrite']
 export type WriteState = Write['state']
 export type WriteList = components['schemas']['WriteList']
+export type PauseState = components['schemas']['PauseState']
 export type Graph = components['schemas']['Graph']
 
 /** While something works, and while nothing does. */
@@ -35,6 +36,9 @@ export const sendAnswer = (runId: string, answer: NewAnswer) =>
 /** `stop` is the code of the stop that the person saw, so that a later one needs another click. */
 export const continueRun = (runId: string, stop: string) =>
   send<Continued>(`/api/runs/${encodeURIComponent(runId)}/continue`, { stop })
+
+/** All the agents, and not only one run. */
+export const setPause = (paused: boolean) => send<PauseState>('/api/pause', { paused })
 
 const send = <T>(path: string, body: unknown) =>
   read<T>(path, {

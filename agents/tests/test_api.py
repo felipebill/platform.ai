@@ -28,6 +28,7 @@ from platform_agent.graph import open_checkpoints
 from platform_agent.guardrails import MAX_COST
 from platform_agent.hiding import hide_secrets
 from platform_agent.history import open_history
+from platform_agent.pauses import open_pauses
 from platform_agent.runs import open_runs
 from platform_agent.spending import open_model_calls
 from platform_agent.tokens import Tokens
@@ -41,7 +42,7 @@ KEY = "sk-virtual-coder"
 PLAN = "1f3a9c07"
 TABLES = (
     "runs", "step_visits", "requests", "model_calls", "cancellations", "github_writes", "run_times",
-    "conversation_events", "pull_request_states",
+    "conversation_events", "pull_request_states", "pauses",
 )  # fmt: skip
 
 
@@ -66,6 +67,11 @@ class Server:
             raise NotWaitingError("there is a newer plan")
         self.answers.append((run_id, approved, text))
         return Answer(code, run_id, approved, text, "me", "here", datetime.now(UTC))
+
+    def set_pause(self, is_paused):
+        with open_pauses(self.database_url) as pauses:
+            (pauses.start if is_paused else pauses.end)(f"ana {KEY}")
+            return pauses.find()
 
     def continue_run(self, run_id, stop):
         if self.answers:
@@ -166,6 +172,7 @@ def server(pages, tmp_path):
                 found.save_answer,
                 found.continue_run,
                 found.definitions,
+                found.set_pause,
             )
             running = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
             thread = threading.Thread(target=running.run, args=([listener],))
@@ -499,7 +506,9 @@ def test_our_page_can_answer(server):
 def test_another_site_cannot_answer(server, headers):
     assert server.send({"plan": PLAN, "approved": True}, **headers) == 403
     assert server.send({"stop": "1-1-0"}, "/api/runs/12-a/continue", **headers) == 403
+    assert server.send({"paused": True}, "/api/pause", **headers) == 403
     assert server.answers == []
+    assert server.get("/api/pause") == {"pause": None}
     assert "Access-Control-Allow-Origin" not in server.headers
 
 
@@ -542,6 +551,20 @@ def test_our_page_can_continue_a_run(server):
     assert json.loads(server.text) == {"detail": "the key [hidden] has no budget"}
     for body in ({}, {"stop": ""}, {"stop": "x"}, {"stop": 1}, {"stop": "7-1-0", "more": 1}):
         assert server.send(body, path) == 422
+
+
+def test_our_page_can_pause_all_the_agents(server):
+    for _ in range(2):
+        # The second click changes nothing.
+        assert server.send({"paused": True}, "/api/pause") == 200
+        found = json.loads(server.text)
+        assert found["pause"]["by"] == "ana [hidden]"
+        assert datetime.fromisoformat(found["pause"]["at"]).tzinfo
+        assert server.get("/api/pause") == found
+    for body in ({}, {"paused": "yes"}, {"paused": 1}, {"paused": True, "by": "somebody"}):
+        assert server.send(body, "/api/pause") == 422
+    assert server.send({"paused": False}, "/api/pause") == 200
+    assert json.loads(server.text) == server.get("/api/pause") == {"pause": None}
 
 
 def test_an_answer_to_an_older_plan_is_refused(server):

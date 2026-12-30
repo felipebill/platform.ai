@@ -349,6 +349,62 @@
         }
       }
     },
+    "/api/pause": {
+      "get": {
+        "summary": "Read Pause",
+        "description": "Whether all the agents are paused, since when and by whom.",
+        "operationId": "read_pause_api_pause_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PauseState"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Pause Or Unpause",
+        "description": "Two people can do the same at once. The first pause stays, and the answer is what is there now.",
+        "operationId": "pause_or_unpause_api_pause_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewPause"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PauseState"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/plans": {
       "get": {
         "summary": "Read All Plans",
@@ -1089,6 +1145,20 @@
         ],
         "title": "NewAnswer"
       },
+      "NewPause": {
+        "properties": {
+          "paused": {
+            "type": "boolean",
+            "title": "Paused"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "paused"
+        ],
+        "title": "NewPause"
+      },
       "Part": {
         "properties": {
           "title": {
@@ -1106,6 +1176,44 @@
           "text"
         ],
         "title": "Part"
+      },
+      "Pause": {
+        "properties": {
+          "by": {
+            "type": "string",
+            "title": "By"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "by",
+          "at"
+        ],
+        "title": "Pause"
+      },
+      "PauseState": {
+        "properties": {
+          "pause": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Pause"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "pause"
+        ],
+        "title": "PauseState"
       },
       "PlanToAnswer": {
         "properties": {

@@ -3,4 +3,5 @@
 !pyproject.toml
 !src
 !definitions
+!flow.yaml
 **/__pycache__

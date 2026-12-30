@@ -46,3 +46,7 @@ def is_temporary(status: int) -> bool:
 
 class NotWaitingError(AgentError):
     """The run does not ask about this plan, or does not ask any more."""
+
+
+class ChangedError(AgentError):
+    """What the person saw is not what is there now, so nothing was written."""

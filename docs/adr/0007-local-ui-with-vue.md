@@ -16,6 +16,7 @@ v0.7.0 follows the runs and approves plans. v0.8.0 adds the queue, the agents an
 - **The pages** are a [Vue 3](https://vuejs.org) application in the folder `ui/`, written in TypeScript with single-file components, and built with Vite.
 - **The API** is a small FastAPI application in the package `platform_agent`, because the code that reads the runs is there. The types of the pages are generated from its OpenAPI schema, so a change in the API that breaks a page fails in the CI.
 - **One address for both.** `platform-agent ui` serves the API and the built pages on `127.0.0.1:4100`. The browser never talks to Postgres, LiteLLM or GitHub.
+- **A change in an agent** ([#88](https://github.com/felipebill/platform.ai/issues/88)) goes from the API to a pull request, never to `main`. For this, the pages have the key of the GitHub App since v0.8.0. Each token that they ask for can only read the files, or write a branch and a pull request.
 
 ```mermaid
 flowchart LR
@@ -58,6 +59,7 @@ Any page open in the browser can send a request to `127.0.0.1`, so being local i
 | Its body is `application/json`, and the API never sends CORS headers | A form of another page |
 | Its page cannot be shown inside a frame | A click that the person did not see |
 | It has the code of the plan, and Postgres saves only one answer for each | Two clicks, or an answer to an older plan |
+| To change an agent, it has the version of the files that the person started from | Overwriting a newer change |
 | To continue a run, it has the code of the stop, which changes with each attempt | Two clicks, or a page that is open since an older error |
 
 This is the defense that [OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html) describes with Fetch Metadata, with the origin as the fallback. There is no login in this version: a program that already runs on this machine as the person can read `agents/.env` and use the terminal anyway.

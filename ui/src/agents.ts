@@ -3,9 +3,10 @@ import { count } from './runs'
 
 const FOLDER = 'https://github.com/felipebill/platform.ai/blob/main/agents/definitions'
 export const fileUrl = (name: string) => `${FOLDER}/${encodeURIComponent(name)}.yaml`
+export const editPath = (name: string) => `/agents/${encodeURIComponent(name)}/edit`
 export const resultsPath = (name: string) => `/agents/${encodeURIComponent(name)}/results`
 
-const LABELS: Record<string, string> = {
+export const LABELS: Record<string, string> = {
   max_attempts: 'Attempts',
   max_model_calls: 'Calls to the model',
   max_tool_calls: 'Calls to tools',

@@ -312,7 +312,8 @@ Only one of the two can use the port. For the second one, choose another port wi
 - **Read the whole conversation** of a run, or go to it from one of its steps: what each agent received and answered, with the time and the cost so far. A tool shows its input and output when you open it. The search looks at all of it, and stays in the address. The number of a message is a link to it. While the run works, new messages appear by themselves.
 - **Answer the plans in Approvals.** It has all the plans that wait, and the ones that you answered in the last 7 days. Only the first answer to a plan counts, also when you click twice or have two tabs open. See [approve a plan first](#approve-a-plan-first).
 - **Continue a run that stopped** with the button on its page, which also shows what is left of [its limits](#guardrails). A worker goes on from the step that failed, and the steps that ended do not run again. Two clicks continue it once. There is no button when the guardrails refused the run, when it has no budget left, or in a dry run. The page then says why, and shows the command to use after you solve it, if there is one.
-- **See the agents** with their description, model, version, prompt, tools and limits. A limit that a definition does not have is the maximum of the [guardrails](#guardrails). A file that is not valid appears with its error. The page only reads: a change goes through a pull request, and each agent has a link to its file on GitHub. With Docker, these are the files in the image, which the workers use too, so a change appears after `docker compose up -d --build`.
+- **See the agents** with their description, model, version, prompt, tools and limits. A limit that a definition does not have is the maximum of the [guardrails](#guardrails). A file that is not valid appears with its error. With Docker, these are the files in the image, which the workers use too, so a change appears after `docker compose up -d --build`.
+- **Create or edit an agent** with a form. It starts from the files that are on GitHub now, checks every field, and shows the change in each file. Then it opens a pull request, and nothing changes before you merge it. See [agent definitions](#agent-definitions).
 - **See the results of an agent**, from its card: the runs of each version, with the cost, the failures, the rounds of review, and how many pull requests were merged or closed. Two versions appear side by side, and each average says how many runs it has. The versions worked on different issues, so the numbers do not say which one is better. The `source` finds out how a pull request ended, so it says "not checked yet" until the source runs.
 - **Pause all the agents** with the button in every page. During the pause, a bar at the top says since when and by whom, and has the button to go on. See [what a pause does](#pause-all-the-agents).
 - **A filter stays in the address**, such as <http://127.0.0.1:4100/?state=failed>, so you can keep it as a bookmark.
@@ -335,7 +336,7 @@ curl http://127.0.0.1:4100/api/runs
 | `/api/pause` | Whether all the agents are paused, since when and by whom |
 | `/api/plans` | The plans that wait for your answer, and the ones answered in the last 7 days |
 
-- **It only changes three things**, and only for our own page: it saves the answer to a plan, puts a run that stopped in the queue again, and pauses all the agents. Another website, another port or a program without the headers of a browser gets a refusal. Everything else is read with read-only connections, so the database refuses any change.
+- **It only changes four things**, and only for our own page: it saves the answer to a plan, puts a run that stopped in the queue again, pauses all the agents, and opens a pull request that creates or changes an agent. Another website, another port or a program without the headers of a browser gets a refusal. Everything else is read with read-only connections, so the database refuses any change.
 - **It listens only on this computer**, and refuses the requests of other websites. There is no login, because a program that runs as you can read `agents/.env` anyway.
 - **A step appears again** each time that the run comes back to it. Another attempt after an error is the same one, with a higher number in `attempts`.
 - **`trying again`** is a run between two attempts. `reason` has the error of the last one, and `retry` the number and the time of the next one.
@@ -414,6 +415,12 @@ limits:
 ```
 
 All six fields are required. `name` is shown in the pull request, `description` explains what the agent does, and `model` is an alias in the gateway. `prompt` names a non-empty UTF-8 Markdown file next to the YAML file. `tools` can contain only the read tools shown above. After adding an agent, or changing its name, model or tools, [create or update its key](../gateway/README.md#create-the-virtual-keys-and-test-them). Unknown fields are refused.
+
+You can write these files by hand, or with the form in [the pages](#see-the-runs-in-the-browser). The form uses the same checks, and it also:
+
+- **Never writes to `main`**, or only on this machine. It opens a pull request with the App, so it needs `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY_PATH`.
+- **Does not overwrite a newer version.** If the files changed on GitHub after you opened the form, nothing is written.
+- **Refuses a prompt with one of your keys**, because the repository is public.
 
 The `limits` mapping can be empty (`limits: {}`). Each omitted limit keeps its default from [`guardrails.py`](src/platform_agent/guardrails.py). Values are non-negative integers except for `max_cost`, which can also be fractional. No value can exceed the corresponding guardrail default.
 

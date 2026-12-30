@@ -26,11 +26,13 @@ from .cancellations import Cancellations, open_cancellations
 from .continuing import Continued, continue_from_page
 from .conversation import Event, EventStore, Recorder, open_conversations
 from .definitions import load_named_agent
+from .editing import AgentChange, AgentForm, OpenedPullRequest, check_change, open_pull_request, read_form
 from .errors import AgentError, Cancelled, Paused, Refused, ServiceError
 from .events import RequestEvent
 from .github import SOURCE, Repository, task_key
 from .github_app import (
     COMMENT_PERMISSIONS,
+    EDIT_PERMISSIONS,
     EXPLAIN_PERMISSIONS,
     READ_FILES_PERMISSIONS,
     READ_ISSUES_PERMISSIONS,
@@ -973,7 +975,7 @@ def print_versions(env: dict[str, str | None], of: str | None) -> None:
 
 
 def serve_ui(env: dict[str, str | None], port: int, *, in_container: bool = False) -> None:
-    """The local pages and their API (ADR 0007). They read, answer a plan and continue a run."""
+    """The local pages and their API (ADR 0007). They change little, and an agent only by pull request."""
     database_url = _database_url(env)
     redis_url = env.get("PLATFORM_REDIS_URL")
     # Creates the tables that are missing, because the connections of the API cannot.
@@ -1046,8 +1048,36 @@ def serve_ui(env: dict[str, str | None], port: int, *, in_container: bool = Fals
         continue_stopped,
         DEFINITIONS_DIR,
         set_pause,
+        _Editor(env, secrets),
     )
     api.serve(app, port, "0.0.0.0" if in_container else api.HOST)  # noqa: S104 - only when it is asked
+
+
+class _Editor:
+    """Changes the agents of the platform on GitHub, with a token that can only do that."""
+
+    def __init__(self, env: dict[str, str | None], secrets: Collection[str]) -> None:
+        self.env = env
+        self.secrets = secrets
+        # Two tabs can send the same change at once.
+        self.lock = threading.Lock()
+
+    def read(self, name: str) -> AgentForm | None:
+        return read_form(self._repository(READ_FILES_PERMISSIONS), name)
+
+    def check(self, form: AgentForm) -> AgentChange:
+        return check_change(self._repository(READ_FILES_PERMISSIONS), form, self._clean)
+
+    def open(self, form: AgentForm) -> OpenedPullRequest:
+        with self.lock, log.context(step="ui"):
+            return open_pull_request(self._repository(EDIT_PERMISSIONS), form, self._clean)
+
+    def _clean(self, text: str) -> str:
+        return hide_secrets(text, self.secrets)
+
+    def _repository(self, permissions: dict[str, str]) -> Repository:
+        token = installation_token(self.env, DEFAULT_REPO, permissions=permissions)
+        return _repository(self.env, DEFAULT_REPO, token, None)
 
 
 def _port(value: str) -> int:

@@ -47,8 +47,7 @@ services:
     <<: *agent
     pull_policy: never
     command: ["ui", "--in-container"]
-    # It never writes to GitHub, so it does not get the key of the App.
-    secrets: []
+    # It has the key of the App only to open the pull request of a change in an agent.
     environment:
       <<: *environment
       # Who answers a plan in the pages. It is only recorded in Postgres.

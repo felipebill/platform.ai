@@ -84,6 +84,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Tasks Of Workers
+         * @description What the workers do, what waits for them and what failed. It reads Postgres, and never Kafka.
+         */
+        get: operations["read_tasks_of_workers_api_queue_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/agents": {
         parameters: {
             query?: never;
@@ -585,6 +605,60 @@ export interface components {
             /** Change */
             change: string;
         };
+        /** Queue */
+        Queue: {
+            /** Tasks */
+            tasks: components["schemas"]["QueuedTask"][];
+            /** Counts */
+            counts?: {
+                [key: string]: number;
+            };
+            /**
+             * Knows Workers
+             * @default true
+             */
+            knows_workers: boolean;
+        };
+        /**
+         * QueuedTask
+         * @description A task that a worker has, or will have, or that failed.
+         */
+        QueuedTask: {
+            /** Id */
+            id: string;
+            /** Repository */
+            repository: string;
+            /** Issue */
+            issue: number | null;
+            /** Title */
+            title: string;
+            /** Agent */
+            agent: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "running" | "trying again" | "stopped" | "waiting" | "waiting for a person" | "failed" | "cancelled" | "finished";
+            /** Run Id */
+            run_id: string | null;
+            /** Step */
+            step: string | null;
+            /** Attempts */
+            attempts: number;
+            /**
+             * Since
+             * Format: date-time
+             */
+            since: string;
+            /** Worker */
+            worker: string | null;
+            /** Reason */
+            reason: string;
+            /** Is Published */
+            is_published: boolean;
+            /** Stop */
+            stop: string | null;
+        };
         /**
          * Retry
          * @description The next attempt, which starts by itself.
@@ -1024,6 +1098,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StepDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_tasks_of_workers_api_queue_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Queue"];
                 };
             };
             /** @description Validation Error */

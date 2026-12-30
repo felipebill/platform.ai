@@ -186,6 +186,49 @@
         }
       }
     },
+    "/api/queue": {
+      "get": {
+        "summary": "Read Tasks Of Workers",
+        "description": "What the workers do, what waits for them and what failed. It reads Postgres, and never Kafka.",
+        "operationId": "read_tasks_of_workers_api_queue_get",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 500,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Queue"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/agents": {
       "get": {
         "summary": "Read Agents",
@@ -1582,6 +1625,171 @@
           "change"
         ],
         "title": "PlannedChange"
+      },
+      "Queue": {
+        "properties": {
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/QueuedTask"
+            },
+            "type": "array",
+            "title": "Tasks"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "enum": [
+                "running",
+                "trying again",
+                "stopped",
+                "waiting",
+                "waiting for a person",
+                "failed",
+                "cancelled",
+                "finished"
+              ]
+            },
+            "type": "object",
+            "title": "Counts"
+          },
+          "knows_workers": {
+            "type": "boolean",
+            "title": "Knows Workers",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "tasks"
+        ],
+        "title": "Queue"
+      },
+      "QueuedTask": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "repository": {
+            "type": "string",
+            "title": "Repository"
+          },
+          "issue": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "agent": {
+            "type": "string",
+            "title": "Agent"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "running",
+              "trying again",
+              "stopped",
+              "waiting",
+              "waiting for a person",
+              "failed",
+              "cancelled",
+              "finished"
+            ],
+            "title": "State"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step"
+          },
+          "attempts": {
+            "type": "integer",
+            "title": "Attempts"
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Since"
+          },
+          "worker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worker"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "is_published": {
+            "type": "boolean",
+            "title": "Is Published"
+          },
+          "stop": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "repository",
+          "issue",
+          "title",
+          "agent",
+          "state",
+          "run_id",
+          "step",
+          "attempts",
+          "since",
+          "worker",
+          "reason",
+          "is_published",
+          "stop"
+        ],
+        "title": "QueuedTask",
+        "description": "A task that a worker has, or will have, or that failed."
       },
       "Retry": {
         "properties": {

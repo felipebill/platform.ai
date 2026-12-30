@@ -728,11 +728,16 @@ def print_status(env: dict[str, str | None], *, show_all: bool, state: str | Non
     redis_url = env.get("PLATFORM_REDIS_URL")
     with (
         open_requests(database_url) as requests,
-        # Creates the table of the costs, when nothing ran yet.
+        # Create the tables of the costs and of the steps, when nothing ran yet.
         open_model_calls(database_url),
+        open_history(database_url),
         open_locks(redis_url) if redis_url else nullcontext() as locks,
     ):
-        tasks = read_tasks(requests.connection, locks.is_held if locks else None)
+
+        def find_held(keys: Collection[str]) -> Collection[str]:
+            return {key for key in keys if locks.is_held(key)}
+
+        tasks = read_tasks(requests.connection, find_held if locks else None)
     with open_pauses(database_url) as pauses:
         found = pauses.find()
     if found:

@@ -27,6 +27,8 @@ export type AgentChange = components['schemas']['AgentChange']
 export type AgentOptions = components['schemas']['AgentOptions']
 export type OpenedPullRequest = components['schemas']['OpenedPullRequest']
 export type PauseState = components['schemas']['PauseState']
+export type Queue = components['schemas']['Queue']
+export type QueuedTask = components['schemas']['QueuedTask']
 export type Graph = components['schemas']['Graph']
 
 /** While something works, and while nothing does. */

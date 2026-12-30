@@ -1,7 +1,7 @@
 """The tests need TEST_DATABASE_URL, an empty database, and TEST_REDIS_URL. The CI sets both."""
 
 import pytest
-from platform_agent import cli
+from platform_agent import cli, run_attempts
 from platform_agent.github import task_key
 from platform_agent.locks import Lock
 from platform_agent.spending import open_model_calls
@@ -111,6 +111,22 @@ def test_only_the_last_finished_tasks_are_shown(requests, status, options):  # n
 
 def test_nothing_ran_yet(requests, status):  # noqa: F811
     assert status() == "No tasks yet.\n"
+
+
+def test_a_running_task_shows_its_worker(requests, client, status, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(run_attempts, "worker_name", lambda: "worker-1")
+    found = add(requests, 1, "running")
+    add(requests, 2, "finished")
+    lock = Lock(client, found.task_key, 10)
+    assert lock.acquire()
+    assert [line.split()[-7] for line in status().splitlines()[1:3]] == ["worker-1", "-"]
+    lock.release()
+    # Another one continues it.
+    monkeypatch.setattr(run_attempts, "worker_name", lambda: "worker-2")
+    requests.start(found.request_id, found.task_key, "1-a")
+    assert "  worker-2  " in status("--state", "stopped")
+    requests.connection.execute("DELETE FROM run_attempts WHERE run_id = '1-a'")
+    assert "  unknown  " in status("--state", "stopped")
 
 
 def test_a_strange_task_does_not_hide_the_others(requests, status):  # noqa: F811

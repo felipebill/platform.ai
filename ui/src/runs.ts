@@ -41,7 +41,7 @@ export const goesOn = (run: Run) => ['running', 'trying again', 'waiting'].inclu
 export const pauseFor = (runs: readonly Run[]) => (runs.some(goesOn) ? BUSY_MS : CALM_MS)
 
 const site = 'https://github.com'
-export const issueUrl = (run: Run) => (run.issue ? `${site}/${run.repository}/issues/${run.issue}` : undefined)
+export const issueUrl = (run: Pick<Run, 'issue' | 'repository'>) => (run.issue ? `${site}/${run.repository}/issues/${run.issue}` : undefined)
 export const runPath = (run: Pick<Run, 'id'>) => `/runs/${encodeURIComponent(run.id)}`
 export const conversationPath = (id: string, message?: number | null) => ({
   path: `/runs/${encodeURIComponent(id)}/conversation`,
@@ -62,6 +62,17 @@ export function duration(run: Pick<Run, 'seconds' | 'calls'>): string {
   if (seconds < 1) return 'Under 1 s'
   if (seconds < 60) return `${seconds} s`
   return `${Math.floor(seconds / 60)} min ${String(seconds % 60).padStart(2, '0')} s`
+}
+
+/** How long ago, for what goes on now. */
+export function ago(text: string, now: Date): string {
+  const minutes = Math.floor(Math.max(0, now.getTime() - Date.parse(text)) / 60_000)
+  if (minutes < 1) return 'less than a minute'
+  if (minutes < 60) return `${minutes} min`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours} h ${String(minutes % 60).padStart(2, '0')} min`
+  const days = Math.floor(hours / 24)
+  return `${days} ${days === 1 ? 'day' : 'days'}`
 }
 
 /** What the worker does after an attempt that failed. */

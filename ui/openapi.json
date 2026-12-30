@@ -250,6 +250,105 @@
         }
       }
     },
+    "/api/writes": {
+      "get": {
+        "summary": "Read Writes",
+        "description": "All that was written to GitHub. An empty `agent` is the source, which has none.",
+        "operationId": "read_writes_api_writes_get",
+        "parameters": [
+          {
+            "name": "run",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[\\w-]{1,64}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Run"
+            }
+          },
+          {
+            "name": "agent",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64,
+                  "pattern": "^[\\w-]*$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "started",
+                    "failed",
+                    "done"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 100,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/plans": {
       "get": {
         "summary": "Read All Plans",
@@ -1455,6 +1554,85 @@
         ],
         "title": "RunToContinue"
       },
+      "ShownWrite": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "title": "Run Id"
+          },
+          "step": {
+            "type": "string",
+            "title": "Step"
+          },
+          "agent": {
+            "type": "string",
+            "title": "Agent"
+          },
+          "repository": {
+            "type": "string",
+            "title": "Repository"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "target": {
+            "type": "string",
+            "title": "Target"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "started",
+              "failed",
+              "done"
+            ],
+            "title": "State"
+          },
+          "attempts": {
+            "type": "integer",
+            "title": "Attempts"
+          },
+          "result": {
+            "type": "string",
+            "title": "Result"
+          },
+          "error": {
+            "type": "string",
+            "title": "Error"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "has_page": {
+            "type": "boolean",
+            "title": "Has Page"
+          }
+        },
+        "type": "object",
+        "required": [
+          "run_id",
+          "step",
+          "agent",
+          "repository",
+          "kind",
+          "target",
+          "state",
+          "attempts",
+          "result",
+          "error",
+          "created_at",
+          "id",
+          "has_page"
+        ],
+        "title": "ShownWrite"
+      },
       "Step": {
         "properties": {
           "step": {
@@ -1791,6 +1969,45 @@
           "runs"
         ],
         "title": "VersionResults"
+      },
+      "WriteList": {
+        "properties": {
+          "writes": {
+            "items": {
+              "$ref": "#/components/schemas/ShownWrite"
+            },
+            "type": "array",
+            "title": "Writes"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "enum": [
+                "started",
+                "failed",
+                "done"
+              ]
+            },
+            "type": "object",
+            "title": "Counts"
+          },
+          "agents": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Agents"
+          }
+        },
+        "type": "object",
+        "required": [
+          "writes",
+          "counts",
+          "agents"
+        ],
+        "title": "WriteList"
       }
     }
   }

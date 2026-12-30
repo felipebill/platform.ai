@@ -20,6 +20,7 @@ from .log import current
 
 Kind = Literal["branch", "commit", "pull request", "text of the pull request", "label", "comment", "issue"]
 # `unknown` is one that GitHub did not give.
+WriteState = Literal["started", "failed", "done"]
 PullRequestState = Literal["open", "merged", "closed", "unknown"]
 
 _TABLE = """
@@ -112,6 +113,55 @@ class Saved:
     result: str
     error: str
     created_at: datetime
+
+
+@dataclass(frozen=True)
+class ShownWrite(Saved):
+    id: int
+    state: WriteState
+    # The older runs have no page.
+    has_page: bool
+
+
+@dataclass(frozen=True)
+class WriteList:
+    # What failed, or has no answer, comes first. Then the newest.
+    writes: list[ShownWrite]
+    # Of all the writes of this run and agent, also the ones that are not in the list.
+    counts: dict[WriteState, int]
+    # All the names, for the filter. An empty one is the source, which has no agent.
+    agents: list[str]
+
+
+_FILTER = (
+    "(%(run_id)s::text IS NULL OR run_id = %(run_id)s) AND (%(agent)s::text IS NULL OR agent = %(agent)s)"
+)
+
+
+def list_writes(
+    connection: psycopg.Connection,
+    *,
+    run_id: str | None = None,
+    agent: str | None = None,
+    state: WriteState | None = None,
+    limit: int = 100,
+) -> WriteList:
+    """The same records of `platform-agent writes`, for the pages."""
+    values = {"run_id": run_id, "agent": agent, "state": state, "limit": limit}
+    columns = ", ".join(f"w.{field.name}" for field in fields(ShownWrite) if field.name != "has_page")
+    query = f"""
+        SELECT {columns}, EXISTS (SELECT FROM runs WHERE run_id = w.run_id)
+            OR EXISTS (SELECT FROM requests WHERE run_id = w.run_id) AS has_page
+        FROM github_writes w WHERE {_FILTER} AND (%(state)s::text IS NULL OR state = %(state)s)
+        ORDER BY state = 'done', id DESC LIMIT %(limit)s
+    """  # noqa: S608 - only our own texts
+    counts = f"SELECT state, count(*) FROM github_writes WHERE {_FILTER} GROUP BY state"  # noqa: S608
+    with _explained():
+        with connection.cursor(row_factory=class_row(ShownWrite)) as cursor:
+            writes = cursor.execute(query, values).fetchall()
+        found = dict(connection.execute(counts, values).fetchall())
+        agents = connection.execute("SELECT DISTINCT agent FROM github_writes ORDER BY agent").fetchall()
+    return WriteList(writes, found, [name for (name,) in agents])
 
 
 class WriteStore(Protocol):

@@ -42,11 +42,12 @@ export const pauseFor = (runs: readonly Run[]) => (runs.some(goesOn) ? BUSY_MS :
 
 const site = 'https://github.com'
 export const issueUrl = (run: Run) => (run.issue ? `${site}/${run.repository}/issues/${run.issue}` : undefined)
-export const runPath = (run: Run) => `/runs/${encodeURIComponent(run.id)}`
+export const runPath = (run: Pick<Run, 'id'>) => `/runs/${encodeURIComponent(run.id)}`
 export const conversationPath = (id: string, message?: number | null) => ({
   path: `/runs/${encodeURIComponent(id)}/conversation`,
   hash: message ? `#message-${message}` : '',
 })
+export const writesPath = (id: string) => ({ path: '/writes', query: { run: id } })
 export const planPath = (run: Run) => ({ path: '/approvals', hash: `#run-${run.id}` })
 export const pullRequestUrl = (run: Run) => `${site}/${run.repository}/pull/${run.pull_request}`
 

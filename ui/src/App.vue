@@ -21,6 +21,7 @@ useRouter().afterEach(async (to, from) => {
     <RouterLink to="/" :class="{ inside: $route.path.startsWith('/runs/') }">Runs</RouterLink>
     <RouterLink to="/approvals">Approvals</RouterLink>
     <RouterLink to="/agents" :class="{ inside: $route.path.startsWith('/agents/') }">Agents</RouterLink>
+    <RouterLink to="/writes">Writes</RouterLink>
     <a :href="LITELLM" target="_blank" rel="noopener">Keys and budgets<span class="sr"> in LiteLLM, in a new tab</span></a>
   </nav>
   <main id="main" ref="main" tabindex="-1">

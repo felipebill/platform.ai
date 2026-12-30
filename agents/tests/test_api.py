@@ -777,6 +777,63 @@ def test_an_agent_without_runs_or_without_a_file(server):
     assert server.ask("/api/agents/not%20a%20name/results") == 422
 
 
+def test_the_writes_are_the_ones_of_the_command(server, monkeypatch, capsys):
+    server.add(1, ("publish", "done"), finished=True)
+    server.add_request(2, "failed")
+    for run_id, agent, state, text in (
+        ("1-a", "coder", "failed", f"403 with {KEY}"),
+        ("1-a", "coder", "done", "https://github.com/me/app/pull/50"),
+        ("2-a", "writer", "started", ""),
+        ("", "", "done", "https://github.com/me/app/issues/9"),
+        # From before the runs were recorded.
+        ("3-a", "coder", "done", ""),
+    ):
+        number = server.writes.start({
+            "run_id": run_id, "step": "publish", "agent": agent, "repository": "me/app", "kind": "comment",
+            "target": f"{state} {run_id}", "key": "", "pull_request": None,
+        })  # fmt: skip
+        if state != "started":
+            is_done = state == "done"
+            server.writes.end(number, state, text if is_done else "", "" if is_done else text, None)
+
+    found = server.get("/api/writes")
+    # What needs a look comes first.
+    rows = [(one["run_id"], one["state"], one["has_page"]) for one in found["writes"]]
+    assert rows == [
+        ("2-a", "started", True),
+        ("1-a", "failed", True),
+        ("3-a", "done", False),
+        ("", "done", False),
+        ("1-a", "done", True),
+    ]
+    assert found["writes"][1]["error"] == "403 with [hidden]"
+    assert found["counts"] == {"started": 1, "failed": 1, "done": 3}
+    assert found["agents"] == ["", "coder", "writer"]
+
+    monkeypatch.setenv("PLATFORM_DATABASE_URL", DATABASE_URL)
+    monkeypatch.setattr("sys.argv", ["platform-agent", "writes"])
+    capsys.readouterr()
+    cli.main()
+    printed = capsys.readouterr().out
+    assert printed.count("  comment ") == len(found["writes"])
+    assert all(f"comment {one['target']} (" in printed for one in found["writes"])
+
+    # The counts are for the other results of the same filter.
+    found = server.get("/api/writes?run=1-a&state=failed")
+    assert (len(found["writes"]), found["counts"]) == (1, {"failed": 1, "done": 1})
+    assert [one["target"] for one in server.get("/api/writes?agent=")["writes"]] == ["done "]
+    assert len(server.get("/api/writes?agent=coder&limit=2")["writes"]) == 2
+
+
+@pytest.mark.parametrize("query", ["state=other", "limit=501", "run=a%20b", "agent=a%27b"])
+def test_a_wrong_filter_of_the_writes_is_refused(server, query):
+    assert server.ask(f"/api/writes?{query}") == 422
+
+
+def test_nobody_changes_a_write_from_the_page(server):
+    assert server.send({}, "/api/writes") == 405
+
+
 def test_nobody_changes_an_agent_from_the_page(server):
     assert server.send({"model": "other"}, "/api/agents") == 405
 

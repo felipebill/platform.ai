@@ -227,7 +227,6 @@ label { font-weight: 600; }
 textarea { font: 16px/1.45 var(--font); width: 100%; min-height: 88px; padding: 9px 12px; border: 1.5px solid var(--muted); border-radius: 6px; background: var(--panel); color: var(--ink); resize: vertical; }
 textarea[aria-invalid='true'] { border-color: var(--red); }
 
-.read { justify-self: start; }
 .find { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
 .find label { flex-basis: 100%; }
 .find input { flex: 1 1 200px; max-width: 520px; font: 16px var(--font); min-height: 44px; padding: 8px 12px; border: 1.5px solid var(--muted); border-radius: 6px; background: var(--panel); color: var(--ink); }
@@ -284,3 +283,16 @@ select { font: 16px var(--font); width: 100%; min-height: 44px; padding: 8px 12p
 .results :is(th, td):last-child { width: 28%; padding-right: 0; }
 .results :is(td, th) :is(small, span:not(.sr), a) { display: block; width: fit-content; }
 .results td i { display: block; height: 6px; margin-top: 5px; min-width: 2px; border-radius: 0 3px 3px 0; background: var(--model-line); }
+
+.filters { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.filters .chips { flex: 1 1 320px; }
+.filters select { width: auto; max-width: 100%; }
+.writes li { grid-template-columns: 1fr; gap: 2px 14px; align-items: start; }
+.writes .what > p { font-size: 16px; }
+.writes .what > .reason { font-size: 15px; }
+.writes .kind::first-letter { text-transform: uppercase; }
+.writes .kind { display: inline-block; font-weight: 600; }
+.writes .result { font-size: 14px; color: var(--green); }
+.writes [data-state='failed'] .result { color: var(--red); }
+.writes [data-state='started'] .result { color: var(--person-line); }
+@media (min-width: 700px) { .writes li { grid-template-columns: 80px minmax(0, 1fr); } .writes .result { padding-top: 2px; } }

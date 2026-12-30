@@ -3,6 +3,8 @@
 The tests with Postgres need TEST_DATABASE_URL, an empty database. The CI sets it.
 """
 
+from uuid import uuid4
+
 import pytest
 from platform_agent import cli, graph
 from platform_agent.errors import Cancelled, ServiceError
@@ -144,3 +146,13 @@ def test_an_error_has_no_key(history):
     run = RunHistory(history, "12-a", lambda text: text.replace("sk-secret", "[hidden]"))
     attempt(run, "code", ServiceError("the key sk-secret is wrong"))
     assert rows(history)[0][3] == "the key [hidden] is wrong"
+
+
+@needs_postgres
+def test_a_configuration_is_recorded_once(history):
+    run_id = f"1-{uuid4().hex[:8]}"
+    for hash_ in ("aaa", "aaa", "bbb"):
+        history.save_configuration(run_id, f"{run_id}{hash_}", {"flow": hash_})
+    assert history.configurations_of(run_id) == [f"{run_id}aaa", f"{run_id}bbb"]
+    assert history.configuration(f"{run_id}bbb") == {"flow": "bbb"}
+    assert history.configuration("missing") is None

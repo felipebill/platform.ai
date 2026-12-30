@@ -7,9 +7,10 @@ when it starts, so a person sees where a run is, how long it takes and why it st
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from time import monotonic
-from typing import Literal
+from typing import Any, Literal
 
 import psycopg
+from psycopg.types.json import Jsonb
 
 from .errors import Cancelled, NoBudgetError, Paused, Refused, ServiceError
 
@@ -28,6 +29,14 @@ CREATE TABLE IF NOT EXISTS runs (
     title text NOT NULL DEFAULT '',  -- of the issue, and empty until the step that reads it
     started_at timestamptz NOT NULL DEFAULT now(),
     finished_at timestamptz  -- when nothing was left to do, and not when it failed
+);
+-- More than one when the run continued after a change in the agents or in the platform.
+CREATE TABLE IF NOT EXISTS run_configurations (
+    run_id text NOT NULL,
+    hash text NOT NULL,
+    content jsonb NOT NULL,
+    first_used_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (run_id, hash)
 );
 CREATE TABLE IF NOT EXISTS step_visits (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -81,6 +90,25 @@ class History:
         """Again when it continues, and then nothing changes."""
         with _explained():
             self.connection.execute(_START_RUN, (run_id, repo.lower(), issue, agent, dry_run))
+
+    def save_configuration(self, run_id: str, hash_: str, content: dict[str, Any]) -> None:
+        query = """
+            INSERT INTO run_configurations (run_id, hash, content) VALUES (%s, %s, %s) ON CONFLICT DO NOTHING
+        """
+        with _explained():
+            self.connection.execute(query, (run_id, hash_, Jsonb(content)))
+
+    def configurations_of(self, run_id: str) -> list[str]:
+        """Their hashes, in the order in which the run used them."""
+        query = "SELECT hash FROM run_configurations WHERE run_id = %s ORDER BY first_used_at"
+        with _explained():
+            return [found for (found,) in self.connection.execute(query, (run_id,))]
+
+    def configuration(self, hash_: str) -> dict[str, Any] | None:
+        query = "SELECT content FROM run_configurations WHERE hash = %s LIMIT 1"
+        with _explained():
+            found = self.connection.execute(query, (hash_,)).fetchone()
+        return found[0] if found else None
 
     def save_title(self, run_id: str, title: str) -> None:
         with _explained():

@@ -60,7 +60,7 @@ See the [current agent graph](../README.md#current-agent-graph), or run `platfor
 | Step | What it does |
 |---|---|
 | `read` | Reads the issue and its open pull request, and refuses what the owner did not approve |
-| `plan` | Only with `--plan`: another agent proposes what to change |
+| `plan` | Only with `--plan`, or with `plan_first` in the [options](#options-of-the-flow): another agent proposes what to change |
 | `ask` | Comments the plan on the issue |
 | `approve` | Waits for the answer of the owner |
 | `code` | The agent writes the change |
@@ -105,7 +105,7 @@ The App needs the permission **Issues: Read and write**. Without it, the run sto
 The [`reviewer`](#reviewer) reads the change before the pull request is opened. It sees the repository with the change in it.
 
 - **If it finds problems**, the agent that wrote the change receives them and corrects it, or explains why not. The guardrails check the whole change again.
-- **It always ends.** There are at most 3 reviews. A correction starts only if the run has enough money left to finish it, and a change that stayed the same is not reviewed again.
+- **It always ends.** There are at most 3 reviews, or fewer with `max_reviews` in the [options](#options-of-the-flow). A correction starts only if the run has enough money left to finish it, and a change that stayed the same is not reviewed again.
 - **A change that is ready is not lost.** If a correction or a review does not finish, the last change that passed the guardrails is published. A failure of the model or of GitHub stops the run instead, so that you can continue it.
 - **The pull request shows** the problems of each round, the answers, what is still open and the cost of each agent.
 
@@ -192,7 +192,7 @@ This starts one source and two workers, with the settings of `agents/.env`. From
 | `PLATFORM_PARALLEL_RUNS` | 2 | How many runs each worker has at the same time, up to 4 |
 
 - **The cost adds up.** Each run has its own [limit](#guardrails), and four can run at once. The budget of the virtual key of each agent limits all its runs together.
-- **There is no plan to approve.** The label is the approval, and you review the pull request. For a plan first, use `run --plan`, which needs the label too. Run `docker compose stop source` before you add it, or the source starts another run without a plan. The workers can stay on. Start the source again when the issue is closed.
+- **There is no plan to approve.** The label is the approval, and you review the pull request. To have a plan in every task, set `plan_first` in the [options of the flow](#options-of-the-flow). For a plan in only one, use `run --plan`, which needs the label too. Run `docker compose stop source` before you add it, or the source starts another run without a plan. The workers can stay on. Start the source again when the issue is closed.
 - **A run that fails is tried again**, up to 3 times, from the step where it stopped. All the attempts share the limit of the run. After the last one, the task [waits for you](#look-at-the-failed-tasks). A refusal, or a run that reached its [limit](#guardrails), is not tried again.
 - **A worker that disappears is replaced.** Another one continues its runs after about a minute.
 - **When you stop a worker**, it ends the current step, for up to 2 minutes, and saves it. The next start continues from there, and this does not count as an attempt.
@@ -452,6 +452,26 @@ platform-agent run --issue N --agent docs-writer
 
 Every run uses it, whichever agent writes the change. See [the review by another agent](#the-review-by-another-agent).
 
+### Options of the flow
+
+[`flow.yaml`](flow.yaml) chooses who does each step and how. Without the file, or without an option in it, the default is used:
+
+| Option | Default | What it does |
+|---|---|---|
+| `coder` | `coder` | The agent that writes the change |
+| `reviewer` | `reviewer` | The agent that reviews it |
+| `planner` | `planner` | The agent that proposes the plan |
+| `plan_first` | `false` | Every run waits for [the approval of a plan](#approve-a-plan-first), also in the workers |
+| `max_reviews` | `3` | How many times a change can be reviewed, from 1 to 3 |
+| `harness.call_retries` | `3` | How many times a call that failed is tried again, to the model or to a tool, from 0 to 3 |
+| `harness.rejection` | `Rejected: {problem}. …` | What the agent receives when its answer does not pass the checks. It must have `{problem}` once |
+
+- **For only one run**, use `--agent NAME`, `--plan` or `--no-plan`.
+- **No option turns off a check**, the review or the publishing step, or goes over a maximum of [`guardrails.py`](src/platform_agent/guardrails.py). An unknown option, or an agent that does not exist, stops the run before it pays for anything.
+- **The attempts to give a valid answer** are not here, because each agent has its own: `max_attempts` in its [limits](#agent-definitions).
+- **A run keeps the options that it started with**, also if you change the file and then use `continue`.
+- **The workers use the file of their image**, so a change needs `docker compose up -d --build`.
+
 ### Versions
 
 A definition changes by pull request, so git has its history. Each version also has an identifier, calculated from all its fields and the text of its prompt, and each call to the model records it:
@@ -466,6 +486,7 @@ platform-agent versions 4be1c07d92aa    # all that a version says
 - **The content of each version is kept** in the table `agent_versions`, also after the files change. The workers use the files of their image, so a change in a definition needs a new build.
 - **A run can have two versions of an agent**, when it continues after a change. Both are recorded, with their calls and cost.
 - **`unknown`** is a call from before the versions were recorded.
+- **The whole configuration of a run** has an identifier too, in the last line of `platform-agent versions RUN`. It covers the [options of the flow](#options-of-the-flow), the version of each agent, the maximums and the version of the platform. Two runs with the same one used the same configuration. `platform-agent versions` with that identifier shows it. It does not say which model is behind an alias such as `default`: the lines above it do. A run that continued after a change has more than one.
 
 ## Guardrails
 

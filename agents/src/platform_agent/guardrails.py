@@ -23,6 +23,8 @@ MAX_RUN_SECONDS = 30 * 60
 MAX_TASK_ATTEMPTS = 3
 # How many times a run can review its change. After the last one, it is published as it is.
 MAX_REVIEWS = 3
+# How many times a call that failed is tried again, to the model or to a tool.
+MAX_CALL_RETRIES = 3
 
 # Limits each time an agent works.
 MAX_MODEL_CALLS = 20

@@ -11,6 +11,7 @@ import threading
 import time
 from collections.abc import Callable, Collection, Iterable, Iterator
 from contextlib import contextmanager, nullcontext, suppress
+from dataclasses import replace
 from importlib.metadata import version
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -29,6 +30,7 @@ from .definitions import load_named_agent
 from .editing import AgentChange, AgentForm, OpenedPullRequest, check_change, open_pull_request, read_form
 from .errors import AgentError, Cancelled, Paused, Refused, ServiceError
 from .events import RequestEvent
+from .flow import Flow, configuration, flow_of, hash_of, load_flow
 from .github import SOURCE, Repository, task_key
 from .github_app import (
     COMMENT_PERMISSIONS,
@@ -77,8 +79,7 @@ from .writes import WriteRecorder, describe_writes, open_writes
 
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 DEFINITIONS_DIR = Path(__file__).resolve().parents[2] / "definitions"
-REVIEWER = "reviewer"
-PLANNER = "planner"
+FLOW_FILE = Path(__file__).resolve().parents[2] / "flow.yaml"
 DEFAULT_REPO = "felipebill/platform.ai"
 DEFAULT_BASE_URL = "http://127.0.0.1:4000"
 DEFAULT_CONVERSATION_DAYS = "90"
@@ -93,14 +94,18 @@ def main() -> None:
     run_parser = commands.add_parser("run", help="work on an issue and open a pull request")
     run_parser.add_argument("--issue", type=int, required=True, help="number of the issue")
     run_parser.add_argument("--repo", default=DEFAULT_REPO, help="default: %(default)s")
-    run_parser.add_argument("--agent", default="coder", help="agent definition (default: %(default)s)")
-    run_parser.add_argument("--plan", action="store_true", help="wait for the approval of a plan first")
+    run_parser.add_argument("--agent", help="agent definition (default: the one in flow.yaml)")
+    run_parser.add_argument(
+        "--plan",
+        action=argparse.BooleanOptionalAction,
+        help="wait for the approval of a plan first, or not (default: as in flow.yaml)",
+    )
     run_parser.add_argument("--dry-run", action="store_true", help="write nothing to GitHub")
     continue_parser = commands.add_parser("continue", help="continue a run that stopped or waits for you")
     continue_parser.add_argument("run", help="id of the run, printed when it started")
     source_parser = commands.add_parser("source", help="put the approved issues in the queue of the workers")
     source_parser.add_argument("--repo", default=DEFAULT_REPO, help="default: %(default)s")
-    source_parser.add_argument("--agent", default="coder", help="agent definition (default: %(default)s)")
+    source_parser.add_argument("--agent", help="agent definition (default: the one in flow.yaml)")
     source_parser.add_argument(
         "--every", type=_seconds, default=60, metavar="SECONDS", help="time between two reads (default: 60)"
     )
@@ -251,9 +256,13 @@ def run(
     number: int,
     *,
     dry_run: bool,
-    plan_first: bool = False,
-    agent_name: str = "coder",
+    plan_first: bool | None = None,
+    agent_name: str | None = None,
 ) -> None:
+    """Without `plan_first` or `agent_name`, they come from the file with the options of the flow."""
+    # First, because a wrong name or option must not need a database.
+    flow = _flow(agent_name, plan_first)
+    agent_name = flow.coder
     run_id = new_run_id(number)
     state: RunState = {
         "version": STATE_VERSION,
@@ -262,10 +271,9 @@ def run(
         "agent": agent_name,
         "number": number,
         "dry_run": dry_run,
-        "plan_first": plan_first,
+        "plan_first": flow.plan_first,
+        "flow": flow.saved(),
     }
-    # First, because a wrong name must not need a database.
-    load_named_agent(DEFINITIONS_DIR, agent_name)
     _wait_for_the_agents(env, None)
     try:
         _start_run(env, state)
@@ -393,14 +401,14 @@ def _lock(env: dict[str, str | None], state: RunState) -> Iterator[Callable[[], 
 def watch_issues(
     env: dict[str, str | None],
     repo: str,
-    agent_name: str,
+    agent_name: str | None,
     *,
     every: int = 60,
     once: bool = False,
     dry_run: bool = False,
     publish_again: bool = False,
 ) -> None:
-    load_named_agent(DEFINITIONS_DIR, agent_name)
+    agent_name = _flow(agent_name).coder
     if dry_run:
         source = _github_source(env, repo, agent_name)
         for event in source.read_requests():
@@ -618,6 +626,7 @@ def _run_request(
     ):
         repo, number = _issue(event)
         saved = find_saved_state(checkpoints, run_id)
+        flow = flow_of(saved.get("flow")) if saved else _flow(event.agent)
         state: RunState = saved or {
             "version": STATE_VERSION,
             "run_id": run_id,
@@ -625,8 +634,9 @@ def _run_request(
             "agent": event.agent,
             "number": number,
             "dry_run": False,
-            # The label is the approval, and a person still reviews the pull request.
-            "plan_first": False,
+            # Without a plan, the label is the approval. A person always reviews the pull request.
+            "plan_first": flow.plan_first,
+            "flow": flow.saved(),
         }
         if state.get("version") != STATE_VERSION:
             raise Refused(f"run {run_id} is from another version, which cannot be continued")
@@ -643,6 +653,7 @@ def _run_request(
             # The worker stopped after the last step, and before it could record the end.
             return "finished"
         try:
+            _record_configuration(steps, run_id, plan_first=state["plan_first"])
             run_graph(steps, checkpoints, run_id, None if saved else state)
         except Paused:
             raise
@@ -949,7 +960,7 @@ def print_versions(env: dict[str, str | None], of: str | None) -> None:
             agent = load_named_agent(DEFINITIONS_DIR, path.stem)
             print(_printable(f"{agent.version}  {path.stem}: {agent.description}"))
         return
-    with open_model_calls(_database_url(env)) as calls:
+    with open_model_calls(_database_url(env)) as calls, open_history(_database_url(env)) as history:
         if "-" in of:
             # Only the id of a run has it.
             uses = calls.uses(of)
@@ -961,8 +972,15 @@ def print_versions(env: dict[str, str | None], of: str | None) -> None:
                     f"{use.version or 'unknown':<12}  {_printable(use.agent)}, {platform}, "
                     f"{_printable(use.model)}: {use.calls} calls, US$ {use.cost:.4f}"
                 )
+            for hash_ in history.configurations_of(of):
+                print(f"{hash_}  the whole configuration")
             return
         found = calls.version(of)
+        whole = None if found else history.configuration(of)
+    if whole is not None:
+        print(f"Configuration {of}\n")
+        print(json.dumps(whole, indent=2))
+        return
     if found is None:
         raise AgentError(f"no run used the version {of}")
     content = {**found.content}
@@ -1137,6 +1155,8 @@ def _run_and_explain(
     state: RunState | None = None,
 ) -> None:
     try:
+        started = state or saved_state(checkpoints, run_id)
+        _record_configuration(steps, run_id, plan_first=started["plan_first"])
         run_graph(steps, checkpoints, run_id, state)
         # It can arrive after the last check of the run. A pause can too, and then nothing is left to stop.
         with suppress(Paused):
@@ -1166,6 +1186,15 @@ def _run_and_explain(
         _record_error(steps, checkpoints, run_id, error)
         _try_to_comment_failure(env, steps, checkpoints, run_id, error)
         raise
+
+
+def _record_configuration(steps: Steps, run_id: str, *, plan_first: bool) -> None:
+    """Now and not at the end, so that a run that failed has it too."""
+    used = {"coder": steps.agent, "reviewer": steps.reviewer}
+    if plan_first:
+        used["planner"] = steps.planner
+    content = configuration(steps.flow, used)
+    steps.history.history.save_configuration(run_id, hash_of(content), content)
 
 
 def _record_error(steps: Steps, checkpoints: BaseCheckpointSaver, run_id: str, error: AgentError) -> None:
@@ -1213,6 +1242,20 @@ def _comment_failure(
     say(f"The reason was commented on issue #{state['number']}.")
 
 
+def _flow(agent_name: str | None, plan_first: bool | None = None) -> Flow:
+    """The options for a new run. A person can choose the agent and the plan for only one run."""
+    flow = load_flow(FLOW_FILE)
+    flow = replace(
+        flow,
+        coder=agent_name or flow.coder,
+        plan_first=flow.plan_first if plan_first is None else plan_first,
+    )
+    # A name that is wrong must stop here, and not in the middle of a run.
+    for name in (flow.coder, flow.reviewer, flow.planner):
+        load_named_agent(DEFINITIONS_DIR, name)
+    return flow
+
+
 def _steps(
     env: dict[str, str | None],
     state: RunState,
@@ -1224,9 +1267,11 @@ def _steps(
     before_step: Callable[[], None] | None = None,
 ) -> Steps:
     """What a run needs and is never saved, so it is created again to continue."""
+    # The ones of when it started, because the file can be another one now.
+    flow = flow_of(state.get("flow"))
     agent = load_named_agent(DEFINITIONS_DIR, state["agent"])
-    reviewer = load_named_agent(DEFINITIONS_DIR, REVIEWER)
-    planner = load_named_agent(DEFINITIONS_DIR, PLANNER)
+    reviewer = load_named_agent(DEFINITIONS_DIR, flow.reviewer)
+    planner = load_named_agent(DEFINITIONS_DIR, flow.planner)
     # All of them now, so that a key that is missing stops the run before it pays for anything.
     used = (agent, reviewer, planner) if state["plan_first"] else (agent, reviewer)
     gateway = Gateway(_base_url(env), {one.name: find_key(env, one.name) for one in used})
@@ -1237,7 +1282,7 @@ def _steps(
     if state["plan_first"] and not state["dry_run"]:
         # Now, because an App without this permission must stop the run before it pays for the plan.
         token = recorder.hide(installation_token(env, repo, permissions=COMMENT_PERMISSIONS))
-        comments = _repository(env, repo, token, before_write, run_id=state["run_id"], agent=PLANNER)
+        comments = _repository(env, repo, token, before_write, run_id=state["run_id"], agent=planner.name)
 
     def open_reader(name: str) -> Repository:
         token = recorder.hide(installation_token(env, repo, permissions=READ_FILES_PERMISSIONS))
@@ -1264,6 +1309,7 @@ def _steps(
         app_login=lambda: app_login(env, repo),
         open_reader=open_reader,
         find_answer=answers.find,
+        flow=flow,
     )
 
 

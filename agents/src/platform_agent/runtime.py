@@ -24,6 +24,7 @@ from .conversation import AgentRecorder
 from .errors import AgentError, NoBudgetError, ServiceError, TemporaryError, is_temporary
 from .guardrails import (
     MAX_ATTEMPTS,
+    MAX_CALL_RETRIES,
     MAX_COST,
     MAX_MODEL_CALLS,
     MAX_OUTPUT_TOKENS,
@@ -41,7 +42,7 @@ _NO_BUDGET = (
     "exceeded your current quota",
 )
 # Trying one call again is cheaper than starting the agent again.
-CALL_RETRIES = 3
+CALL_RETRIES = MAX_CALL_RETRIES
 
 
 @dataclass(frozen=True)
@@ -70,6 +71,18 @@ class Agent:
         """The same content always has the same one, wherever it was read."""
         text = json.dumps(self.content, sort_keys=True)
         return sha256(text.encode()).hexdigest()[:12]
+
+
+@dataclass(frozen=True)
+class Harness:
+    """What a person can change in the loop. The values come from `flow.py`, which checks them."""
+
+    call_retries: int = MAX_CALL_RETRIES
+    rejection: str = "Rejected: {problem}. Answer again, in full, without this problem."
+
+    def reject(self, problem: str) -> str:
+        # Not `format`, because the text of a person can have other braces.
+        return self.rejection.replace("{problem}", problem)
 
 
 @dataclass(frozen=True)
@@ -114,10 +127,11 @@ def run_agent(
     gateway: Gateway,
     budget: RunBudget,
     record: AgentRecorder,
+    harness: Harness = Harness(),  # noqa: B008 - it never changes
 ) -> tuple[AnswerType, Usage]:
     """Return an answer that passes `check`, giving the model a few attempts to fix it."""
     try:
-        return _run(agent, task, tools, answer, check, gateway, budget, record)
+        return _run(agent, task, tools, answer, check, gateway, budget, record, harness)
     except AgentError as error:
         record.error(error)
         raise
@@ -132,8 +146,10 @@ def _run(
     gateway: Gateway,
     budget: RunBudget,
     record: AgentRecorder,
+    harness: Harness,
 ) -> tuple[AnswerType, Usage]:
     check_tools(agent.tools)
+    retries = min(harness.call_retries, CALL_RETRIES)
     max_attempts = int(agent.limits.get("max_attempts", MAX_ATTEMPTS))
     max_output_tokens = int(agent.limits.get("max_output_tokens", MAX_OUTPUT_TOKENS))
     if not max_attempts:
@@ -160,8 +176,8 @@ def _run(
         response_format=ProviderStrategy(answer, strict=True),
         middleware=[
             _Limits(usage, agent.limits, budget),
-            ModelRetryMiddleware(max_retries=CALL_RETRIES, retry_on=(TemporaryError,), on_failure="error"),
-            ToolRetryMiddleware(max_retries=CALL_RETRIES, retry_on=(TemporaryError,), on_failure="error"),
+            ModelRetryMiddleware(max_retries=retries, retry_on=(TemporaryError,), on_failure="error"),
+            ToolRetryMiddleware(max_retries=retries, retry_on=(TemporaryError,), on_failure="error"),
             # After the retries, so that each attempt is there.
             _Conversation(record),
             _EachCall(budget),
@@ -195,8 +211,7 @@ def _run(
                 return result, usage
             except AgentError as error:
                 problem = str(error)
-        feedback = f"Rejected: {problem}. Answer again, in full, without this problem."
-        messages = [*messages, {"role": "user", "content": feedback}]
+        messages = [*messages, {"role": "user", "content": harness.reject(problem)}]
     raise AgentError(f"the model gave no valid answer in {max_attempts} attempts: {problem}")
 
 

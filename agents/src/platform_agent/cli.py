@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Collection, Iterable, Iterator
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 from importlib.metadata import version
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -26,7 +26,7 @@ from .cancellations import Cancellations, open_cancellations
 from .continuing import Continued, continue_from_page
 from .conversation import Event, EventStore, Recorder, open_conversations
 from .definitions import load_named_agent
-from .errors import AgentError, Cancelled, Refused, ServiceError
+from .errors import AgentError, Cancelled, Paused, Refused, ServiceError
 from .events import RequestEvent
 from .github import SOURCE, Repository, task_key
 from .github_app import (
@@ -61,6 +61,7 @@ from .keys import PLATFORM, all_keys, find_key
 from .locks import TaskBusy, TaskLost, open_locks
 from .log import say, warn
 from .mcp import McpClient, McpError, McpTemporaryError
+from .pauses import WAIT_SECONDS, Pause, Pauses, open_pauses
 from .publisher import what_is_left
 from .reporting import cancelled_comment, failure_comment, started_comment
 from .runs import open_runs
@@ -121,6 +122,8 @@ def main() -> None:
     send_back_parser.add_argument("run", help="id of the run, shown by `platform-agent failed`")
     cancel_parser = commands.add_parser("cancel", help="stop a run for good, wherever it is")
     cancel_parser.add_argument("run", help="id of the run, shown by `platform-agent status`")
+    commands.add_parser("pause", help="stop all the agents, until `unpause`")
+    commands.add_parser("unpause", help="let all the agents go on from where they stopped")
     log_parser = commands.add_parser("log", help="print the conversation of a run")
     log_parser.add_argument("run", help="id of the run")
     log_parser.add_argument("--short", action="store_true", help="print only one headline per event")
@@ -183,6 +186,10 @@ def main() -> None:
             send_back(env, args.run)
         elif args.command == "cancel":
             cancel(env, args.run)
+        elif args.command == "pause":
+            pause(env)
+        elif args.command == "unpause":
+            unpause(env)
         elif args.command == "log":
             print_conversation(env, args.run, short=args.short)
         elif args.command == "writes":
@@ -257,6 +264,16 @@ def run(
     }
     # First, because a wrong name must not need a database.
     load_named_agent(DEFINITIONS_DIR, agent_name)
+    _wait_for_the_agents(env, None)
+    try:
+        _start_run(env, state)
+    except Paused:
+        _continue_after_pause(env, run_id)
+
+
+def _start_run(env: dict[str, str | None], state: RunState) -> None:
+    run_id, repo, number, agent_name = (state[name] for name in ("run_id", "repo", "number", "agent"))
+    dry_run = state["dry_run"]
     database_url = _database_url(env)
     with (
         open_checkpoints(database_url) as checkpoints,
@@ -265,16 +282,50 @@ def run(
         open_history(database_url) as history,
         open_answers(database_url) as answers,
         open_cancellations(database_url) as cancellations,
+        open_pauses(database_url) as pauses,
         _lock(env, state) as check_lock,
     ):
-        budget, before_write = _with_cancel(cancellations, calls, run_id, check_lock)
-        steps = _steps(env, state, budget, events, history, answers, before_write)
+        budget, before_write = _with_checks(cancellations, pauses, calls, run_id, check_lock)
+        steps = _steps(env, state, budget, events, history, answers, before_write, pauses.check)
         history.start_run(run_id, repo, number, agent_name, dry_run=dry_run)
         say(f"Run {run_id}. If it stops: platform-agent continue {run_id}")
         _run_and_explain(env, steps, checkpoints, run_id, state)
 
 
 def continue_run(env: dict[str, str | None], run_id: str) -> None:
+    _wait_for_the_agents(env, run_id)
+    try:
+        _continue_run(env, run_id)
+    except Paused:
+        _continue_after_pause(env, run_id)
+
+
+def _continue_after_pause(env: dict[str, str | None], run_id: str) -> None:
+    """The process waits without the lock and without a token, which would end in the meantime."""
+    while True:
+        _wait_for_the_agents(env, run_id)
+        # It can be paused again.
+        with suppress(Paused):
+            return _continue_run(env, run_id)
+
+
+def _wait_for_the_agents(env: dict[str, str | None], run_id: str | None) -> None:
+    """While they are paused. Without `run_id`, nothing started yet."""
+    with open_pauses(_database_url(env)) as pauses:
+        found = pauses.find()
+        if found is None:
+            return
+        say(f"All the agents are paused {_describe_pause(found)}. Waiting for `platform-agent unpause`.")
+        try:
+            while pauses.find():
+                time.sleep(WAIT_SECONDS)
+        except KeyboardInterrupt:
+            after = f"To go on after the pause: platform-agent continue {run_id}"
+            raise _exit(f"Stopped. {after}" if run_id else "Stopped. The run did not start.") from None
+    say("The pause ended.")
+
+
+def _continue_run(env: dict[str, str | None], run_id: str) -> None:
     database_url = _database_url(env)
     with (
         open_checkpoints(database_url) as checkpoints,
@@ -283,14 +334,15 @@ def continue_run(env: dict[str, str | None], run_id: str) -> None:
         open_history(database_url) as history,
         open_answers(database_url) as answers,
         open_cancellations(database_url) as cancellations,
+        open_pauses(database_url) as pauses,
     ):
         state = saved_state(checkpoints, run_id)
         cancellations.check(run_id)
         if state.get("version") != STATE_VERSION:
             raise AgentError(f"run {run_id} is from another version, which cannot be continued")
         with _lock(env, state) as check_lock:
-            budget, before_write = _with_cancel(cancellations, calls, run_id, check_lock)
-            steps = _steps(env, state, budget, events, history, answers, before_write)
+            budget, before_write = _with_checks(cancellations, pauses, calls, run_id, check_lock)
+            steps = _steps(env, state, budget, events, history, answers, before_write, pauses.check)
             step = next_step(steps, checkpoints, run_id)
             history.start_run(
                 run_id, state["repo"], state["number"], state["agent"], dry_run=state["dry_run"]
@@ -303,13 +355,18 @@ def continue_run(env: dict[str, str | None], run_id: str) -> None:
             _run_and_explain(env, steps, checkpoints, run_id)
 
 
-def _with_cancel(
-    cancellations: Cancellations, calls: ModelCalls, run_id: str, check_lock: Callable[[], None] | None
+def _with_checks(
+    cancellations: Cancellations,
+    pauses: Pauses,
+    calls: ModelCalls,
+    run_id: str,
+    check_lock: Callable[[], None] | None,
 ) -> tuple[RunBudget, Callable[[], None]]:
-    """The limits of the run and the check to do before each write, which both see a cancellation."""
+    """The limits of the run and the check to do before each write. Both see a cancellation and a pause."""
 
     def check() -> None:
         cancellations.check(run_id)
+        pauses.check()
 
     def before_write() -> None:
         check()
@@ -361,6 +418,7 @@ def watch_issues(
         with open_requests(database_url) as requests:
             say(f"{requests.publish_again()} requests will be published again.")
     said: set[str] = set()
+    is_paused = False
     say(f"Reading the issues of {repo} with the label '{AGENT_LABEL}'.")
     if jira := _jira(env):
         say(f"Reading the tickets of the project {jira.project} of Jira with the same label.")
@@ -368,8 +426,16 @@ def watch_issues(
         while True:
             try:
                 with log.context(step="source"):
+                    # It also writes to GitHub, when it copies a ticket of Jira.
+                    with open_pauses(database_url) as pauses:
+                        pauses.check()
                     _take_issues(env, repo, agent_name, database_url, said)
                     _check_pull_requests(env, repo, database_url)
+                is_paused = False
+            except Paused as error:
+                if not is_paused:
+                    say(f"{error}. The issues are read again after the pause.")
+                is_paused = True
             except ServiceError as error:
                 if once:
                     raise
@@ -500,6 +566,10 @@ def work(env: dict[str, str | None], parallel: int) -> None:
 
         return _run_request(env, event, current, before_step)
 
+    def check_pause() -> None:
+        with open_pauses(database_url) as pauses:
+            pauses.check()
+
     servers = env.get("PLATFORM_KAFKA_SERVERS") or DEFAULT_SERVERS
     failed_tasks = TaskQueue(servers, FAILED_TASKS)
 
@@ -509,6 +579,7 @@ def work(env: dict[str, str | None], parallel: int) -> None:
             # Nothing else remembers this one, so an error here must reach the worker.
             failed_tasks.publish_failed(value, key, str(error))
             return
+        check_pause()
         _try_to_comment_giving_up(env, event, current, error)
         try:
             run_id, attempts = current.attempt.run_id, current.attempt.number
@@ -521,7 +592,7 @@ def work(env: dict[str, str | None], parallel: int) -> None:
         failed_tasks.publish_failed(message.value(), message.key(), reason)
 
     def run_event(event: RequestEvent) -> bool:
-        return run_until_it_ends(event, open_claim, execute, give_up, stop)
+        return run_until_it_ends(event, open_claim, execute, give_up, stop, check_pause)
 
     say(f"Waiting for tasks, up to {parallel} at the same time.")
     Worker(run_event, reject, stop, parallel=parallel, servers=servers).work()
@@ -541,6 +612,7 @@ def _run_request(
         open_history(database_url) as history,
         open_answers(database_url) as answers,
         open_cancellations(database_url) as cancellations,
+        open_pauses(database_url) as pauses,
     ):
         repo, number = _issue(event)
         saved = find_saved_state(checkpoints, run_id)
@@ -556,15 +628,22 @@ def _run_request(
         }
         if state.get("version") != STATE_VERSION:
             raise Refused(f"run {run_id} is from another version, which cannot be continued")
-        budget, _ = _with_cancel(cancellations, calls, run_id, None)
-        steps = _steps(env, state, budget, events, history, answers, current.check, before_step)
+        budget, before_write = _with_checks(cancellations, pauses, calls, run_id, current.check)
+
+        def check_step() -> None:
+            before_step()
+            pauses.check()
+
+        steps = _steps(env, state, budget, events, history, answers, before_write, check_step)
         history.start_run(run_id, repo, number, event.agent, dry_run=False)
-        steps.on_start = lambda: _try_to_comment_start(env, repo, number, event.agent, current)
+        steps.on_start = lambda: _try_to_comment_start(env, repo, number, event.agent, run_id, before_write)
         if saved and next_step(steps, checkpoints, run_id) is None:
             # The worker stopped after the last step, and before it could record the end.
             return "finished"
         try:
             run_graph(steps, checkpoints, run_id, None if saved else state)
+        except Paused:
+            raise
         except AgentError as error:
             _record_error(steps, checkpoints, run_id, error)
             raise
@@ -572,14 +651,19 @@ def _run_request(
 
 
 def _try_to_comment_start(
-    env: dict[str, str | None], repo: str, number: int, agent: str, current: Claim
+    env: dict[str, str | None],
+    repo: str,
+    number: int,
+    agent: str,
+    run_id: str,
+    before_write: Callable[[], None],
 ) -> None:
-    text = started_comment(run_id=current.attempt.run_id, agent=agent)
+    text = started_comment(run_id=run_id, agent=agent)
     try:
         token = installation_token(env, repo, permissions=COMMENT_PERMISSIONS)
-        _repository(env, repo, token, current.check, run_id=current.attempt.run_id, agent=agent).comment(
-            number, text
-        )
+        _repository(env, repo, token, before_write, run_id=run_id, agent=agent).comment(number, text)
+    except Paused:
+        raise
     except AgentError as problem:
         # The work is worth more than its announcement.
         warn(f"the start was not commented on the issue: {problem}")
@@ -620,6 +704,10 @@ def print_status(env: dict[str, str | None], *, show_all: bool, state: str | Non
         open_locks(redis_url) if redis_url else nullcontext() as locks,
     ):
         tasks = read_tasks(requests.connection, locks.is_held if locks else None)
+    with open_pauses(database_url) as pauses:
+        found = pauses.find()
+    if found:
+        print(f"All the agents are PAUSED {_describe_pause(found)}. To go on: platform-agent unpause\n")
     print(describe_tasks(tasks, lambda event: _printable(_describe(event)), show_all=show_all, state=state))
 
 
@@ -690,6 +778,27 @@ def cancel(env: dict[str, str | None], run_id: str) -> None:
     except TaskBusy:
         print("If it is running now, it stops before its next call to the model or its next write,")
         print("and then comments on the issue.")
+
+
+def pause(env: dict[str, str | None]) -> None:
+    with open_pauses(_database_url(env)) as pauses:
+        is_new = pauses.start(_user())
+        found = pauses.find()
+    if found and not is_new:
+        print(f"The agents were already paused {_describe_pause(found)}.")
+        return
+    print("All the agents are paused. No run starts, and the ones that work stop before their next step,")
+    print("call to the model or write to GitHub. To go on: platform-agent unpause")
+
+
+def unpause(env: dict[str, str | None]) -> None:
+    with open_pauses(_database_url(env)) as pauses:
+        ended = pauses.end(_user())
+    print("The agents go on in a few seconds, from where they stopped." if ended else "They were not paused.")
+
+
+def _describe_pause(found: Pause) -> str:
+    return _printable(str(found))
 
 
 def _user() -> str:
@@ -876,6 +985,7 @@ def serve_ui(env: dict[str, str | None], port: int, *, in_container: bool = Fals
         open_writes(database_url),
         open_conversations(database_url),
         open_checkpoints(database_url),
+        open_pauses(database_url),
     ):
         pass
 
@@ -917,6 +1027,12 @@ def serve_ui(env: dict[str, str | None], port: int, *, in_container: bool = Fals
         with open_runs(database_url, find_held) as runs, open_answers(database_url) as answers:
             return continue_from_page(runs, answers, publish_waiting, run_id, stop)
 
+    def set_pause(is_paused: bool) -> Pause | None:
+        by = env.get("PLATFORM_USER") or _user()
+        with open_pauses(database_url) as pauses:
+            (pauses.start if is_paused else pauses.end)(by)
+            return pauses.find()
+
     secrets = _secrets(env)
     has_pages = (api.PAGES / "index.html").is_file()
     if not has_pages:
@@ -929,6 +1045,7 @@ def serve_ui(env: dict[str, str | None], port: int, *, in_container: bool = Fals
         save_answer,
         continue_stopped,
         DEFINITIONS_DIR,
+        set_pause,
     )
     api.serve(app, port, "0.0.0.0" if in_container else api.HOST)  # noqa: S104 - only when it is asked
 
@@ -991,8 +1108,9 @@ def _run_and_explain(
 ) -> None:
     try:
         run_graph(steps, checkpoints, run_id, state)
-        # It can arrive after the last check of the run.
-        steps.budget.check_cancelled()
+        # It can arrive after the last check of the run. A pause can too, and then nothing is left to stop.
+        with suppress(Paused):
+            steps.budget.check_cancelled()
         # A run that ended without an error and has a next step waits for a person.
         if next_step(steps, checkpoints, run_id):
             say(f"Waiting for your answer on the issue. After it: platform-agent continue {run_id}")
@@ -1006,6 +1124,9 @@ def _run_and_explain(
         _record_error(steps, checkpoints, run_id, error)
         saved = saved_state(checkpoints, run_id)
         _tell_cancelled(env, run_id, saved["repo"], saved["number"], None, is_approved=False)
+        raise
+    except Paused:
+        say("Paused. The steps that ended are saved.")
         raise
     except TaskLost as error:
         _record_error(steps, checkpoints, run_id, error)

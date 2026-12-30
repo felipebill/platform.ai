@@ -1,4 +1,5 @@
-"""The local API and the pages that read it (ADR 0007). It only changes the answer to a plan.
+"""The local API and the pages that read it (ADR 0007). It changes little: the answer to a plan, a run that
+stopped, and the pause of all the agents.
 
 Any page that is open in the browser can send a request to this machine. So being local is not a
 protection, and `OnlyThisSite` refuses what does not come from our own address.
@@ -28,6 +29,7 @@ from .errors import AgentError, NotWaitingError, ServiceError
 from .graph import describe
 from .log import say, warn
 from .messages import MAX_MESSAGES, Conversation
+from .pauses import Pause, find_pause
 from .results import AgentResults, read_results
 from .runs import STATES, Run, Runs, State, Step
 from .writes import WriteList, WriteState, list_writes
@@ -117,6 +119,17 @@ class RunToContinue(BaseModel):
     stop: Annotated[str, Field(pattern=r"^\d{1,20}-\d{1,10}-\d{1,10}$")]
 
 
+class PauseState(BaseModel):
+    # Empty when the agents can work.
+    pause: Pause | None
+
+
+class NewPause(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    paused: StrictBool
+
+
 class SaveAnswer(Protocol):
     def __call__(self, run_id: str, code: str, *, approved: bool, text: str) -> Answer: ...
 
@@ -129,11 +142,13 @@ def create_app(
     save_answer: SaveAnswer | None = None,
     continue_run: Callable[[str, str], Continued] | None = None,
     definitions: FilePath | None = None,
+    set_pause: Callable[[bool], Pause | None] | None = None,
 ) -> FastAPI:
     """`clean` takes the keys and tokens out of a text. `pages` is the folder with the built pages,
     and `definitions` the one with the agents.
 
-    Only `save_answer` and `continue_run` change something. The first one gives back the answer that counts.
+    Only `save_answer`, `continue_run` and `set_pause` change something. The first one gives back the
+    answer that counts, and the last one the pause that is there now.
     """
     # The page with the documentation would load its scripts from another site.
     app = FastAPI(title="platform.ai", docs_url=None, redoc_url=None, openapi_url="/api/openapi.json")
@@ -207,6 +222,20 @@ def create_app(
         with open_runs() as runs:
             found = list_writes(runs.connection, run_id=run, agent=agent, state=state, limit=limit)
         return _clean(found, clean)
+
+    @app.get("/api/pause")
+    def read_pause() -> PauseState:
+        """Whether all the agents are paused, since when and by whom."""
+        with open_runs() as runs:
+            found = find_pause(runs.connection)
+        return _clean(PauseState(pause=found), clean)
+
+    @app.post("/api/pause")
+    def pause_or_unpause(sent: NewPause) -> PauseState:
+        """Two people can do the same at once. The first pause stays, and the answer is what is there now."""
+        if set_pause is None:
+            raise HTTPException(405, "this server only reads")
+        return _clean(PauseState(pause=set_pause(sent.paused)), clean)
 
     @app.get("/api/plans")
     def read_all_plans() -> list[PlanToAnswer]:

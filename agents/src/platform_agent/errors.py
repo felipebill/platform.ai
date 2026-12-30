@@ -16,6 +16,10 @@ class Cancelled(AgentError):  # noqa: N818 - it is not an error
     """A person cancelled the run, so it never starts again."""
 
 
+class Paused(AgentError):  # noqa: N818 - it is not an error
+    """A person paused all the agents. The run goes on from its last step when the pause ends."""
+
+
 class RunLimitError(AgentError):
     """The run used all it can, with all its attempts. Trying again would stop in the same place."""
 

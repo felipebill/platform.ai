@@ -11,7 +11,7 @@ from typing import Literal
 
 import psycopg
 
-from .errors import Cancelled, NoBudgetError, Refused, ServiceError
+from .errors import Cancelled, NoBudgetError, Paused, Refused, ServiceError
 
 End = Literal["done", "waiting", "failed", "cancelled", "stopped"]
 # What a new attempt cannot solve. Empty for the other errors.
@@ -143,6 +143,8 @@ def _explain(error: BaseException, pause: type[BaseException]) -> tuple[End, str
         return "waiting", ""
     if isinstance(error, Cancelled):
         return "cancelled", str(error)
+    if isinstance(error, Paused):
+        return "stopped", ""
     if isinstance(error, Exception):
         return "failed", str(error) or type(error).__name__
     # The person pressed Ctrl+C, and can continue it.

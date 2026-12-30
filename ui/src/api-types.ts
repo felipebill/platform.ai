@@ -144,6 +144,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Pause
+         * @description Whether all the agents are paused, since when and by whom.
+         */
+        get: operations["read_pause_api_pause_get"];
+        put?: never;
+        /**
+         * Pause Or Unpause
+         * @description Two people can do the same at once. The first pause stays, and the answer is what is there now.
+         */
+        post: operations["pause_or_unpause_api_pause_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/plans": {
         parameters: {
             query?: never;
@@ -394,12 +418,31 @@ export interface components {
              */
             text: string;
         };
+        /** NewPause */
+        NewPause: {
+            /** Paused */
+            paused: boolean;
+        };
         /** Part */
         Part: {
             /** Title */
             title: string;
             /** Text */
             text: string;
+        };
+        /** Pause */
+        Pause: {
+            /** By */
+            by: string;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+        };
+        /** PauseState */
+        PauseState: {
+            pause: components["schemas"]["Pause"] | null;
         };
         /** PlanToAnswer */
         PlanToAnswer: {
@@ -881,6 +924,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WriteList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_pause_api_pause_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PauseState"];
+                };
+            };
+        };
+    };
+    pause_or_unpause_api_pause_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewPause"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PauseState"];
                 };
             };
             /** @description Validation Error */

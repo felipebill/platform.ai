@@ -247,6 +247,23 @@ This stops a run for good, whoever is running it: a worker, another terminal, or
 
 The user of the computer and the time are recorded in the table `cancellations`. The comment does not show the user. Removing the label `agent` also stops a run, but only when it is about to publish, after it paid for the work.
 
+### Pause all the agents
+
+```bash
+platform-agent pause
+platform-agent unpause
+```
+
+This stops every agent at once, for example when something looks wrong or you need the budget for something else. The button in every page of the [browser](#see-the-runs-in-the-browser) does the same.
+
+- **No new run starts.** The workers leave the tasks in the queue, the source stops reading the issues, and `platform-agent run` waits.
+- **A run that is working** stops before its next step, its next call to the model or its next write to GitHub. A call that already started ends first, and is paid.
+- **Nothing is cancelled**, and the pause does not use an attempt. After it, each run goes on by itself from its last step. The steps that ended do not run, or cost, again. The step that was in the middle starts again.
+- **A run in a terminal** waits there. You can also stop it with `Ctrl+C`, and go on later with the `continue` command that it shows.
+- **The pause stays** after a restart of the workers or of the computer, until somebody ends it. `platform-agent status` says since when and by whom.
+
+The table `pauses` keeps who started and ended each pause.
+
 ### See what was written to GitHub
 
 GitHub shows every change in the name of the App. This shows which run, step and agent made it:
@@ -297,6 +314,7 @@ Only one of the two can use the port. For the second one, choose another port wi
 - **Continue a run that stopped** with the button on its page, which also shows what is left of [its limits](#guardrails). A worker goes on from the step that failed, and the steps that ended do not run again. Two clicks continue it once. There is no button when the guardrails refused the run, when it has no budget left, or in a dry run. The page then says why, and shows the command to use after you solve it, if there is one.
 - **See the agents** with their description, model, version, prompt, tools and limits. A limit that a definition does not have is the maximum of the [guardrails](#guardrails). A file that is not valid appears with its error. The page only reads: a change goes through a pull request, and each agent has a link to its file on GitHub. With Docker, these are the files in the image, which the workers use too, so a change appears after `docker compose up -d --build`.
 - **See the results of an agent**, from its card: the runs of each version, with the cost, the failures, the rounds of review, and how many pull requests were merged or closed. Two versions appear side by side, and each average says how many runs it has. The versions worked on different issues, so the numbers do not say which one is better. The `source` finds out how a pull request ended, so it says "not checked yet" until the source runs.
+- **Pause all the agents** with the button in every page. During the pause, a bar at the top says since when and by whom, and has the button to go on. See [what a pause does](#pause-all-the-agents).
 - **A filter stays in the address**, such as <http://127.0.0.1:4100/?state=failed>, so you can keep it as a bookmark.
 
 ### Read the runs from the local API
@@ -314,9 +332,10 @@ curl http://127.0.0.1:4100/api/runs
 | `/api/runs/12-1f3a9c07/steps/2` | What the second step of the run received and did: texts, files read and changes. A step that ran again has another number |
 | `/api/runs/12-1f3a9c07/messages` | The conversation of the run, 50 messages at a time. `?after=50` shows the ones after message 50, `?before=50` the last ones before it, `?search=login` only the ones with a text, and `?limit=200` up to 200 of them |
 | `/api/graph` | The steps that a run can have, their type and where each one can go |
+| `/api/pause` | Whether all the agents are paused, since when and by whom |
 | `/api/plans` | The plans that wait for your answer, and the ones answered in the last 7 days |
 
-- **It only changes two things**, and only for our own page: it saves the answer to a plan, and puts a run that stopped in the queue again. Another website, another port or a program without the headers of a browser gets a refusal. Everything else is read with read-only connections, so the database refuses any change.
+- **It only changes three things**, and only for our own page: it saves the answer to a plan, puts a run that stopped in the queue again, and pauses all the agents. Another website, another port or a program without the headers of a browser gets a refusal. Everything else is read with read-only connections, so the database refuses any change.
 - **It listens only on this computer**, and refuses the requests of other websites. There is no login, because a program that runs as you can read `agents/.env` anyway.
 - **A step appears again** each time that the run comes back to it. Another attempt after an error is the same one, with a higher number in `attempts`.
 - **`trying again`** is a run between two attempts. `reason` has the error of the last one, and `retry` the number and the time of the next one.

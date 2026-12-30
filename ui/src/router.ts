@@ -6,6 +6,7 @@ import ConversationPage from './pages/ConversationPage.vue'
 import NotFound from './pages/NotFound.vue'
 import RunList from './pages/RunList.vue'
 import RunPage from './pages/RunPage.vue'
+import WriteList from './pages/WriteList.vue'
 
 export const routes: RouteRecordRaw[] = [
   { path: '/', component: RunList, meta: { title: 'Runs' } },
@@ -14,6 +15,7 @@ export const routes: RouteRecordRaw[] = [
   { path: '/approvals', component: ApprovalList, meta: { title: 'Approvals' } },
   { path: '/agents', component: AgentList, meta: { title: 'Agents' } },
   { path: '/agents/:name/results', component: AgentResults, props: true, meta: { title: 'Results' } },
+  { path: '/writes', component: WriteList, meta: { title: 'Writes' } },
   { path: '/:path(.*)*', component: NotFound, meta: { title: 'Not found' } },
 ]
 

@@ -30,12 +30,14 @@ from .log import say, warn
 from .messages import MAX_MESSAGES, Conversation
 from .results import AgentResults, read_results
 from .runs import STATES, Run, Runs, State, Step
+from .writes import WriteList, WriteState, list_writes
 
 HOST = "127.0.0.1"
 PORT = 4100
 # Built from the folder `ui/` of the repository. In the image it is in the same place, from the root.
 PAGES = FilePath(__file__).resolve().parents[3] / "ui" / "dist"
 MAX_RUNS = 500
+MAX_WRITES = 500
 MAX_STEPS = 10_000
 MAX_ANSWER = 4000
 
@@ -192,6 +194,18 @@ def create_app(
         files = read_definitions(definitions) if definitions else []
         with open_runs() as runs:
             found = read_results(runs, agent, files)
+        return _clean(found, clean)
+
+    @app.get("/api/writes")
+    def read_writes(
+        run: RunId | None = None,
+        agent: Annotated[str | None, Query(max_length=64, pattern=r"^[\w-]*$")] = None,
+        state: WriteState | None = None,
+        limit: Annotated[int, Query(ge=1, le=MAX_WRITES)] = 100,
+    ) -> WriteList:
+        """All that was written to GitHub. An empty `agent` is the source, which has none."""
+        with open_runs() as runs:
+            found = list_writes(runs.connection, run_id=run, agent=agent, state=state, limit=limit)
         return _clean(found, clean)
 
     @app.get("/api/plans")

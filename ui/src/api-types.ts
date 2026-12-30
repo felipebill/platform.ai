@@ -124,6 +124,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/writes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Writes
+         * @description All that was written to GitHub. An empty `agent` is the source, which has none.
+         */
+        get: operations["read_writes_api_writes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/plans": {
         parameters: {
             query?: never;
@@ -515,6 +535,41 @@ export interface components {
             /** Stop */
             stop: string;
         };
+        /** ShownWrite */
+        ShownWrite: {
+            /** Run Id */
+            run_id: string;
+            /** Step */
+            step: string;
+            /** Agent */
+            agent: string;
+            /** Repository */
+            repository: string;
+            /** Kind */
+            kind: string;
+            /** Target */
+            target: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "started" | "failed" | "done";
+            /** Attempts */
+            attempts: number;
+            /** Result */
+            result: string;
+            /** Error */
+            error: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: number;
+            /** Has Page */
+            has_page: boolean;
+        };
         /**
          * Step
          * @description One time that a run reached a step. What comes from the model is empty in the other steps.
@@ -618,6 +673,17 @@ export interface components {
             version: string | null;
             /** Runs */
             runs: components["schemas"]["AgentRun"][];
+        };
+        /** WriteList */
+        WriteList: {
+            /** Writes */
+            writes: components["schemas"]["ShownWrite"][];
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            /** Agents */
+            agents: string[];
         };
     };
     responses: never;
@@ -781,6 +847,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentResults"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_writes_api_writes_get: {
+        parameters: {
+            query?: {
+                run?: string | null;
+                agent?: string | null;
+                state?: ("started" | "failed" | "done") | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WriteList"];
                 };
             };
             /** @description Validation Error */

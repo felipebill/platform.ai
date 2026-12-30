@@ -9,7 +9,7 @@ import RunTimeline from '../components/RunTimeline.vue'
 import StepPanel from '../components/StepPanel.vue'
 import StopCard from '../components/StopCard.vue'
 import StateTag from '../components/StateTag.vue'
-import { conversationPath, duration, issueUrl, money, nextAttempt, pauseFor, pullRequestUrl, STATES, when } from '../runs'
+import { conversationPath, duration, issueUrl, money, nextAttempt, pauseFor, pullRequestUrl, STATES, when, writesPath } from '../runs'
 import { tell } from '../timeline'
 
 const props = defineProps<{ id: string }>()
@@ -94,7 +94,10 @@ watch(run, (found) => {
     <p v-if="wasContinued" role="status">It had already continued, so nothing else was sent.</p>
     <p v-if="run.state === 'waiting'" ref="queue" class="panel queue" tabindex="-1">The run is in the queue, and a worker takes it. If none is running, start them with <code>docker compose up -d</code> in the folder <code>agents</code>.</p>
     <StopCard v-if="stop" :run="run" :stop="stop" @continued="showQueue" />
-    <RouterLink v-if="run.calls" class="btn read" :to="conversationPath(id)">Read the conversation</RouterLink>
+    <div v-if="run.calls || !run.dry_run" class="actions">
+      <RouterLink v-if="run.calls" class="btn" :to="conversationPath(id)">Read the conversation</RouterLink>
+      <RouterLink v-if="!run.dry_run" class="btn" :to="writesPath(id)">See what it wrote to GitHub</RouterLink>
+    </div>
     <div class="panel sheet">
       <PageSection name="steps" title="Steps" :note="visits.length ? stepsNote : ''">
         <p v-if="!visits.length" class="muted">{{ isOver ? 'This run is from before the steps were recorded.' : 'No step started yet.' }}</p>

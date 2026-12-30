@@ -264,6 +264,8 @@ Use `--last N` to show the last N writes instead of 20 when no run ID or pull re
   done: https://github.com/me/app/pull/15
 ```
 
+The page **Writes** of the [UI](#see-the-runs-in-the-browser) has the same records, first the ones that failed or are `unknown`, with filters by run, agent and result. Nothing can be changed there.
+
 - **Every write is there**: branches, commits, pull requests and changes to their text, labels, comments, and the issues copied from Jira. What people do on GitHub is not.
 - **The record starts before the write**, in the table `github_writes` of Postgres. If it cannot be saved, nothing is written.
 - **`unknown`** is a write whose process stopped before the answer. When the run continues, it looks on GitHub first, and completes the record without writing twice.

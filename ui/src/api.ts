@@ -18,6 +18,9 @@ export type AgentFile = components['schemas']['DefinitionFile']
 export type Limit = components['schemas']['Limit']
 export type AgentResults = components['schemas']['AgentResults']
 export type AgentRun = components['schemas']['AgentRun']
+export type Write = components['schemas']['ShownWrite']
+export type WriteState = Write['state']
+export type WriteList = components['schemas']['WriteList']
 export type Graph = components['schemas']['Graph']
 
 /** While something works, and while nothing does. */
@@ -60,9 +63,10 @@ async function read<T>(path: string, options: RequestInit = {}): Promise<T> {
 /**
  * Asks again and again while the page is visible. After an error it keeps the last answer,
  * because what was true a moment ago is better than nothing. `pause` says how long to wait after
- * an answer. Without a time, it stops until somebody calls `ask`.
+ * an answer. Without a time, it stops until somebody calls `ask`, which is also how a path that
+ * changed is read.
  */
-export function usePolling<T>(path: string, pause: (answer: T) => number | null) {
+export function usePolling<T>(path: string | (() => string), pause: (answer: T) => number | null) {
   const answer = shallowRef<T | null>(null)
   const problem = ref('')
   const updatedAt = ref<Date | null>(null)
@@ -79,7 +83,7 @@ export function usePolling<T>(path: string, pause: (answer: T) => number | null)
     isAsking = true
     clearTimeout(timer)
     try {
-      const found = await read<T>(path)
+      const found = await read<T>(typeof path === 'string' ? path : path())
       answer.value = found
       updatedAt.value = new Date()
       problem.value = ''

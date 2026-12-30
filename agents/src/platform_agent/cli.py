@@ -35,6 +35,7 @@ from .github_app import (
     READ_FILES_PERMISSIONS,
     READ_ISSUES_PERMISSIONS,
     READ_PERMISSIONS,
+    READ_PULL_REQUESTS_PERMISSIONS,
     app_login,
     installation_token,
 )
@@ -59,7 +60,7 @@ from .jira_source import JiraSource
 from .keys import PLATFORM, all_keys, find_key
 from .locks import TaskBusy, TaskLost, open_locks
 from .log import say, warn
-from .mcp import McpClient
+from .mcp import McpClient, McpError, McpTemporaryError
 from .publisher import what_is_left
 from .reporting import cancelled_comment, failure_comment, started_comment
 from .runs import open_runs
@@ -368,6 +369,7 @@ def watch_issues(
             try:
                 with log.context(step="source"):
                     _take_issues(env, repo, agent_name, database_url, said)
+                    _check_pull_requests(env, repo, database_url)
             except ServiceError as error:
                 if once:
                     raise
@@ -406,6 +408,30 @@ def _take_issues(
             take_requests(tickets, requests, publish, _new_run_id)
             explain(tickets.refused.values())
             requests.answer_ends(JIRA, tickets.reply_end)
+
+
+def _check_pull_requests(env: dict[str, str | None], repo: str, database_url: str) -> None:
+    """How the pull requests of the agents ended, for the page of the results."""
+    try:
+        with open_writes(database_url) as writes:
+            numbers = writes.pull_requests_to_check(repo)
+            if not numbers:
+                return
+            token = installation_token(env, repo, permissions=READ_PULL_REQUESTS_PERMISSIONS)
+            repository = _repository(env, repo, token, None)
+            for number in numbers:
+                try:
+                    state = repository.pull_request_state(number)
+                except McpTemporaryError:
+                    raise
+                except McpError as error:
+                    # One that GitHub does not give must not hide the others.
+                    warn(f"nobody knows how the pull request #{number} ended: {error}")
+                    state = "unknown"
+                writes.save_pull_request(repo, number, state)
+    except ServiceError as error:
+        # The issues are worth more than the numbers. The next read tries again.
+        warn(f"the pull requests were not checked: {error}")
 
 
 def _jira(env: dict[str, str | None]) -> Jira | None:

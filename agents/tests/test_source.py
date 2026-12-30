@@ -7,6 +7,7 @@ import json
 import os
 import time
 import uuid
+from contextlib import nullcontext
 
 import pytest
 from confluent_kafka import Consumer
@@ -18,6 +19,7 @@ from platform_agent.events import RequestEvent, make_task_key
 from platform_agent.github import task_key
 from platform_agent.intake import take_requests
 from platform_agent.task_queue import TaskQueue
+from platform_agent.writes import Write, WriteRecorder, open_writes
 from test_checkpoints import DATABASE_URL
 from test_run import ISSUE, gateway  # noqa: F401 - a fixture
 
@@ -200,6 +202,57 @@ def test_the_token_of_the_source_cannot_write(gateway, published, monkeypatch): 
     monkeypatch.setattr("sys.argv", [*cli.sys.argv, "--dry-run"])
     cli.main()
     assert asked == [{"issues": "read"}]
+
+
+@needs_postgres
+def test_the_source_records_how_the_pull_requests_ended(gateway, requests, published, monkeypatch, capsys):  # noqa: F811
+    asked = []
+    token = cli.installation_token
+
+    def remember(env, repo, permissions):
+        asked.append(permissions)
+        return token(env, repo, permissions=permissions)
+
+    monkeypatch.setattr(cli, "installation_token", remember)
+    monkeypatch.setattr(cli, "open_writes", open_writes)
+    gateway.approved = []
+    with open_writes(DATABASE_URL) as writes:
+        writes.connection.execute("DELETE FROM github_writes")
+        writes.connection.execute("DELETE FROM pull_request_states")
+        record = WriteRecorder(lambda: nullcontext(writes), "me/app", run_id="1-a")
+        for number in (50, 51, 52, 53):
+            record.done(record.start(Write("pull request", f"b{number}")), "", number)
+
+        def states():
+            query = "SELECT number, state FROM pull_request_states"
+            return dict(writes.connection.execute(query).fetchall())
+
+        gateway.pull_states = {
+            50: {"state": "closed", "merged": True},
+            51: {"state": "closed", "merged": False},
+            52: {"state": "open", "merged": False},
+        }
+        cli.main()
+        assert states() == {50: "merged", 51: "closed", 52: "open", 53: "unknown"}
+        assert "nobody knows how the pull request #53 ended" in capsys.readouterr().out
+        # The token of the issues still cannot read them.
+        assert asked == [{"issues": "read"}, {"pull_requests": "read"}]
+
+        # Nothing is asked again so soon.
+        assert writes.pull_requests_to_check("Me/App") == []
+        writes.connection.execute("UPDATE pull_request_states SET checked_at = now() - interval '1 hour'")
+        assert sorted(writes.pull_requests_to_check("me/app")) == [52, 53]
+        writes.connection.execute("UPDATE pull_request_states SET checked_at = now() - interval '2 days'")
+        assert sorted(writes.pull_requests_to_check("me/app")) == [51, 52, 53]
+
+        # GitHub is down. The issues were read, and what was known stays.
+        gateway.failing_tool, gateway.tool_errors = (
+            "pull_request_read",
+            ["GET https://api.github.com/x: 503 Down []"],
+        )
+        cli.main()
+        assert "the pull requests were not checked" in capsys.readouterr().out
+        assert states() == {50: "merged", 51: "closed", 52: "open", 53: "unknown"}
 
 
 def test_a_wrong_time_is_refused(monkeypatch, capsys):

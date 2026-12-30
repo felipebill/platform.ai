@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { RouterLink } from 'vue-router'
 import { type AgentFile, CALM_MS, usePolling } from '../api'
-import { describeLimit, fileUrl, hasNoLimits } from '../agents'
+import { describeLimit, fileUrl, hasNoLimits, resultsPath } from '../agents'
 import ProblemNote from '../components/ProblemNote.vue'
 
 const { answer: agents, problem, updatedAt, ask } = usePolling<AgentFile[]>('/api/agents', () => CALM_MS)
@@ -18,6 +19,7 @@ const { answer: agents, problem, updatedAt, ask } = usePolling<AgentFile[]>('/ap
         <h2 :id="`agent-${name}`">{{ name }}</h2>
         <p v-if="definition">{{ definition.description }}</p>
       </div>
+      <RouterLink class="btn" :to="resultsPath(name)">See the results<span class="sr"> of {{ name }}</span></RouterLink>
       <a class="btn" :href="fileUrl(name)" target="_blank" rel="noopener">Open on GitHub<span class="sr">: {{ name }}, in a new tab</span></a>
     </header>
     <div v-if="!definition">

@@ -156,7 +156,8 @@ The first command only shows the issues. The second one reads them every 60 seco
 - **An issue is approved** when it is open, was written by the owner of the repository and has the label `agent`. So add the label only when the work can start. Any other issue is left out, with the reason. The worker will check it again before it starts.
 - **Each issue is published once**, also after a restart. The table `requests` of Postgres remembers it, so removing the label and adding it again does not start the issue again. For that, [send it back](#look-at-the-failed-tasks) if it failed, or use `run`.
 - **If GitHub, Postgres or Kafka stops**, the process says so and tries again in the next read. What was not published waits in Postgres.
-- **It needs no public address**, because it asks GitHub. Its token can only read issues, unless it also reads [Jira](#take-requests-from-jira).
+- **It needs no public address**, because it asks GitHub. The token for the issues can only read them, and also pull requests when it reads [Jira](#take-requests-from-jira).
+- **It also asks how the pull requests of the agents ended**, for the [results of each agent](#see-the-runs-in-the-browser), with another token that only reads them. It asks again every 10 minutes while one is open, every day after it was closed, and never after a merge.
 - **If the data of Kafka is lost**, start it once with `--publish-again`. It publishes again every request that did not end.
 
 ### Take requests from Jira
@@ -293,6 +294,7 @@ Only one of the two can use the port. For the second one, choose another port wi
 - **Answer the plans in Approvals.** It has all the plans that wait, and the ones that you answered in the last 7 days. Only the first answer to a plan counts, also when you click twice or have two tabs open. See [approve a plan first](#approve-a-plan-first).
 - **Continue a run that stopped** with the button on its page, which also shows what is left of [its limits](#guardrails). A worker goes on from the step that failed, and the steps that ended do not run again. Two clicks continue it once. There is no button when the guardrails refused the run, when it has no budget left, or in a dry run. The page then says why, and shows the command to use after you solve it, if there is one.
 - **See the agents** with their description, model, version, prompt, tools and limits. A limit that a definition does not have is the maximum of the [guardrails](#guardrails). A file that is not valid appears with its error. The page only reads: a change goes through a pull request, and each agent has a link to its file on GitHub. With Docker, these are the files in the image, which the workers use too, so a change appears after `docker compose up -d --build`.
+- **See the results of an agent**, from its card: the runs of each version, with the cost, the failures, the rounds of review, and how many pull requests were merged or closed. Two versions appear side by side, and each average says how many runs it has. The versions worked on different issues, so the numbers do not say which one is better. The `source` finds out how a pull request ended, so it says "not checked yet" until the source runs.
 - **A filter stays in the address**, such as <http://127.0.0.1:4100/?state=failed>, so you can keep it as a bookmark.
 
 ### Read the runs from the local API

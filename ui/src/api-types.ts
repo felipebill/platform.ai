@@ -104,6 +104,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agents/{agent}/results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Agent Results
+         * @description What each version of the agent did in its runs. An agent without a file can still have some.
+         */
+        get: operations["read_agent_results_api_agents__agent__results_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/plans": {
         parameters: {
             query?: never;
@@ -188,6 +208,44 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AgentResults */
+        AgentResults: {
+            /** Agent */
+            agent: string;
+            /** Current */
+            current: string | null;
+            /** Versions */
+            versions: components["schemas"]["VersionResults"][];
+        };
+        /**
+         * AgentRun
+         * @description What one version of the agent did in one run.
+         */
+        AgentRun: {
+            /** Id */
+            id: string;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** State */
+            state: ("waiting for a person" | "failed" | "stopped" | "trying again" | "running" | "waiting" | "finished" | "cancelled") | null;
+            /** Issue */
+            issue: number | null;
+            /** Title */
+            title: string;
+            /** Cost */
+            cost: number | null;
+            /** Repository */
+            repository: string | null;
+            /** Pull Request */
+            pull_request: number | null;
+            /** Pull Request State */
+            pull_request_state: ("open" | "merged" | "closed" | "unknown") | null;
+            /** Reviews */
+            reviews: number | null;
+        };
         /** Answer */
         Answer: {
             /** Plan */
@@ -554,6 +612,13 @@ export interface components {
             /** Context */
             ctx?: Record<string, never>;
         };
+        /** VersionResults */
+        VersionResults: {
+            /** Version */
+            version: string | null;
+            /** Runs */
+            runs: components["schemas"]["AgentRun"][];
+        };
     };
     responses: never;
     parameters: never;
@@ -694,6 +759,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DefinitionFile"][];
+                };
+            };
+        };
+    };
+    read_agent_results_api_agents__agent__results_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentResults"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

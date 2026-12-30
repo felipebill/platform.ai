@@ -28,6 +28,7 @@ from .errors import AgentError, NotWaitingError, ServiceError
 from .graph import describe
 from .log import say, warn
 from .messages import MAX_MESSAGES, Conversation
+from .results import AgentResults, read_results
 from .runs import STATES, Run, Runs, State, Step
 
 HOST = "127.0.0.1"
@@ -39,6 +40,7 @@ MAX_STEPS = 10_000
 MAX_ANSWER = 4000
 
 RunId = Annotated[str, Path(pattern=r"^[\w-]{1,64}$")]
+AgentName = RunId
 # The largest number of the database.
 MessageNumber = Annotated[int, Query(ge=0, le=2**31 - 1)]
 
@@ -183,6 +185,14 @@ def create_app(
         """The definition of each agent, or what is wrong with its file."""
         found = read_definitions(definitions) if definitions else []
         return _clean(found, clean, list[DefinitionFile])
+
+    @app.get("/api/agents/{agent}/results")
+    def read_agent_results(agent: AgentName) -> AgentResults:
+        """What each version of the agent did in its runs. An agent without a file can still have some."""
+        files = read_definitions(definitions) if definitions else []
+        with open_runs() as runs:
+            found = read_results(runs, agent, files)
+        return _clean(found, clean)
 
     @app.get("/api/plans")
     def read_all_plans() -> list[PlanToAnswer]:

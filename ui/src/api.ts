@@ -16,6 +16,8 @@ export type Stop = components['schemas']['Stop']
 export type Continued = components['schemas']['Continued']
 export type AgentFile = components['schemas']['DefinitionFile']
 export type Limit = components['schemas']['Limit']
+export type AgentResults = components['schemas']['AgentResults']
+export type AgentRun = components['schemas']['AgentRun']
 export type Graph = components['schemas']['Graph']
 
 /** While something works, and while nothing does. */

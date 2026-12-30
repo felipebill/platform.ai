@@ -1,8 +1,10 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import type { AgentFile, Limit } from '../src/api'
 import { describeLimit } from '../src/agents'
 import AgentList from '../src/pages/AgentList.vue'
+import { routes } from '../src/router'
 
 const fetched = vi.fn<(path: string) => Promise<Response>>()
 let page: VueWrapper
@@ -24,7 +26,8 @@ const makeAgent = (name: string, changes: Partial<AgentFile['definition']> = {})
 
 async function open(...agents: AgentFile[]) {
   fetched.mockImplementation(async () => Response.json(agents))
-  page = mount(AgentList, { attachTo: document.body })
+  const router = createRouter({ history: createMemoryHistory(), routes })
+  page = mount(AgentList, { global: { plugins: [router] }, attachTo: document.body })
   await flushPromises()
 }
 
@@ -47,7 +50,7 @@ test('an agent shows its whole definition and a link to its file', async () => {
     expect(text).toContain(part)
   // The prompt is a text, and never HTML.
   expect(page.get('pre').element.textContent).toBe('# Prompt\n<b>Read</b> the issue.')
-  expect(page.get('.agent a').attributes('href')).toBe(
+  expect(page.get('.agent a[target]').attributes('href')).toBe(
     'https://github.com/felipebill/platform.ai/blob/main/agents/definitions/coder.yaml',
   )
   const [cost, attempts] = page.findAll('.limits > div').map((one) => one.text())

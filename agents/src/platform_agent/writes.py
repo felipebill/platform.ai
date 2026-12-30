@@ -19,6 +19,8 @@ from .hiding import hide_secrets
 from .log import current
 
 Kind = Literal["branch", "commit", "pull request", "text of the pull request", "label", "comment", "issue"]
+# `unknown` is one that GitHub did not give.
+PullRequestState = Literal["open", "merged", "closed", "unknown"]
 
 _TABLE = """
 SELECT pg_advisory_xact_lock(124);
@@ -41,6 +43,25 @@ CREATE TABLE IF NOT EXISTS github_writes (
 );
 CREATE INDEX IF NOT EXISTS github_writes_run_id ON github_writes (run_id);
 CREATE INDEX IF NOT EXISTS github_writes_pull_request ON github_writes (pull_request);
+CREATE TABLE IF NOT EXISTS pull_request_states (
+    repository text NOT NULL,
+    number integer NOT NULL,
+    state text NOT NULL CHECK (state IN ('open', 'merged', 'closed', 'unknown')),
+    checked_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (repository, number)
+);
+"""
+
+# A merge is final. A person can open a closed one again, so it is still asked, but less often.
+_TO_CHECK = """
+SELECT w.pull_request FROM (
+    SELECT DISTINCT repository, pull_request FROM github_writes
+    WHERE repository = %s AND pull_request IS NOT NULL
+) w LEFT JOIN pull_request_states p ON p.repository = w.repository AND p.number = w.pull_request
+WHERE p.state IS NULL
+    OR p.state IN ('open', 'unknown') AND p.checked_at < now() - interval '10 minutes'
+    OR p.state = 'closed' AND p.checked_at < now() - interval '1 day'
+ORDER BY p.checked_at NULLS FIRST, w.pull_request LIMIT 20
 """
 
 _NEWEST = """
@@ -134,6 +155,19 @@ class PostgresWrites:
 
     def last(self, count: int) -> list[Saved]:
         return self._read("true ORDER BY id DESC LIMIT %s", (count,))[::-1]
+
+    def pull_requests_to_check(self, repo: str) -> list[int]:
+        """The ones of our runs whose end is not known yet. Only some, so that a read stays short."""
+        with _explained():
+            return [number for (number,) in self.connection.execute(_TO_CHECK, (repo.lower(),))]
+
+    def save_pull_request(self, repo: str, number: int, state: PullRequestState) -> None:
+        query = """
+            INSERT INTO pull_request_states (repository, number, state) VALUES (%s, %s, %s)
+            ON CONFLICT (repository, number) DO UPDATE SET state = excluded.state, checked_at = now()
+        """
+        with _explained():
+            self.connection.execute(query, (repo.lower(), number, state))
 
     def _read(self, condition: str, values: tuple[object, ...]) -> list[Saved]:
         columns = ", ".join(field.name for field in fields(Saved))

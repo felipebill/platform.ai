@@ -714,14 +714,14 @@ def test_a_run_without_the_lock_does_not_pay_for_the_next_step(gateway, work, cl
 @pytest.mark.parametrize("key", ["x", '["slack","me/app","12"]', '["github","me/app","x"]', '["github"]'])
 def test_a_task_that_is_not_an_issue_is_ignored(gateway, work, requests, key, capsys):  # noqa: F811
     with pytest.raises(AgentError, match="not an issue of GitHub"):
-        cli._issue(work.model_copy(update={"task_key": key}))
+        cli.issue_of_request(work.model_copy(update={"task_key": key}))
 
 
 def test_the_address_of_the_database_can_change_in_a_container():
     env = {"PLATFORM_DATABASE_URL": "postgresql://me:p%40ss@127.0.0.1:5433/platform?sslmode=disable"}
-    assert cli._database_url(env) == env["PLATFORM_DATABASE_URL"]
+    assert cli.database_url_of(env) == env["PLATFORM_DATABASE_URL"]
     env["PLATFORM_DATABASE_ADDRESS"] = "postgres:5432"
-    assert cli._database_url(env) == "postgresql://me:p%40ss@postgres:5432/platform?sslmode=disable"
+    assert cli.database_url_of(env) == "postgresql://me:p%40ss@postgres:5432/platform?sslmode=disable"
 
 
 def test_a_worker_needs_redis(gateway, monkeypatch):  # noqa: F811
@@ -732,4 +732,4 @@ def test_a_worker_needs_redis(gateway, monkeypatch):  # noqa: F811
 
 def test_an_event_can_be_read_by_the_worker():
     text = event("1", task_key("me/app", 12)).to_json()
-    assert cli._issue(RequestEvent.from_json(text)) == ("me/app", 12)
+    assert cli.issue_of_request(RequestEvent.from_json(text)) == ("me/app", 12)

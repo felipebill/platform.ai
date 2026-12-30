@@ -16,7 +16,7 @@ from platform_agent.spending import open_model_calls
 from platform_agent.tokens import Tokens
 from test_checkpoints import DATABASE_URL, continue_run, stop
 from test_definitions import DEFINITION, PROMPT, write_definition
-from test_run import PROPOSAL, gateway, read  # noqa: F401 - a fixture
+from test_run import PROPOSAL, gateway, read, use  # noqa: F401 - a fixture
 
 AGENT = Agent("coder", "Prompt", ("get_file_contents",), "default", "Writes.", {"max_cost": 0.5})
 needs_postgres = pytest.mark.skipif(not DATABASE_URL, reason="TEST_DATABASE_URL is not set")
@@ -99,8 +99,8 @@ def test_lists_the_definitions_of_the_checkout(definitions, monkeypatch, capsys)
 
 @needs_postgres
 def test_shows_a_run_and_the_content_of_a_version(gateway, monkeypatch, capsys):  # noqa: F811
-    monkeypatch.setattr(cli, "open_model_calls", lambda _: open_model_calls(DATABASE_URL))
-    monkeypatch.setattr(cli, "open_run_attempts", lambda _: open_run_attempts(DATABASE_URL))
+    use(monkeypatch, "open_model_calls", lambda _: open_model_calls(DATABASE_URL))
+    use(monkeypatch, "open_run_attempts", lambda _: open_run_attempts(DATABASE_URL))
     with open_model_calls(DATABASE_URL) as calls:
         calls.connection.execute("DELETE FROM model_calls WHERE run_id = '1-versions'")
         calls.add("1-versions", "coder", "model", Tokens(1), 0.1)

@@ -12,7 +12,7 @@ from platform_agent.writes import Write, WriteRecorder, open_writes
 from test_approval import code, waiting  # noqa: F401 - a fixture
 from test_checkpoints import DATABASE_URL, continue_run, saved, stop  # noqa: F401 - a fixture
 from test_publish import LOST_ANSWER, STOPPED, UPDATE
-from test_run import gateway, read  # noqa: F401 - a fixture
+from test_run import gateway, read, use  # noqa: F401 - a fixture
 
 needs_postgres = pytest.mark.skipif(not DATABASE_URL, reason="TEST_DATABASE_URL is not set")
 PULL = "https://github.com/me/app/pull/50"
@@ -23,7 +23,7 @@ def store(gateway, monkeypatch):  # noqa: F811
     """The real table, and only for this test."""
     if not DATABASE_URL:
         pytest.skip("TEST_DATABASE_URL is not set")
-    monkeypatch.setattr(cli, "open_writes", lambda _: open_writes(DATABASE_URL))
+    use(monkeypatch, "open_writes", lambda _: open_writes(DATABASE_URL))
     with open_writes(DATABASE_URL) as writes:
         writes.connection.execute("DELETE FROM github_writes")
         yield writes
@@ -217,7 +217,7 @@ def test_recent_writes_show_the_newest_requested_count(store, monkeypatch, capsy
     ],
 )
 def test_invalid_last_is_a_command_line_error(monkeypatch, capsys, arguments):
-    monkeypatch.setattr(cli, "_database_url", lambda _: pytest.fail("should not need a database"))
+    use(monkeypatch, "database_url_of", lambda _: pytest.fail("should not need a database"))
     with pytest.raises(SystemExit) as result:
         show(monkeypatch, capsys, *arguments)
     assert result.value.code == 2

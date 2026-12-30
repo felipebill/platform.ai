@@ -13,7 +13,7 @@ from platform_agent.guardrails import MAX_CALL_RETRIES, MAX_REVIEWS
 from platform_agent.runtime import Agent, Harness
 from platform_agent.spending import AgentUse
 from test_review import REJECTED
-from test_run import PROPOSAL, gateway, read  # noqa: F401 - a fixture
+from test_run import PROPOSAL, gateway, read, use  # noqa: F401 - a fixture
 
 
 @pytest.fixture
@@ -112,7 +112,7 @@ def test_the_command_shows_the_configuration(gateway, options, monkeypatch, caps
     calls = SimpleNamespace(
         uses=lambda run: [AgentUse("coder", "v", "p", "m", 1, 0.1, None)], version=lambda of: None
     )
-    monkeypatch.setattr(cli, "open_model_calls", lambda url: nullcontext(calls))
+    use(monkeypatch, "open_model_calls", lambda url: nullcontext(calls))
     capsys.readouterr()
     monkeypatch.setattr("sys.argv", ["platform-agent", "versions", run_id])
     cli.main()

@@ -3,12 +3,15 @@
 from contextlib import nullcontext
 from datetime import datetime, timezone
 from importlib.metadata import version
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from platform_agent import cli
 from platform_agent.attempts import Failure
 from platform_agent.events import RequestEvent, make_task_key
+from platform_agent.guardrails import MAX_FILE_BYTES
+from test_run import use
 
 
 def test_version_without_gateway(monkeypatch, tmp_path, capsys):
@@ -56,8 +59,8 @@ def test_failed_lists_the_requested_tasks(monkeypatch, tmp_path, capsys, argumen
     monkeypatch.setattr("sys.argv", ["platform-agent", "failed", *arguments])
     monkeypatch.setattr(cli, "ENV_FILE", tmp_path / ".env")
     monkeypatch.setenv("PLATFORM_LOG", "text")
-    monkeypatch.setattr(cli, "_database_url", lambda _: "unused")
-    monkeypatch.setattr(cli, "open_requests", lambda _: nullcontext(SimpleNamespace(failed=lambda: failures)))
+    use(monkeypatch, "database_url_of", lambda _: "unused")
+    use(monkeypatch, "open_requests", lambda _: nullcontext(SimpleNamespace(failed=lambda: failures)))
 
     cli.main()
 
@@ -69,10 +72,18 @@ def test_failed_lists_the_requested_tasks(monkeypatch, tmp_path, capsys, argumen
 @pytest.mark.parametrize("value", ["0", "-1", "abc"])
 def test_failed_rejects_invalid_last_before_database_access(monkeypatch, capsys, value):
     monkeypatch.setattr("sys.argv", ["platform-agent", "failed", "--last", value])
-    monkeypatch.setattr(cli, "_database_url", lambda _: pytest.fail("should not need a database"))
+    use(monkeypatch, "database_url_of", lambda _: pytest.fail("should not need a database"))
 
     with pytest.raises(SystemExit) as result:
         cli.main()
 
     assert result.value.code == 2
     assert "error: argument --last: must be a positive integer" in capsys.readouterr().err
+
+
+def test_the_agents_can_read_all_the_code():
+    """A file that is too large made the coder deliver only the tests of an issue."""
+    folder = Path(cli.__file__).parents[2]
+    files = [path for name in ("src", "tests", "definitions") for path in (folder / name).rglob("*.*")]
+    large = [path.name for path in files if path.suffix != ".pyc" and path.stat().st_size > MAX_FILE_BYTES]
+    assert large == []

@@ -14,7 +14,7 @@ import yaml
 from langchain_core.tracers.langchain import wait_for_all_tracers
 from langgraph.checkpoint.memory import InMemorySaver
 from langsmith.utils import get_env_var
-from platform_agent import cli, graph, runtime, tools
+from platform_agent import cli, graph, runtime, showing, tools
 from platform_agent.coder import Proposal, check_proposal, check_title
 from platform_agent.definitions import load_named_agent
 from platform_agent.errors import AgentError
@@ -54,6 +54,13 @@ TEST_PROMPT = "# Test coder\n\nRead before writing.\n"
 
 
 APPROVED = {"approved": True, "problems": []}
+
+
+def use(monkeypatch, name, value):
+    """Change a function in every module of the command line that uses it."""
+    for module in (cli, showing):
+        if hasattr(module, name):
+            monkeypatch.setattr(module, name, value)
 
 
 def read(*paths):
@@ -506,17 +513,17 @@ def gateway(monkeypatch, tmp_path):
     server.checkpoints = InMemorySaver()
     server.model_calls = FakeModelCalls()
     server.attempts = FakeAttempts()
-    monkeypatch.setattr(cli, "open_model_calls", lambda url: nullcontext(server.model_calls))
+    use(monkeypatch, "open_model_calls", lambda url: nullcontext(server.model_calls))
     monkeypatch.setattr(cli, "open_cancellations", lambda url: nullcontext(FakeCancellations()))
-    monkeypatch.setattr(cli, "open_pauses", lambda url: nullcontext(FakePauses()))
-    monkeypatch.setattr(cli, "open_run_attempts", lambda url: nullcontext(server.attempts))
+    use(monkeypatch, "open_pauses", lambda url: nullcontext(FakePauses()))
+    use(monkeypatch, "open_run_attempts", lambda url: nullcontext(server.attempts))
     monkeypatch.setattr(cli, "open_answers", lambda url: nullcontext(FakeAnswers()))
     server.history = FakeHistory()
-    monkeypatch.setattr(cli, "open_history", lambda url: nullcontext(server.history))
+    use(monkeypatch, "open_history", lambda url: nullcontext(server.history))
     server.record = FakeWrites()
-    monkeypatch.setattr(cli, "open_writes", lambda url: nullcontext(server.record))
+    use(monkeypatch, "open_writes", lambda url: nullcontext(server.record))
     server.events = FakeEvents()
-    monkeypatch.setattr(cli, "open_conversations", lambda url: nullcontext(server.events))
+    use(monkeypatch, "open_conversations", lambda url: nullcontext(server.events))
     # The same retries, without waiting.
     monkeypatch.setattr(graph, "RETRY", graph.RETRY._replace(initial_interval=0))
     monkeypatch.setattr(runtime, "CALL_RETRIES", 0)

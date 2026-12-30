@@ -1,5 +1,5 @@
 """The local API and the pages that read it (ADR 0007). It changes little: the answer to a plan, a run that
-stopped, and the pause of all the agents.
+stopped, the pause of all the agents, and an agent, which goes through a pull request.
 
 Any page that is open in the browser can send a request to this machine. So being local is not a
 protection, and `OnlyThisSite` refuses what does not come from our own address.
@@ -16,17 +16,28 @@ from typing import Annotated, Any, Protocol, Self, TypeVar
 import uvicorn
 from fastapi import FastAPI, HTTPException, Path, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, TypeAdapter, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictFloat,
+    StrictInt,
+    TypeAdapter,
+    model_validator,
+)
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .answers import Answer
 from .approvals import PlanToAnswer, read_plans
 from .continuing import Continued, Stop, read_stop
-from .definitions import DefinitionFile, read_definitions
+from .definitions import MAX_LIMITS, DefinitionFile, read_definitions
 from .details import StepDetails
-from .errors import AgentError, NotWaitingError, ServiceError
+from .editing import AgentChange, AgentForm, OpenedPullRequest
+from .errors import AgentError, ChangedError, NotWaitingError, ServiceError
 from .graph import describe
+from .guardrails import ALLOWED_TOOLS, MAX_FILE_BYTES
 from .log import say, warn
 from .messages import MAX_MESSAGES, Conversation
 from .pauses import Pause, find_pause
@@ -62,6 +73,9 @@ HEADERS = {
 
 
 Read = TypeVar("Read")
+
+
+CHANGED: dict[int | str, dict[str, Any]] = {409: {"description": "It changed on GitHub"}}
 
 
 class GraphStep(BaseModel):
@@ -130,6 +144,45 @@ class NewPause(BaseModel):
     paused: StrictBool
 
 
+class MaximumLimit(BaseModel):
+    name: str
+    maximum: float
+    # Only the cost can have decimals.
+    is_whole: bool
+
+
+class AgentOptions(BaseModel):
+    """What a definition can have. It comes from the guardrails, which also check it."""
+
+    tools: list[str]
+    limits: list[MaximumLimit]
+
+
+class SentAgent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: Annotated[str, Field(max_length=100)]
+    description: Annotated[str, Field(max_length=500)]
+    model: Annotated[str, Field(max_length=200)]
+    prompt: Annotated[str, Field(max_length=MAX_FILE_BYTES)]
+    tools: Annotated[list[Annotated[str, Field(max_length=100)]], Field(max_length=50)]
+    limits: dict[str, StrictInt | StrictFloat]
+    base: Annotated[str, Field(pattern=r"^([0-9a-f]{16})?$")]
+
+    def form(self) -> AgentForm:
+        return AgentForm(**self.model_dump())
+
+
+class AgentEditor(Protocol):
+    """Reads the agents on GitHub, and opens a pull request to change one."""
+
+    def read(self, name: str) -> AgentForm | None: ...
+
+    def check(self, form: AgentForm) -> AgentChange: ...
+
+    def open(self, form: AgentForm) -> OpenedPullRequest: ...
+
+
 class SaveAnswer(Protocol):
     def __call__(self, run_id: str, code: str, *, approved: bool, text: str) -> Answer: ...
 
@@ -143,12 +196,13 @@ def create_app(
     continue_run: Callable[[str, str], Continued] | None = None,
     definitions: FilePath | None = None,
     set_pause: Callable[[bool], Pause | None] | None = None,
+    editor: AgentEditor | None = None,
 ) -> FastAPI:
     """`clean` takes the keys and tokens out of a text. `pages` is the folder with the built pages,
     and `definitions` the one with the agents.
 
-    Only `save_answer`, `continue_run` and `set_pause` change something. The first one gives back the
-    answer that counts, and the last one the pause that is there now.
+    Only `save_answer`, `continue_run`, `set_pause` and `editor` change something. The first one gives
+    back the answer that counts, and `set_pause` the pause that is there now.
     """
     # The page with the documentation would load its scripts from another site.
     app = FastAPI(title="platform.ai", docs_url=None, redoc_url=None, openapi_url="/api/openapi.json")
@@ -156,7 +210,8 @@ def create_app(
     graph = Graph.model_validate(describe())
 
     @app.exception_handler(ServiceError)
-    def explain(request: Request, error: ServiceError) -> JSONResponse:
+    @app.exception_handler(AgentError)
+    def explain(request: Request, error: AgentError) -> JSONResponse:
         # Its text can have internal details, so it goes only to the terminal.
         warn(str(error))
         return JSONResponse({"detail": "a service did not answer. The terminal says why"}, 503)
@@ -202,6 +257,40 @@ def create_app(
         """The definition of each agent, or what is wrong with its file."""
         found = read_definitions(definitions) if definitions else []
         return _clean(found, clean, list[DefinitionFile])
+
+    @app.get("/api/agent-options")
+    def read_agent_options() -> AgentOptions:
+        """The tools and the maximum limits that an agent can have."""
+        limits = [
+            MaximumLimit(name=name, maximum=maximum, is_whole=name != "max_cost")
+            for name, maximum in MAX_LIMITS.items()
+        ]
+        return AgentOptions(tools=sorted(ALLOWED_TOOLS), limits=limits)
+
+    @app.get("/api/agents/{agent}/form", responses=CHANGED)
+    def read_agent_form(agent: AgentName) -> AgentForm:
+        """The agent as it is on GitHub, which can be newer than the one of this machine."""
+        with _changed(clean):
+            found = _only_with(editor).read(agent)
+        if found is None:
+            raise HTTPException(404, f"there is no agent {agent} on GitHub")
+        return _clean(found, clean)
+
+    @app.post("/api/agents/check", responses=CHANGED)
+    def check_agent(sent: SentAgent) -> AgentChange:
+        """What is wrong in each field or, if nothing is, the changes of each file. It writes nothing."""
+        with _changed(clean):
+            return _clean(_only_with(editor).check(sent.form()), clean)
+
+    @app.post("/api/agents", responses=CHANGED)
+    def change_agent(sent: SentAgent) -> OpenedPullRequest:
+        """Open a pull request that creates or changes an agent. Nothing else is written."""
+        found = _only_with(editor)
+        with _changed(clean):
+            if problems := found.check(sent.form()).problems:
+                text = "; ".join(f"{one.field}: {one.text}" if one.field else one.text for one in problems)
+                raise HTTPException(422, clean(text))
+            return found.open(sent.form())
 
     @app.get("/api/agents/{agent}/results")
     def read_agent_results(agent: AgentName) -> AgentResults:
@@ -283,6 +372,20 @@ def create_app(
     if pages:
         _add_pages(app, pages.resolve())
     return app
+
+
+def _only_with(editor: AgentEditor | None) -> AgentEditor:
+    if editor is None:
+        raise HTTPException(405, "this server only reads")
+    return editor
+
+
+@contextmanager
+def _changed(clean: Callable[[str], str]) -> Iterator[None]:
+    try:
+        yield
+    except ChangedError as error:
+        raise HTTPException(409, clean(str(error))) from error
 
 
 def _add_pages(app: FastAPI, folder: FilePath) -> None:

@@ -16,6 +16,8 @@ GITHUB_API = "https://api.github.com"
 PERMISSIONS = {"contents": "write", "pull_requests": "write", "issues": "read"}
 # For the tools of the agents. Only our own code publishes.
 READ_FILES_PERMISSIONS = {"contents": "read"}
+# For a change in an agent, which a person makes in the pages.
+EDIT_PERMISSIONS = {"contents": "write", "pull_requests": "write"}
 # For the source of the queue, which only looks for approved issues.
 READ_ISSUES_PERMISSIONS = {"issues": "read"}
 # For the results of the agents, which say how each pull request ended.

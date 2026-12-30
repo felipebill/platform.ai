@@ -858,8 +858,12 @@ def test_nobody_changes_a_write_from_the_page(server):
     assert server.send({}, "/api/writes") == 405
 
 
-def test_nobody_changes_an_agent_from_the_page(server):
-    assert server.send({"model": "other"}, "/api/agents") == 405
+def test_an_agent_only_changes_through_its_editor(server):
+    """The tests of the editor are in `test_editing.py`. This server has none."""
+    assert server.send({"model": "other"}, "/api/agents") == 422
+    texts = dict.fromkeys(("name", "description", "model", "prompt", "base"), "")
+    assert server.send({**texts, "tools": [], "limits": {}}, "/api/agents") == 405
+    assert server.send({"model": "other"}, "/api/agents/coder") == 405
 
 
 def test_the_command_reads_the_runs_without_redis(server, command, monkeypatch):

@@ -1,18 +1,21 @@
 """Load the YAML agent format from ADR 0003."""
 
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
+from typing import Any
 
 import yaml
 
 from . import guardrails
 from .errors import AgentError, Refused
+from .keys import PLATFORM, key_variable
 from .runtime import Agent
 
 _TEXT_FIELDS = ("name", "description", "model", "prompt")
 _FIELDS = (*_TEXT_FIELDS, "tools", "limits")
-_MAX_LIMITS = {
+MAX_LIMITS = {
     "max_attempts": guardrails.MAX_ATTEMPTS,
     "max_model_calls": guardrails.MAX_MODEL_CALLS,
     "max_tool_calls": guardrails.MAX_TOOL_CALLS,
@@ -66,7 +69,7 @@ def _read(path: Path) -> DefinitionFile:
         return DefinitionFile(path.stem, None, str(error).removeprefix(f"{path}: "))
     limits = [
         Limit(name, agent.limits.get(name, maximum), name in agent.limits)
-        for name, maximum in _MAX_LIMITS.items()
+        for name, maximum in MAX_LIMITS.items()
     ]
     definition = Definition(
         agent.description, agent.model, agent.version, agent.prompt, list(agent.tools), limits
@@ -92,56 +95,80 @@ def load_agent(path: str | Path) -> Agent:
         raise AgentError(f"{path}: cannot read YAML definition: {error}") from error
     if not isinstance(data, dict):
         raise AgentError(f"{path}: expected a mapping of definition fields")
-    for key in data:
-        if key not in _FIELDS:
-            raise AgentError(f"{path}: {key!r}: unknown field")
-    for key in _FIELDS:
-        if key not in data:
-            raise AgentError(f"{path}: {key}: required field is missing")
-    for key in _TEXT_FIELDS:
-        if not isinstance(data[key], str) or not data[key].strip():
-            raise AgentError(f"{path}: {key}: expected non-empty text")
-
-    tools = data["tools"]
-    if not isinstance(tools, list) or not all(isinstance(name, str) for name in tools):
-        raise AgentError(f"{path}: tools: expected a list of tool names")
-    try:
-        guardrails.check_tools(tools)
-    except Refused as error:
-        raise Refused(f"{path}: tools: {error}") from error
-
-    limits = data["limits"]
-    if not isinstance(limits, dict):
-        raise AgentError(f"{path}: limits: expected a mapping of limit names to numbers")
-    for key, value in limits.items():
-        if key not in _MAX_LIMITS:
-            raise AgentError(f"{path}: limits: {key!r}: unknown field")
-        maximum = _MAX_LIMITS[key]
-        types = (int, float) if key == "max_cost" else (int,)
-        if type(value) not in types:
-            expected = "a number" if key == "max_cost" else "an integer"
-            raise AgentError(f"{path}: limits.{key}: expected {expected}")
-        if not 0 <= value <= maximum:
-            raise Refused(f"{path}: limits.{key}: must be between 0 and {maximum}")
+    for _, error in find_problems(data):
+        raise type(error)(f"{path}: {error}") from error
 
     return Agent(
         name=data["name"],
         description=data["description"],
         model=data["model"],
         prompt=_read_prompt(path, data["prompt"]),
-        tools=tuple(tools),
-        limits=MappingProxyType(limits),
+        tools=tuple(data["tools"]),
+        limits=MappingProxyType(data["limits"]),
+    )
+
+
+def find_problems(data: Mapping[Any, Any]) -> Iterator[tuple[str, AgentError]]:
+    """All that is wrong in the fields of a definition, with the name of each one.
+
+    The form of the pages uses it too, so a file that it writes is always one that can be read.
+    """
+    for key in data:
+        if key not in _FIELDS:
+            yield str(key), AgentError(f"{key!r}: unknown field")
+    for key in _FIELDS:
+        if key not in data:
+            yield key, AgentError(f"{key}: required field is missing")
+    for key in _TEXT_FIELDS:
+        if key in data and (not isinstance(data[key], str) or not data[key].strip()):
+            yield key, AgentError(f"{key}: expected non-empty text")
+    if isinstance(name := data.get("name"), str) and key_variable(name) == key_variable(PLATFORM):
+        yield "name", Refused(f"name: an agent named {name!r} would use the key that writes to GitHub")
+    if "tools" in data:
+        yield from _find_problems_of_tools(data["tools"])
+    if "limits" in data:
+        yield from _find_problems_of_limits(data["limits"])
+
+
+def _find_problems_of_tools(tools: object) -> Iterator[tuple[str, AgentError]]:
+    if not isinstance(tools, list) or not all(isinstance(name, str) for name in tools):
+        yield "tools", AgentError("tools: expected a list of tool names")
+        return
+    try:
+        guardrails.check_tools(tools)
+    except Refused as error:
+        yield "tools", Refused(f"tools: {error}")
+
+
+def _find_problems_of_limits(limits: object) -> Iterator[tuple[str, AgentError]]:
+    if not isinstance(limits, dict):
+        yield "limits", AgentError("limits: expected a mapping of limit names to numbers")
+        return
+    for key, value in limits.items():
+        if key not in MAX_LIMITS:
+            yield "limits", AgentError(f"limits: {key!r}: unknown field")
+            continue
+        maximum = MAX_LIMITS[key]
+        types = (int, float) if key == "max_cost" else (int,)
+        if type(value) not in types:
+            expected = "a number" if key == "max_cost" else "an integer"
+            yield f"limits.{key}", AgentError(f"limits.{key}: expected {expected}")
+        elif not 0 <= value <= maximum:
+            yield f"limits.{key}", Refused(f"limits.{key}: must be between 0 and {maximum}")
+
+
+def is_prompt_name(name: str) -> bool:
+    """A Markdown file in the folder of the definition."""
+    return (
+        Path(name).name == name
+        and name.isprintable()
+        and not any(character in name for character in "\\:")
+        and Path(name).suffix.lower() == ".md"
     )
 
 
 def _read_prompt(definition: Path, name: str) -> str:
-    prompt = Path(name)
-    if (
-        prompt.name != name
-        or not name.isprintable()
-        or any(character in name for character in "\\:")
-        or prompt.suffix.lower() != ".md"
-    ):
+    if not is_prompt_name(name):
         raise AgentError(f"{definition}: prompt: expected a Markdown file next to the definition")
     try:
         folder = definition.parent.resolve()

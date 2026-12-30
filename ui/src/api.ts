@@ -21,6 +21,10 @@ export type AgentRun = components['schemas']['AgentRun']
 export type Write = components['schemas']['ShownWrite']
 export type WriteState = Write['state']
 export type WriteList = components['schemas']['WriteList']
+export type AgentForm = components['schemas']['AgentForm']
+export type AgentChange = components['schemas']['AgentChange']
+export type AgentOptions = components['schemas']['AgentOptions']
+export type OpenedPullRequest = components['schemas']['OpenedPullRequest']
 export type PauseState = components['schemas']['PauseState']
 export type Graph = components['schemas']['Graph']
 
@@ -40,13 +44,21 @@ export const continueRun = (runId: string, stop: string) =>
 /** All the agents, and not only one run. */
 export const setPause = (paused: boolean) => send<PauseState>('/api/pause', { paused })
 
+/** The agent as it is on GitHub, which can be newer than the one of this machine. */
+export const readAgent = (name: string) => read<AgentForm>(`/api/agents/${encodeURIComponent(name)}/form`, SLOW())
+export const readAgentOptions = () => read<AgentOptions>('/api/agent-options')
+export const checkAgent = (form: AgentForm) => send<AgentChange>('/api/agents/check', form)
+export const changeAgent = (form: AgentForm) => send<OpenedPullRequest>('/api/agents', form)
+
+/** What waits for another service, such as the queue or GitHub. */
+const SLOW = () => ({ signal: AbortSignal.timeout(3 * TIMEOUT_MS) })
+
 const send = <T>(path: string, body: unknown) =>
   read<T>(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-    // The server waits for the queue before it answers.
-    signal: AbortSignal.timeout(3 * TIMEOUT_MS),
+    ...SLOW(),
   })
 
 export function readMessages(runId: string, query: { after?: number; before?: number; search?: string }) {

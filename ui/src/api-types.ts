@@ -97,7 +97,71 @@ export interface paths {
          */
         get: operations["read_agents_api_agents_get"];
         put?: never;
+        /**
+         * Change Agent
+         * @description Open a pull request that creates or changes an agent. Nothing else is written.
+         */
+        post: operations["change_agent_api_agents_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Agent Options
+         * @description The tools and the maximum limits that an agent can have.
+         */
+        get: operations["read_agent_options_api_agent_options_get"];
+        put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agents/{agent}/form": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Agent Form
+         * @description The agent as it is on GitHub, which can be newer than the one of this machine.
+         */
+        get: operations["read_agent_form_api_agents__agent__form_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agents/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check Agent
+         * @description What is wrong in each field or, if nothing is, the changes of each file. It writes nothing.
+         */
+        post: operations["check_agent_api_agents_check_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -252,6 +316,42 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AgentChange */
+        AgentChange: {
+            /** Problems */
+            problems: components["schemas"]["FieldProblem"][];
+            /** Files */
+            files: components["schemas"]["FileChange"][];
+        };
+        /** AgentForm */
+        AgentForm: {
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /** Model */
+            model: string;
+            /** Prompt */
+            prompt: string;
+            /** Tools */
+            tools: string[];
+            /** Limits */
+            limits: {
+                [key: string]: number;
+            };
+            /** Base */
+            base: string;
+        };
+        /**
+         * AgentOptions
+         * @description What a definition can have. It comes from the guardrails, which also check it.
+         */
+        AgentOptions: {
+            /** Tools */
+            tools: string[];
+            /** Limits */
+            limits: components["schemas"]["MaximumLimit"][];
+        };
         /** AgentResults */
         AgentResults: {
             /** Agent */
@@ -362,6 +462,13 @@ export interface components {
             /** Problem */
             problem: string;
         };
+        /** FieldProblem */
+        FieldProblem: {
+            /** Field */
+            field: string;
+            /** Text */
+            text: string;
+        };
         /** FileChange */
         FileChange: {
             /** Path */
@@ -406,6 +513,15 @@ export interface components {
             /** Is Own */
             is_own: boolean;
         };
+        /** MaximumLimit */
+        MaximumLimit: {
+            /** Name */
+            name: string;
+            /** Maximum */
+            maximum: number;
+            /** Is Whole */
+            is_whole: boolean;
+        };
         /** NewAnswer */
         NewAnswer: {
             /** Plan */
@@ -422,6 +538,13 @@ export interface components {
         NewPause: {
             /** Paused */
             paused: boolean;
+        };
+        /** OpenedPullRequest */
+        OpenedPullRequest: {
+            /** Number */
+            number: number;
+            /** Url */
+            url: string;
         };
         /** Part */
         Part: {
@@ -577,6 +700,25 @@ export interface components {
         RunToContinue: {
             /** Stop */
             stop: string;
+        };
+        /** SentAgent */
+        SentAgent: {
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /** Model */
+            model: string;
+            /** Prompt */
+            prompt: string;
+            /** Tools */
+            tools: string[];
+            /** Limits */
+            limits: {
+                [key: string]: number;
+            };
+            /** Base */
+            base: string;
         };
         /** ShownWrite */
         ShownWrite: {
@@ -868,6 +1010,144 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DefinitionFile"][];
+                };
+            };
+        };
+    };
+    change_agent_api_agents_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SentAgent"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenedPullRequest"];
+                };
+            };
+            /** @description It changed on GitHub */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_agent_options_api_agent_options_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentOptions"];
+                };
+            };
+        };
+    };
+    read_agent_form_api_agents__agent__form_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentForm"];
+                };
+            };
+            /** @description It changed on GitHub */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_agent_api_agents_check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SentAgent"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentChange"];
+                };
+            };
+            /** @description It changed on GitHub */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

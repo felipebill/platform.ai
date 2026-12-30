@@ -207,6 +207,151 @@
             }
           }
         }
+      },
+      "post": {
+        "summary": "Change Agent",
+        "description": "Open a pull request that creates or changes an agent. Nothing else is written.",
+        "operationId": "change_agent_api_agents_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SentAgent"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenedPullRequest"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It changed on GitHub"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agent-options": {
+      "get": {
+        "summary": "Read Agent Options",
+        "description": "The tools and the maximum limits that an agent can have.",
+        "operationId": "read_agent_options_api_agent_options_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentOptions"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agents/{agent}/form": {
+      "get": {
+        "summary": "Read Agent Form",
+        "description": "The agent as it is on GitHub, which can be newer than the one of this machine.",
+        "operationId": "read_agent_form_api_agents__agent__form_get",
+        "parameters": [
+          {
+            "name": "agent",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[\\w-]{1,64}$",
+              "title": "Agent"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentForm"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It changed on GitHub"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agents/check": {
+      "post": {
+        "summary": "Check Agent",
+        "description": "What is wrong in each field or, if nothing is, the changes of each file. It writes nothing.",
+        "operationId": "check_agent_api_agents_check_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SentAgent"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentChange"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It changed on GitHub"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/agents/{agent}/results": {
@@ -634,6 +779,111 @@
   },
   "components": {
     "schemas": {
+      "AgentChange": {
+        "properties": {
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/FieldProblem"
+            },
+            "type": "array",
+            "title": "Problems"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/FileChange"
+            },
+            "type": "array",
+            "title": "Files"
+          }
+        },
+        "type": "object",
+        "required": [
+          "problems",
+          "files"
+        ],
+        "title": "AgentChange"
+      },
+      "AgentForm": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "prompt": {
+            "type": "string",
+            "title": "Prompt"
+          },
+          "tools": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Tools"
+          },
+          "limits": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Limits"
+          },
+          "base": {
+            "type": "string",
+            "title": "Base"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "description",
+          "model",
+          "prompt",
+          "tools",
+          "limits",
+          "base"
+        ],
+        "title": "AgentForm"
+      },
+      "AgentOptions": {
+        "properties": {
+          "tools": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Tools"
+          },
+          "limits": {
+            "items": {
+              "$ref": "#/components/schemas/MaximumLimit"
+            },
+            "type": "array",
+            "title": "Limits"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tools",
+          "limits"
+        ],
+        "title": "AgentOptions",
+        "description": "What a definition can have. It comes from the guardrails, which also check it."
+      },
       "AgentResults": {
         "properties": {
           "agent": {
@@ -986,6 +1236,24 @@
         ],
         "title": "DefinitionFile"
       },
+      "FieldProblem": {
+        "properties": {
+          "field": {
+            "type": "string",
+            "title": "Field"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "field",
+          "text"
+        ],
+        "title": "FieldProblem"
+      },
       "FileChange": {
         "properties": {
           "path": {
@@ -1119,6 +1387,29 @@
         ],
         "title": "Limit"
       },
+      "MaximumLimit": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "maximum": {
+            "type": "number",
+            "title": "Maximum"
+          },
+          "is_whole": {
+            "type": "boolean",
+            "title": "Is Whole"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "maximum",
+          "is_whole"
+        ],
+        "title": "MaximumLimit"
+      },
       "NewAnswer": {
         "properties": {
           "plan": {
@@ -1158,6 +1449,24 @@
           "paused"
         ],
         "title": "NewPause"
+      },
+      "OpenedPullRequest": {
+        "properties": {
+          "number": {
+            "type": "integer",
+            "title": "Number"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "number",
+          "url"
+        ],
+        "title": "OpenedPullRequest"
       },
       "Part": {
         "properties": {
@@ -1661,6 +1970,70 @@
           "stop"
         ],
         "title": "RunToContinue"
+      },
+      "SentAgent": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "title": "Name"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Description"
+          },
+          "model": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Model"
+          },
+          "prompt": {
+            "type": "string",
+            "maxLength": 60000,
+            "title": "Prompt"
+          },
+          "tools": {
+            "items": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Tools"
+          },
+          "limits": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Limits"
+          },
+          "base": {
+            "type": "string",
+            "pattern": "^([0-9a-f]{16})?$",
+            "title": "Base"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "description",
+          "model",
+          "prompt",
+          "tools",
+          "limits",
+          "base"
+        ],
+        "title": "SentAgent"
       },
       "ShownWrite": {
         "properties": {

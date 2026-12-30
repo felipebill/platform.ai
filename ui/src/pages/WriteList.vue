@@ -9,7 +9,7 @@ import { runPath, when } from '../runs'
 const STATES: Record<WriteState, string> = { failed: 'Failed', started: 'Unknown', done: 'Done' }
 const PAGE = 100
 const MAX = 500
-// The value of the option, because an empty agent is the source.
+// The value of the option, because an empty agent is the source, or a person in the pages.
 const ALL = 'all agents'
 
 const route = useRoute()
@@ -61,7 +61,7 @@ const linkOf = (write: Write) => (write.result.startsWith('https://github.com/')
       <select id="agent" :value="agent ?? ALL" @change="chooseAgent">
         <option :value="ALL">All</option>
         <option v-if="agent && !answer.agents.includes(agent)" :value="agent">{{ agent }}</option>
-        <option v-for="name in answer.agents" :key="name" :value="name">{{ name || 'None, from the source' }}</option>
+        <option v-for="name in answer.agents" :key="name" :value="name">{{ name || 'None, such as the source' }}</option>
       </select>
     </div>
     <ul v-if="answer.writes.length" class="runs writes">
@@ -72,7 +72,7 @@ const linkOf = (write: Write) => (write.result.startsWith('https://github.com/')
             <span class="kind">{{ write.kind }}</span>&nbsp;<a v-if="linkOf(write)" :href="linkOf(write)" target="_blank" rel="noopener">{{ write.target }}<span class="sr">, in a new tab</span></a><template v-else>{{ write.target }}</template>
           </p>
           <small>
-            <template v-if="write.run_id">run <RouterLink v-if="write.has_page" :to="runPath({ id: write.run_id })">{{ write.run_id }}</RouterLink><template v-else>{{ write.run_id }}</template>, step {{ write.step }}, {{ write.agent }}</template><template v-else>the source</template>, {{ when(write.created_at, now) }}<template v-if="write.attempts > 1">, {{ write.attempts }} attempts</template>
+            <template v-if="write.run_id">run <RouterLink v-if="write.has_page" :to="runPath({ id: write.run_id })">{{ write.run_id }}</RouterLink><template v-else>{{ write.run_id }}</template>, step {{ write.step }}, {{ write.agent }}</template><template v-else>{{ write.step === 'ui' ? 'a person in the pages' : 'the source' }}</template>, {{ when(write.created_at, now) }}<template v-if="write.attempts > 1">, {{ write.attempts }} attempts</template>
           </small>
           <p v-if="write.state === 'failed'" class="reason">{{ write.error }}</p>
           <p v-if="write.state === 'started'" class="reason">There was no answer yet. If the process stopped, the run looks on GitHub when it continues.</p>

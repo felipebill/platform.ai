@@ -15,6 +15,8 @@ import psycopg
 from .errors import AgentError, Cancelled, ServiceError
 from .events import RequestEvent
 from .locks import Lock, Locks, TaskLost
+from .run_attempts import TABLE as RUN_ATTEMPTS
+from .run_attempts import AttemptRecord, RunAttempts
 
 # A request in one of these does not run again, unless a person sends it back.
 End = Literal["finished", "waiting for a person", "failed"]
@@ -154,11 +156,14 @@ class Attempt:
     run_id: str
     # The number of this one, without the ones that were given back.
     tries: int
+    # With its worker and its code. It stays after the next attempt starts.
+    record: AttemptRecord
 
 
 class Requests:
     def __init__(self, connection: psycopg.Connection) -> None:
         self.connection = connection
+        self.records = RunAttempts(connection)
 
     def add(self, event: RequestEvent, run_id: str | None = None) -> bool:
         """Record a request that waits. Returns whether it is new, because a source can be read twice.
@@ -274,11 +279,13 @@ class Requests:
             started = self.connection.execute(_START, (new_run_id, request_id)).fetchone()
             if started:
                 self.connection.execute(_STOP_OTHERS, (task_key, request_id))
+                number, run_id, _ = started
+                record = self.records.start(run_id, "worker", at_least=number)
         if started is None:
             # Explains a request that nobody recorded.
             self.state(request_id)
             return None
-        return Attempt(request_id, task_key, *started)
+        return Attempt(request_id, task_key, *started, record)
 
     def check(self, attempt: Attempt) -> None:
         """Before each write."""
@@ -288,20 +295,24 @@ class Requests:
 
     def end(self, attempt: Attempt, state: End, reason: str = "") -> None:
         """Only the current attempt can say how the request ended."""
-        with _explained():
+        with _explained(), self.connection.transaction():
             ended = self.connection.execute(_END, (state, reason, attempt.request_id, attempt.number))
+            if ended.rowcount:
+                self.records.end(attempt.record, state, reason)
         if ended.rowcount == 0:
             raise _lost(attempt, self.state(attempt.request_id)[0])
 
     def try_again(self, attempt: Attempt, seconds: float, reason: str) -> None:
         """This worker waits, and then starts the next attempt."""
-        with _explained():
+        with _explained(), self.connection.transaction():
             self.connection.execute(_TRY_AGAIN, (seconds, reason, attempt.request_id, attempt.number))
+            self.records.end(attempt.record, "failed", reason)
 
-    def give_back(self, attempt: Attempt) -> None:
+    def give_back(self, attempt: Attempt, reason: str = "") -> None:
         """This worker stops, and the request waits for another one."""
-        with _explained():
+        with _explained(), self.connection.transaction():
             self.connection.execute(_GIVE_BACK, (attempt.request_id, attempt.number))
+            self.records.end(attempt.record, "stopped", reason)
 
 
 @dataclass(frozen=True)
@@ -323,8 +334,8 @@ class Claim:
     def try_again(self, seconds: float, reason: str) -> None:
         self.requests.try_again(self.attempt, seconds, reason)
 
-    def give_back(self) -> None:
-        self.requests.give_back(self.attempt)
+    def give_back(self, reason: str = "") -> None:
+        self.requests.give_back(self.attempt, reason)
 
 
 @contextmanager
@@ -337,7 +348,11 @@ def claim(
     """
     with locks.hold(task_key) as lock:
         attempt = requests.start(request_id, task_key, new_run_id)
-        yield Claim(lock, requests, attempt) if attempt else None
+        if attempt is None:
+            yield None
+            return
+        with requests.records.ending(attempt.record):
+            yield Claim(lock, requests, attempt)
 
 
 @contextmanager
@@ -347,6 +362,7 @@ def open_requests(database_url: str) -> Iterator[Requests]:
     with connection:
         with _explained(), connection.transaction():
             connection.execute(_TABLE)
+            connection.execute(RUN_ATTEMPTS)
         yield Requests(connection)
 
 

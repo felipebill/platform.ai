@@ -150,9 +150,13 @@ jobs:
           cp .env.example .env
           export GITHUB_APP_PRIVATE_KEY_PATH=/dev/null
           docker compose config --quiet
-          docker compose build --quiet
+          PLATFORM_COMMIT="$(git rev-parse HEAD)" docker compose build --quiet
           docker run --rm --read-only platform-ai-agent graph > /dev/null
           docker run --rm --entrypoint test platform-ai-agent -f /ui/dist/index.html
+          # Each attempt of a run records the commit of the image.
+          docker run --rm --entrypoint python platform-ai-agent -c \
+            "from platform_agent.run_attempts import code_version; print(code_version().commit)" |
+            grep --quiet --line-regexp "$(git rev-parse HEAD)"
 
   ui:
     name: ui

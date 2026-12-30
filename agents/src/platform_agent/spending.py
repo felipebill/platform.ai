@@ -11,12 +11,14 @@ from datetime import datetime
 from importlib.metadata import version as version_of
 from time import monotonic
 from typing import Any
+from uuid import UUID
 
 import psycopg
 from psycopg.types.json import Jsonb
 
 from .errors import NoTimeError, RunLimitError, ServiceError
 from .guardrails import MAX_COST, MAX_MODEL_CALLS, MAX_RUN_COST, MAX_RUN_MODEL_CALLS, MAX_RUN_SECONDS
+from .log import current
 from .tokens import Tokens
 
 _TABLE = """
@@ -63,6 +65,12 @@ IF NOT EXISTS (
     -- Empty in the rows from before these columns.
     ALTER TABLE model_calls ADD COLUMN agent_version text, ADD COLUMN platform_version text;
 END IF;
+IF NOT EXISTS (
+    SELECT FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'model_calls' AND column_name = 'attempt_id'
+) THEN
+    ALTER TABLE model_calls ADD COLUMN attempt_id uuid;  -- of `run_attempts`
+END IF;
 END $$;
 """
 
@@ -85,6 +93,8 @@ class AgentUse:
     model: str
     calls: int
     cost: float
+    # Empty in the calls from before the attempts were recorded.
+    attempt_id: UUID | None
 
 
 class ModelCalls:
@@ -104,10 +114,11 @@ class ModelCalls:
     ) -> None:
         query = """
             INSERT INTO model_calls (run_id, agent, model, tokens, input_tokens, output_tokens,
-                cached_tokens, reasoning_tokens, cost, agent_version, platform_version)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                cached_tokens, reasoning_tokens, cost, agent_version, platform_version, attempt_id)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """
-        values = (run_id, agent, model, *astuple(tokens), cost, agent_version, version_of("platform-agent"))
+        platform, attempt = version_of("platform-agent"), current("attempt_id") or None
+        values = (run_id, agent, model, *astuple(tokens), cost, agent_version, platform, attempt)
         with _explained():
             self.connection.execute(query, values)
 
@@ -128,9 +139,10 @@ class ModelCalls:
     def uses(self, run_id: str) -> list[AgentUse]:
         """Which versions worked in a run, in the order in which they started."""
         query = """
-            SELECT agent, agent_version, platform_version, model, count(*), coalesce(sum(cost), 0)
+            SELECT agent, agent_version, platform_version, model, count(*), coalesce(sum(cost), 0),
+                attempt_id
             FROM model_calls WHERE run_id = %s
-            GROUP BY agent, agent_version, platform_version, model ORDER BY min(id)
+            GROUP BY agent, agent_version, platform_version, model, attempt_id ORDER BY min(id)
         """
         with _explained():
             return [AgentUse(*row) for row in self.connection.execute(query, (run_id,)).fetchall()]

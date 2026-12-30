@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { type Graph, type RunDetails, usePolling } from '../api'
+import AttemptList from '../components/AttemptList.vue'
 import PageSection from '../components/PageSection.vue'
 import ProblemNote from '../components/ProblemNote.vue'
 import RunSkeleton from '../components/RunSkeleton.vue'
@@ -44,6 +45,7 @@ const stepsNote = computed(() => {
   return `${amount} ${amount === 1 ? 'step' : 'steps'}${isDone && isOver.value ? ', all done' : ''}`
 })
 
+const attempts = computed(() => details.answer.value?.attempts ?? [])
 const stop = computed(() => details.answer.value?.stop)
 const wasContinued = ref(false)
 const queue = useTemplateRef<HTMLElement>('queue')
@@ -92,7 +94,7 @@ watch(run, (found) => {
       <div><dt>Calls to the model</dt><dd>{{ run.calls }}</dd></div>
     </dl>
     <p v-if="wasContinued" role="status">It had already continued, so nothing else was sent.</p>
-    <p v-if="run.state === 'waiting'" ref="queue" class="panel queue" tabindex="-1">The run is in the queue, and a worker takes it. If none is running, start them with <code>docker compose up -d</code> in the folder <code>agents</code>.</p>
+    <p v-if="run.state === 'waiting'" ref="queue" class="panel queue" tabindex="-1">The run is in the queue, and a worker takes it. If none is running, start them with <code>bash up.sh</code> in the folder <code>agents</code>.</p>
     <StopCard v-if="stop" :run="run" :stop="stop" @continued="showQueue" />
     <div v-if="run.calls || !run.dry_run" class="actions">
       <RouterLink v-if="run.calls" class="btn" :to="conversationPath(id)">Read the conversation</RouterLink>
@@ -104,6 +106,9 @@ watch(run, (found) => {
         <RunTimeline v-else :timeline="timeline" :selected="selected" :is-over="isOver" @select="select" />
       </PageSection>
       <StepPanel v-if="visits.length" :key="selected" :run-id="id" :number="selected" :visit="visits[selected - 1]!" :is-over="isOver" />
+      <PageSection name="attempts" title="Attempts of the run" :note="attempts.length ? String(attempts.length) : ''" is-closed>
+        <AttemptList :run="run" :attempts="attempts" :now="now" />
+      </PageSection>
     </div>
   </template>
 </template>

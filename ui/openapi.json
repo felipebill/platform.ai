@@ -1742,6 +1742,109 @@
         ],
         "title": "Run"
       },
+      "RunAttempt": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "number": {
+            "type": "integer",
+            "title": "Number"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "worker",
+              "terminal"
+            ],
+            "title": "Kind"
+          },
+          "worker": {
+            "type": "string",
+            "title": "Worker"
+          },
+          "commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit"
+          },
+          "has_changes": {
+            "type": "boolean",
+            "title": "Has Changes"
+          },
+          "platform": {
+            "type": "string",
+            "title": "Platform"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "running",
+              "finished",
+              "waiting for a person",
+              "failed",
+              "stopped",
+              "cancelled",
+              "disappeared"
+            ],
+            "title": "State"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Started At"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "calls": {
+            "type": "integer",
+            "title": "Calls"
+          },
+          "cost": {
+            "type": "number",
+            "title": "Cost"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "number",
+          "kind",
+          "worker",
+          "commit",
+          "has_changes",
+          "platform",
+          "state",
+          "reason",
+          "started_at",
+          "ended_at",
+          "calls",
+          "cost"
+        ],
+        "title": "RunAttempt"
+      },
       "RunDetails": {
         "properties": {
           "run": {
@@ -1753,6 +1856,13 @@
             },
             "type": "array",
             "title": "Steps"
+          },
+          "attempts": {
+            "items": {
+              "$ref": "#/components/schemas/RunAttempt"
+            },
+            "type": "array",
+            "title": "Attempts"
           },
           "stop": {
             "anyOf": [
@@ -1769,6 +1879,7 @@
         "required": [
           "run",
           "steps",
+          "attempts",
           "stop"
         ],
         "title": "RunDetails"

@@ -1,22 +1,23 @@
 import { type DOMWrapper, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import type { Run, Step, StepDetails } from '../src/api'
+import type { Attempt, Run, Step, StepDetails } from '../src/api'
 import App from '../src/App.vue'
 import { choices } from '../src/sections'
 import { routes } from '../src/router'
-import { GRAPH, makeDetails, makeRun, makeStep } from './make'
+import { GRAPH, makeAttempt, makeDetails, makeRun, makeStep } from './make'
 
 const fetched = vi.fn<(path: string) => Promise<Response>>()
 let page: VueWrapper
 
+let attempts: Attempt[] = []
 /** What each step did, by its number. */
 let details: Record<string, Partial<StepDetails>> = {}
 const answer = (steps: Step[], run: Partial<Run> = {}, graph = GRAPH) =>
   fetched.mockImplementation(async (path) => {
     const number = /\/steps\/(\d+)$/.exec(path)?.[1]
     if (number) return Response.json(makeDetails(details[number]))
-    return Response.json(path === '/api/graph' ? graph : { run: makeRun(run), steps, stop: null })
+    return Response.json(path === '/api/graph' ? graph : { run: makeRun(run), steps, attempts, stop: null })
   })
 
 async function open(path = '/runs/12-1f3a9c07') {
@@ -42,6 +43,7 @@ beforeEach(() => {
   localStorage.clear()
   for (const name of Object.keys(choices)) delete choices[name]
   details = {}
+  attempts = []
 })
 afterEach(() => {
   page.unmount()
@@ -234,4 +236,43 @@ test('a conversation that was deleted says so', async () => {
   answer([makeStep('code')])
   await open()
   expect(detail().text()).toContain('There is no conversation of this step')
+})
+
+test('each attempt says its worker and its code, and the newest comes first', async () => {
+  attempts = [
+    makeAttempt(1, { state: 'disappeared', ended_at: null, calls: 2 }),
+    makeAttempt(2, { worker: 'computer:42', kind: 'terminal', state: 'failed', reason: 'GitHub is down', commit: null, calls: 0 }),
+    makeAttempt(3, { worker: '9e8d7c6b5a40', has_changes: true, state: 'running', ended_at: null, calls: 1 }),
+  ]
+  answer([makeStep('read')], { state: 'running' })
+  await open()
+  // It is there for who looks for it.
+  expect(section('attempts').element.open).toBe(false)
+  const [third, second, first] = page.findAll('.attempts li').map((item) => item.text())
+  for (const text of ['Attempt 3', 'Running', '9e8d7c6b5a40', '0123456789ab', 'with changes that are not in it', 'Still working'])
+    expect(third).toContain(text)
+  for (const text of ['Attempt 2', 'Failed', 'GitHub is down', 'computer:42', 'in a terminal', 'Unknown'])
+    expect(second).toContain(text)
+  expect(first).toContain('Its worker disappeared, and never said how it ended.')
+  expect(first).not.toContain('Running')
+  expect(section('attempts').text()).not.toContain('before the attempts were recorded')
+})
+
+test('a run from before the attempts were recorded says that they are unknown', async () => {
+  answer([makeStep('read')])
+  await open()
+  expect(section('attempts').text()).toContain('workers and the commit of their code are unknown')
+})
+
+test('the calls that no attempt explains are counted apart', async () => {
+  attempts = [makeAttempt(3, { calls: 2 })]
+  answer([makeStep('read')], { calls: 3 })
+  await open()
+  expect(section('attempts').text()).toContain('1 call to the model came before the attempts were recorded')
+})
+
+test('a run that waits for a worker has no attempt yet', async () => {
+  answer([], { state: 'waiting', calls: 0 })
+  await open()
+  expect(section('attempts').text()).toContain('No attempt started yet.')
 })

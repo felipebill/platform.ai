@@ -32,6 +32,9 @@ services:
       context: .
       additional_contexts:
         ui-source: ../ui
+      args:
+        # The commit of the code. `up.sh` finds it.
+        PLATFORM_COMMIT: ${PLATFORM_COMMIT:-}
     command: ["source"]
 
   worker:

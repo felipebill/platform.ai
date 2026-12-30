@@ -56,26 +56,26 @@ def say(text: str, level: Level = "info", *, details: str = "") -> None:
         line = {
             "time": datetime.now(UTC).isoformat(timespec="milliseconds"),
             "level": level,
-            "message": _short(_clean(text.strip())),
+            "message": _short(without_secrets(text.strip())),
             **ids,
         }
         if details:
-            line["details"] = _clean(details)
+            line["details"] = without_secrets(details)
         print(json.dumps(line, ensure_ascii=False), flush=True)
         return
     name = ids.get("run_id") or ids.get("request_id")
     prefix = f"[{name}] " if name else ""
     warning = "Warning: " if level == "warning" else ""
-    print(_clean(f"{prefix}{warning}{text}"), flush=True)
+    print(without_secrets(f"{prefix}{warning}{text}"), flush=True)
     if details:
-        print(_clean(details), flush=True)
+        print(without_secrets(details), flush=True)
 
 
 def warn(text: str) -> None:
     say(text, "warning")
 
 
-def _clean(text: str) -> str:
+def without_secrets(text: str) -> str:
     return hide_secrets(text, _secrets)
 
 

@@ -51,6 +51,16 @@ CREATE TABLE IF NOT EXISTS pull_request_states (
     checked_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (repository, number)
 );
+-- Only when it is missing, because a change waits for everybody who uses the table.
+DO $$ BEGIN
+IF NOT EXISTS (
+    SELECT FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'github_writes' AND column_name = 'attempt_id'
+) THEN
+    -- The last attempt of the run that wrote it, of `run_attempts`.
+    ALTER TABLE github_writes ADD COLUMN attempt_id uuid;
+END IF;
+END $$;
 """
 
 # A merge is final. A person can open a closed one again, so it is still asked, but less often.
@@ -72,12 +82,15 @@ WHERE run_id = %(run_id)s AND repository = %(repository)s AND kind = %(kind)s AN
 ORDER BY id DESC LIMIT 1
 """
 _START = """
-INSERT INTO github_writes (run_id, step, agent, repository, kind, target, key, pull_request)
-VALUES (%(run_id)s, %(step)s, %(agent)s, %(repository)s, %(kind)s, %(target)s, %(key)s, %(pull_request)s)
+INSERT INTO github_writes (run_id, step, agent, repository, kind, target, key, pull_request,
+    attempt_id)
+VALUES (%(run_id)s, %(step)s, %(agent)s, %(repository)s, %(kind)s, %(target)s, %(key)s, %(pull_request)s,
+    %(attempt_id)s)
 RETURNING id
 """
 _START_AGAIN = """
-UPDATE github_writes SET state = 'started', attempts = attempts + 1, updated_at = now() WHERE id = %s
+UPDATE github_writes
+SET state = 'started', attempts = attempts + 1, attempt_id = %s, updated_at = now() WHERE id = %s
 """
 _END = """
 UPDATE github_writes
@@ -188,7 +201,7 @@ class PostgresWrites:
             found = self.connection.execute(_NEWEST, values).fetchone()
             if found is None or (found[1] == "done" and values["key"]):
                 return self.connection.execute(_START, values).fetchone()[0]
-            self.connection.execute(_START_AGAIN, (found[0],))
+            self.connection.execute(_START_AGAIN, (values["attempt_id"], found[0]))
         return found[0]
 
     def end(self, number: int, state: str, result: str, error: str, pull_request: int | None) -> None:
@@ -273,6 +286,7 @@ class WriteRecorder:
         return {
             "run_id": self.run_id,
             "step": current("step"),
+            "attempt_id": current("attempt_id") or None,
             "agent": self.agent,
             "repository": self.repo,
             "kind": write.kind,

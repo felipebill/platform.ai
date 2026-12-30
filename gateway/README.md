@@ -72,7 +72,7 @@ It checks that the model answers, that the spend is recorded on the key, and tha
 In v0.5.0 and before, one key called `agent` did everything. To change:
 
 1. Run `python scripts/create_key.py`.
-2. In `../agents`, run `docker compose up -d --build`, so that the workers use the new keys.
+2. In `../agents`, run `bash up.sh`, so that the workers use the new keys.
 3. Check them with `python scripts/mcp_test.py`.
 4. Delete the old key with `python scripts/create_key.py --revoke agent`, and the line `LITELLM_API_KEY` from `../agents/.env`.
 

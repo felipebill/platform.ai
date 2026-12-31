@@ -21,7 +21,7 @@ from platform_agent.intake import take_requests
 from platform_agent.task_queue import TaskQueue
 from platform_agent.writes import Write, WriteRecorder, open_writes
 from test_checkpoints import DATABASE_URL
-from test_run import ISSUE, gateway  # noqa: F401 - a fixture
+from test_run import ISSUE, gateway, use  # noqa: F401 - a fixture
 
 KAFKA = os.environ.get("TEST_KAFKA_SERVERS")
 # Docker publishes Kafka only in IPv4, and "localhost" can also be an IPv6 address.
@@ -181,7 +181,7 @@ def test_what_did_not_end_can_be_published_again(gateway, requests, published): 
 
 def test_a_dry_run_only_shows_the_issues(gateway, published, monkeypatch, capsys):  # noqa: F811
     events, _ = published
-    monkeypatch.setattr(cli, "open_requests", lambda url: pytest.fail("it opened the database"))
+    use(monkeypatch, "open_requests", lambda url: pytest.fail("it opened the database"))
     monkeypatch.setattr("sys.argv", [*cli.sys.argv, "--dry-run"])
     gateway.approved = [issue(12), issue(1, user={"login": "stranger"})]
     cli.main()
@@ -214,7 +214,7 @@ def test_the_source_records_how_the_pull_requests_ended(gateway, requests, publi
         return token(env, repo, permissions=permissions)
 
     monkeypatch.setattr(cli, "installation_token", remember)
-    monkeypatch.setattr(cli, "open_writes", open_writes)
+    use(monkeypatch, "open_writes", open_writes)
     gateway.approved = []
     with open_writes(DATABASE_URL) as writes:
         writes.connection.execute("DELETE FROM github_writes")

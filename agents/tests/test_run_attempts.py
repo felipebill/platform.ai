@@ -19,7 +19,7 @@ from platform_agent.tokens import Tokens
 from platform_agent.writes import open_writes
 from test_checkpoints import DATABASE_URL, continue_run, saved, stop  # noqa: F401 - a fixture
 from test_locks import client  # noqa: F401 - a fixture
-from test_run import gateway  # noqa: F401 - a fixture
+from test_run import gateway, use  # noqa: F401 - a fixture
 from test_source import requests  # noqa: F401 - a fixture
 from test_worker import needs_services, run_of, work  # noqa: F401 - a fixture
 
@@ -223,9 +223,9 @@ def test_a_run_that_continued_in_another_worker_has_both(
     monkeypatch,
     capsys,
 ):
-    monkeypatch.setattr(cli, "open_run_attempts", open_run_attempts)
-    monkeypatch.setattr(cli, "open_model_calls", open_model_calls)
-    monkeypatch.setattr(cli, "open_writes", open_writes)
+    use(monkeypatch, "open_run_attempts", open_run_attempts)
+    use(monkeypatch, "open_model_calls", open_model_calls)
+    use(monkeypatch, "open_writes", open_writes)
     code(COMMIT)
     gateway.failing_tool = "create_branch"
 

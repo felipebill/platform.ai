@@ -12,7 +12,7 @@ from platform_agent.pauses import Pauses, open_pauses
 from platform_agent.steps import Steps
 from test_checkpoints import DATABASE_URL, saved  # noqa: F401 - a fixture
 from test_locks import REDIS_URL, client  # noqa: F401 - a fixture
-from test_run import gateway, read  # noqa: F401 - a fixture
+from test_run import gateway, read, use  # noqa: F401 - a fixture
 from test_source import published, requests  # noqa: F401 - fixtures
 from test_worker import without_waiting, work  # noqa: F401 - fixtures
 
@@ -21,7 +21,7 @@ pytestmark = pytest.mark.skipif(not (DATABASE_URL and REDIS_URL), reason="a serv
 
 @pytest.fixture(autouse=True)
 def pauses(gateway, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(cli, "open_pauses", open_pauses)
+    use(monkeypatch, "open_pauses", open_pauses)
     monkeypatch.setenv("PLATFORM_DATABASE_URL", DATABASE_URL)
     with open_pauses(DATABASE_URL) as pauses:
         pauses.connection.execute("DELETE FROM pauses")

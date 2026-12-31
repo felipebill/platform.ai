@@ -18,7 +18,7 @@ from platform_agent.errors import ServiceError
 from platform_agent.hiding import HIDDEN
 from platform_agent.tokens import Tokens
 from test_checkpoints import DATABASE_URL, KEY, TOKEN, continue_run, saved, stop  # noqa: F401 - a fixture
-from test_run import PROPOSAL, FakeEvents, gateway, read  # noqa: F401 - a fixture
+from test_run import PROPOSAL, FakeEvents, gateway, read, use  # noqa: F401 - a fixture
 
 needs_postgres = pytest.mark.skipif(not DATABASE_URL, reason="TEST_DATABASE_URL is not set")
 PRIVATE_KEY = "-----BEGIN RSA PRIVATE KEY-----\nMIIabc\ndef==\n-----END RSA PRIVATE KEY-----"
@@ -252,7 +252,7 @@ def log_command(monkeypatch, tmp_path):
         recorder.add("message", {"text": text}, step=step, agent=agent, tokens=tokens)
     monkeypatch.setattr(cli, "ENV_FILE", tmp_path / ".env")
     monkeypatch.setenv("PLATFORM_DATABASE_URL", "unused")
-    monkeypatch.setattr(cli, "open_conversations", lambda url: nullcontext(store))
+    use(monkeypatch, "open_conversations", lambda url: nullcontext(store))
 
     def show(*options):
         monkeypatch.setattr("sys.argv", ["platform-agent", "log", run_id, *options])
@@ -334,7 +334,7 @@ def test_log_tool_headlines_and_short_mode(monkeypatch, capsys, tmp_path):
     ]
     monkeypatch.setattr(cli, "ENV_FILE", tmp_path / ".env")
     monkeypatch.setenv("PLATFORM_DATABASE_URL", "unused")
-    monkeypatch.setattr(cli, "open_conversations", lambda url: nullcontext(store))
+    use(monkeypatch, "open_conversations", lambda url: nullcontext(store))
     argv = ["platform-agent", "log", run_id]
 
     monkeypatch.setattr("sys.argv", [*argv, "--short"])

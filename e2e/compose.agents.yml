@@ -1,0 +1,28 @@
+# What the tests change in ../agents/docker-compose.yml.
+x-e2e: &e2e
+  image: platform-ai-agent-e2e
+  entrypoint: [python, /e2e/launch.py]
+  # Never the keys of the person.
+  env_file: !override [../e2e/settings.env]
+  secrets: !reset []
+  networks: !override [default]
+  volumes: ["../e2e/launch.py:/e2e/launch.py:ro"]
+
+services:
+  source:
+    <<: *e2e
+    # The shortest time that it accepts.
+    command: !override [source, --repo, me/app, --every, "10"]
+  worker:
+    <<: *e2e
+  ui:
+    <<: *e2e
+    # The API only answers to its own port, so it is the same inside and outside.
+    command: !override [ui, --in-container, --port, "14100"]
+    ports: !override ["127.0.0.1:14100:14100"]
+
+secrets:
+  github-app-key: !reset null
+
+networks:
+  gateway: !reset null

@@ -1,0 +1,39 @@
+# End-to-end tests
+
+A few scenarios that use the whole platform: the image and the Compose files of the repository, with real Postgres, Redis and Kafka, the source, two workers and the pages in a real browser. The scenarios are in [Gherkin](https://cucumber.io/docs/gherkin/reference), and [Playwright](https://playwright.dev) runs them.
+
+Only GitHub, the model and LiteLLM are fake, so nothing costs money and no key is needed.
+
+## Run them
+
+You need Docker with Compose 2.30 or later and Node 22.22 or later.
+
+```bash
+cd e2e
+npm ci
+npx playwright install chromium
+npm test
+```
+
+`npm test` builds the image, starts the containers, runs the scenarios and removes everything that it created. The platform that you use can stay on: the tests have their own project, `platform-ai-e2e`, with other volumes and ports, and never read `agents/.env` or `gateway/.env`.
+
+When a scenario fails, `npx playwright show-report` shows the step and its trace, and `test-results/containers.log` has the logs of all the containers. The CI keeps both for 7 days.
+
+## What is here
+
+| File | What it does |
+|---|---|
+| `features/` | The scenarios |
+| `steps/` | What each step does, in TypeScript with [playwright-bdd](https://vitalets.github.io/playwright-bdd) |
+| `platform.ts` | Starts and stops the containers, and talks to the fake GitHub |
+| `compose.yml` | The platform of the tests. `compose.agents.yml` and `compose.services.yml` say what changes from the files of the repository |
+| `fake.py` | The fake GitHub and model, with the server that the tests of the agents use |
+| `launch.py` | Starts `platform-agent` with a fake token of the GitHub App and shorter waits |
+
+## Add a scenario
+
+Add one only when it needs many parts of the platform at once. The tests in `agents/tests` and `ui/tests` are faster, and say better what failed.
+
+- Say what a person does and sees, and not how the platform works inside.
+- Each scenario has its own issue, so it does not need to clean the data of the one before.
+- To know if it is stable, run it many times with `npm test -- --repeat-each 10`.

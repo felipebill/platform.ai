@@ -135,6 +135,7 @@ def main() -> None:
     log_parser = commands.add_parser("log", help="print the conversation of a run")
     log_parser.add_argument("run", help="id of the run")
     log_parser.add_argument("--short", action="store_true", help="print only one headline per event")
+    log_parser.add_argument("--step", metavar="STEP", help="print only one step, such as `review`")
     writes_parser = commands.add_parser("writes", help="show what the runs wrote to GitHub")
     writes_parser.add_argument(
         "of", nargs="?", metavar="RUN|PULL_REQUEST", help="id of a run or number of a pull request"
@@ -199,7 +200,7 @@ def main() -> None:
         elif args.command == "unpause":
             unpause(env)
         elif args.command == "log":
-            print_conversation(env, args.run, short=args.short)
+            print_conversation(env, args.run, short=args.short, step=args.step)
         elif args.command == "writes":
             print_writes(env, args.repo, args.of, last=args.last)
         elif args.command == "versions":
@@ -920,13 +921,23 @@ def _seconds(value: str) -> int:
     return int(value)
 
 
-def print_conversation(env: dict[str, str | None], run_id: str, *, short: bool = False) -> None:
+def print_conversation(
+    env: dict[str, str | None], run_id: str, *, short: bool = False, step: str | None = None
+) -> None:
     with open_conversations(_database_url(env)) as conversations:
         events = conversations.events(run_id)
     if not events:
         raise AgentError(f"there is no conversation of run {run_id}")
+    shown = [event for event in events if step is None or event.step == step]
+    if not shown:
+        # In the order in which the run reached them.
+        steps = ", ".join(_printable(name) for name in dict.fromkeys(event.step for event in events))
+        raise AgentError(f"the step {step!r} has no messages in the run {run_id}. These have: {steps}")
     calls: dict[tuple[str, str, str], str] = {}
+    # All of them, so that each one keeps its number.
     for number, event in enumerate(events, 1):
+        if step is not None and event.step != step:
+            continue
         tool = ""
         if event.kind in ("tool_call", "tool_result"):
             tool = _tool_details(event)
@@ -940,7 +951,7 @@ def print_conversation(env: dict[str, str | None], run_id: str, *, short: bool =
         print(_headline(number, event, tool))
         if not short:
             print(f"{json.dumps(event.content, indent=2, ensure_ascii=False)}\n")
-    if calls := [event for event in events if event.tokens]:
+    if calls := [event for event in shown if event.tokens]:
         print(_describe_tokens(calls))
 
 

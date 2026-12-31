@@ -401,6 +401,12 @@ The default prints a headline and the JSON content of each event. For a summary,
 platform-agent log RUN --short
 ```
 
+Use `--step` to see only one step, including all its rounds. The messages keep their numbers from the full log, and the last line counts only the calls shown. Add `--short` to see only the headlines:
+
+```bash
+platform-agent log RUN --step review --short
+```
+
 - **Each event is one row** of the table `conversation_events`, with the run, its position in the run, the step, the agent, the repository, the tokens of each kind, the cost and the time. What the gateway did not send is empty. The database refuses to change a row.
 - **Keys and tokens are replaced by `[hidden]`** before they are saved: the ones of the run, and any other with a known format, such as `sk-…`, `ghp_…` or a private key. A secret with another format is not recognized, so never put one in an issue or in a file.
 - **If an event cannot be saved, the run stops**, so a conversation never has a gap that nobody noticed.

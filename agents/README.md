@@ -61,12 +61,13 @@ See the [current agent graph](../README.md#current-agent-graph), or run `platfor
 |---|---|
 | `read` | Reads the issue and its open pull request, and refuses what the owner did not approve |
 | `plan` | Only in the pipeline `with-plan`: another agent proposes what to change |
-| `ask` | Only with a plan: comments it on the issue |
-| `approve` | Only with a plan: waits for the answer of the owner |
+| `ask` | Before each approval: comments the plan or the change on the issue |
+| `approve` | Only with an approval: waits for the answer of the owner |
 | `code` | The agent writes the change |
 | `check` | Applies the guardrails to the change. It is the only way out of `code` |
 | `review` | Another agent compares the change with the issue, and sends its problems back to `code` |
 | `publish` | Checks that the issue and the files are still the same, then writes to GitHub |
+| `stop` | Only when a gate did not accept the work in its last round: ends the run with the reason, without a pull request |
 
 Only `plan`, `code` and `review` use a model. The order comes from a file, the [pipeline](#pipelines). What each step does is in [`steps.py`](src/platform_agent/steps.py), and [`graph.py`](src/platform_agent/graph.py) builds a LangGraph graph from the file. See [ADR 0004](../docs/adr/0004-orchestration-with-langgraph.md) and [ADR 0008](../docs/adr/0008-pipelines-in-a-file.md).
 
@@ -78,9 +79,10 @@ For a larger change, it is cheaper to correct the plan than the code:
 platform-agent run --issue 12 --plan
 ```
 
-The [`planner`](definitions/planner.yaml) reads the repository and comments a plan on the issue. Then the command ends, and nothing was written to a branch. There are two places to answer:
+The [`planner`](definitions/planner.yaml) reads the repository and comments a plan on the issue. Then the command ends, and nothing was written to a branch. There are three places to answer:
 
 - **In the browser**, on the page [Approvals](http://127.0.0.1:4100/approvals). The run goes to the queue and [a worker](#run-the-workers) continues it.
+- **In a terminal**, with `platform-agent approve 1f3a9c07`, or `platform-agent reject 1f3a9c07 "The reason"`. It does the same as the page.
 - **On the issue**, with one of the commands in that comment, where `1f3a9c07` is the code of the plan. Then run `platform-agent continue RUN`:
 
 ```text
@@ -91,14 +93,29 @@ The [`planner`](definitions/planner.yaml) reads the repository and comments a pl
 Your answer can come days later.
 
 - **An approval** starts the change. Text after the code reaches the agent as a note.
-- **A rejection** needs a reason, and makes a new plan with a new code. When the 10th plan is rejected, the run ends without a change.
+- **A rejection** needs a reason, and makes a new plan with a new code. When the 10th plan is rejected, the run ends in the step `stop`, without a change.
 - **Only the owner of the repository counts.** Answers of other people are ignored, and so is an approval of an older plan.
 - **If the issue changes while the run waits**, the run stops, because you approved a plan for another text. Use `run` to start again.
 - **An answer in the browser is also commented on the issue**, when the run goes on, with your text and without your name. It counts before a command on the issue. The database keeps who answered, when and where.
 - **Without a worker**, `platform-agent continue RUN` also uses the answer of the browser.
 - **With `--dry-run`**, the plan is only shown in the terminal.
 
-The App needs the permission **Issues: Read and write**. Without it, the run stops before it pays for the plan.
+The App needs the permission **Issues: Read and write**. Without it, the run stops before it pays for anything.
+
+### Approve the change before the pull request
+
+With the pipeline [`with-approval`](pipelines/with-approval.yaml), a person sees the finished change before anything is written to a branch:
+
+```bash
+platform-agent run --issue 12 --pipeline with-approval
+```
+
+It works as the approval of a plan, with the same three places to answer. While it waits, the run costs nothing and has no process. You see the diff, and the problems that the reviewer left open.
+
+- **A rejection** needs a reason. It goes to the agent that wrote the change, and to the reviewer. All the steps after that agent run again, and then you are asked again.
+- **An agent that changes nothing** does not go around you. You receive its reason, and the question again.
+- **After the last rejection**, the run ends in the step `stop`, without a pull request.
+- **The pull request has links** to your approval and to each rejection.
 
 ### The review by another agent
 
@@ -332,7 +349,7 @@ Only one of the two can use the port. For the second one, choose another port wi
 - **A long run moves sideways.** When its steps do not fit, drag them, use the round buttons, or go from step to step with the arrow keys. The strip below shows which ones are on the screen, and a click on it goes there.
 - **Click on a step** to see what it received, its result, the files that the agent read, what it changed, and its attempts, tokens and cost. A correction shows only what is new in it. Each section closes with a click on its title, and stays that way in the other runs. After `platform-agent clean`, the task and the files that it read are gone, and the rest stays.
 - **Read the whole conversation** of a run, or go to it from one of its steps: what each agent received and answered, with the time and the cost so far. A tool shows its input and output when you open it. The search looks at all of it, and stays in the address. The number of a message is a link to it. While the run works, new messages appear by themselves.
-- **Answer the plans in Approvals.** It has all the plans that wait, and the ones that you answered in the last 7 days. Only the first answer to a plan counts, also when you click twice or have two tabs open. See [approve a plan first](#approve-a-plan-first).
+- **Answer the plans and the changes in Approvals.** It has all the ones that wait, and the ones that you answered in the last 7 days. Only the first answer to each one counts, also when you click twice or have two tabs open. See [approve a plan first](#approve-a-plan-first).
 - **Continue a run that stopped** with the button on its page, which also shows what is left of [its limits](#guardrails). A worker goes on from the step that failed, and the steps that ended do not run again. Two clicks continue it once. There is no button when the guardrails refused the run, when it has no budget left, or in a dry run. The page then says why, and shows the command to use after you solve it, if there is one.
 - **See the queue**: what each worker does now, what waits for one and what failed, with the same numbers as `platform-agent status`. A task whose worker disappeared has a warning, which can take up to a minute. A task that waits and is not in Kafka yet says so. Without Redis the page still opens, and says that it does not know if the workers are alive. The page reads Postgres and Redis, and never takes a task or a lock.
 - **Run a failed task again** from the queue. It is the same as to continue its run: from the step where it stopped, in the same limits, and only once for each failure. It never opens a second pull request.
@@ -358,9 +375,9 @@ curl http://127.0.0.1:4100/api/runs
 | `/api/runs/12-1f3a9c07/steps/2` | What the second step of the run received and did: texts, files read and changes. A step that ran again has another number |
 | `/api/runs/12-1f3a9c07/messages` | The conversation of the run, 50 messages at a time. `?after=50` shows the ones after message 50, `?before=50` the last ones before it, `?search=login` only the ones with a text, and `?limit=200` up to 200 of them |
 | `/api/pause` | Whether all the agents are paused, since when and by whom |
-| `/api/plans` | The plans that wait for your answer, and the ones answered in the last 7 days |
+| `/api/plans` | The plans and changes that wait for your answer, and the ones answered in the last 7 days |
 
-- **It only changes four things**, and only for our own page: it saves the answer to a plan, puts a run that stopped in the queue again, pauses all the agents, and opens a pull request that creates or changes an agent. Another website, another port or a program without the headers of a browser gets a refusal. Everything else is read with read-only connections, so the database refuses any change.
+- **It only changes four things**, and only for our own page: it saves the answer to a plan or a change, puts a run that stopped in the queue again, pauses all the agents, and opens a pull request that creates or changes an agent. Another website, another port or a program without the headers of a browser gets a refusal. Everything else is read with read-only connections, so the database refuses any change.
 - **It listens only on this computer**, and refuses the requests of other websites. There is no login, because a program that runs as you can read `agents/.env` anyway.
 - **A step appears again** each time that the run comes back to it. Another attempt after an error is the same one, with a higher number in `attempts`.
 - **`trying again`** is a run between two attempts. `reason` has the error of the last one, and `retry` the number and the time of the next one.
@@ -490,6 +507,7 @@ A pipeline is the list of steps of a run, in the order in which they happen. Eac
 |---|---|
 | [`simple`](pipelines/simple.yaml) | One agent writes the change and another one reviews it. This is the default |
 | [`with-plan`](pipelines/with-plan.yaml) | The same, after a person [approves a plan](#approve-a-plan-first) |
+| [`with-approval`](pipelines/with-approval.yaml) | The same as `simple`, and then a person [approves the change](#approve-the-change-before-the-pull-request) |
 
 To make another one, write a file with these fields. All of them are required:
 
@@ -517,21 +535,48 @@ steps:
 | Type | What it does | Its fields |
 |---|---|---|
 | `agent` | An agent works | `agent`: a file in [`definitions`](#agent-definitions). `writes`: `plan` or `change` |
-| `approval` | A person approves the plan | `back_to` and `max_rounds`. When the last plan is rejected, the run ends |
-| `review` | An agent looks for problems in the change | `agent`, `back_to`, `max_rounds`, and `after_last: continue`: the change is published with the problems that are left |
+| `approval` | A person approves the last plan or change before it | `back_to` and `max_rounds`. After the last rejection, the run always ends |
+| `review` | An agent looks for problems in the change | `agent`, `back_to`, `max_rounds` and `after_last` |
+| `rule` | Our code checks the change, without a model | `rule`, `value`, `back_to`, `max_rounds` and `after_last` |
 
-`back_to` is the earlier step where the work starts again when it is not accepted, and all the steps after that one run again too. Look at the result before you use it, and then try it without writing to GitHub:
+The last three are gates. `back_to` is the earlier step where the work starts again when it is not accepted, and all the steps after that one run again too. `max_rounds` is how many times the gate can look at the work, in the whole run. After the last one, `after_last` says what happens:
+
+- **`continue`**: the run goes on, and the pull request shows the problems that are left.
+- **`stop`**: the run ends without a pull request, and the reason is on the issue and in the page of the run.
+
+A rule is one of these, with the maximum in `value`:
+
+| Rule | What it counts |
+|---|---|
+| `max_files` | The changed files |
+| `max_lines` | The added and removed lines |
+
+For example, a small change that never goes to the reviewer when it is too big:
+
+```yaml
+  - name: small
+    type: rule
+    rule: max_files
+    value: 5
+    back_to: code
+    max_rounds: 2
+    after_last: stop
+```
+
+Look at the result before you use it, and then try it without writing to GitHub:
 
 ```bash
 platform-agent graph --pipeline with-docs
 platform-agent run --issue 12 --pipeline with-docs --dry-run
 ```
 
-- **The file cannot remove a guardrail.** The steps `read`, `ask`, `check` and `publish` are ours: the code adds them, with a `check` after each agent that changes files. A file that names one is refused.
+- **The file cannot remove a guardrail.** The steps `read`, `ask`, `check`, `publish` and `stop` are ours: the code adds them, with a `check` after each agent that changes files. A file that names one is refused.
 - **A mistake stops the run before it pays for anything**, and the message says which step and which field. The tests check all the files in this folder.
-- **It always ends.** `max_rounds` is up to 3 in a review and 10 in an approval, and a pipeline has up to 10 steps. The [limits of the run](#guardrails) are for all its agents together.
+- **It always ends.** `max_rounds` is up to 3 in a review or a rule and 10 in an approval, and a pipeline has up to 10 steps. The [limits of the run](#guardrails) are for all its agents together.
 - **A run keeps the pipeline that it started with**, also when the file changes while it waits for you.
-- **For now**, a pipeline has one review, after all the changes, and can start with one plan and its approval. More gates come with [issue 151](https://github.com/felipebill/platform.ai/issues/151).
+- **The order is free, with two exceptions.** At least one review comes after the last step that changes files. And a plan can only be the first step, with its approval right after it.
+- **An agent can disagree with a review** that has `after_last: continue`: when its correction changes nothing, the run goes on. The other gates look at the work again, so nobody goes around a person or a `stop`.
+- **When another gate sends the work back**, a gate that used all its rounds still looks at the new change, but no longer sends it back.
 - **The workers use the files of their image**, so a change needs `bash up.sh`.
 
 ### Options of the flow

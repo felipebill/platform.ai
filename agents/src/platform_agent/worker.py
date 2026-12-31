@@ -17,7 +17,16 @@ from confluent_kafka import Consumer, KafkaException, Message, TopicPartition
 from pydantic import ValidationError
 
 from .attempts import Claim, End
-from .errors import AgentError, Cancelled, Paused, Refused, RunLimitError, ServiceError, TemporaryError
+from .errors import (
+    AgentError,
+    Cancelled,
+    GateStopped,
+    Paused,
+    Refused,
+    RunLimitError,
+    ServiceError,
+    TemporaryError,
+)
 from .events import RequestEvent
 from .guardrails import MAX_TASK_ATTEMPTS
 from .locks import TaskBusy, TaskLost
@@ -157,8 +166,9 @@ def _try(event: RequestEvent, claim: Claim, execute: Execute, give_up: GiveUp) -
             # Its text can have anything, and the reason is shown to people.
             error = AgentError(f"unexpected {type(error).__name__}. The details are in the log of the worker")
             say(str(error), "error", details=details)
-        # All the attempts share the limits of the run, so another one would stop in the same place.
-        if tries < MAX_TASK_ATTEMPTS and not isinstance(error, RunLimitError):
+        # All the attempts share the limits and the rounds of the run, so another one would stop in the
+        # same place.
+        if tries < MAX_TASK_ATTEMPTS and not isinstance(error, (RunLimitError, GateStopped)):
             warn(f"attempt {tries} failed: {error}. Trying again in {RETRY_SECONDS} seconds")
             # It is only for who looks at the run.
             with suppress(ServiceError):

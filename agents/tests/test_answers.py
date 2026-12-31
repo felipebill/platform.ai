@@ -4,6 +4,7 @@ The tests need TEST_DATABASE_URL and TEST_REDIS_URL. The CI sets them.
 """
 
 import os
+import re
 from concurrent.futures import ThreadPoolExecutor
 
 import psycopg
@@ -17,8 +18,11 @@ from platform_agent.graph import new_run_id
 from platform_agent.runs import open_runs
 from test_approval import PLAN, code, waiting  # noqa: F401 - a fixture
 from test_checkpoints import DATABASE_URL, continue_run, saved  # noqa: F401 - a fixture
+from test_gates import APPROVE, CODE, REVIEW, code_of, make
 from test_locks import REDIS_URL, client  # noqa: F401 - a fixture
-from test_run import gateway, read  # noqa: F401 - a fixture
+from test_pipeline import NOTHING, pipelines  # noqa: F401 - a fixture
+from test_review import CORRECTION, REJECTED
+from test_run import PROPOSAL, gateway, read  # noqa: F401 - a fixture
 from test_source import requests  # noqa: F401 - a fixture
 from test_worker import without_waiting, work  # noqa: F401 - fixtures
 
@@ -74,6 +78,10 @@ class Pages:
 
 @pytest.fixture
 def page(waiting, client, monkeypatch):  # noqa: F811
+    return open_pages(waiting, client, monkeypatch)
+
+
+def open_pages(waiting, client, monkeypatch):  # noqa: F811
     client.delete(f"platform:lock:{task_key('me/app', 12)}")
     monkeypatch.setenv("PLATFORM_REDIS_URL", REDIS_URL)
     monkeypatch.setenv("PLATFORM_USER", "ana")
@@ -231,3 +239,69 @@ def test_a_task_of_the_queue_waits_for_its_plan(
     cli.main()
     assert requests.state(work.request_id)[0] == "finished"
     assert len(gateway.pulls) == 1
+
+
+@pytest.fixture
+def change(gateway, saved, client, monkeypatch, pipelines, capsys):  # noqa: F811
+    """A change that waits for a person, with the pages open."""
+    pipelines(make(CODE, REVIEW, APPROVE))
+    gateway.review_answers = [REJECTED]
+    gateway.answers = [read("README.md"), PROPOSAL, NOTHING]
+    cli.main()
+    run_id = re.search(r"^Run (12-[0-9a-f]{8})\.", capsys.readouterr().out, re.MULTILINE)[1]
+    return open_pages(run_id, client, monkeypatch)
+
+
+def test_a_change_is_rejected_and_then_approved_in_the_pages(gateway, change):  # noqa: F811
+    [question] = change.plans()
+    assert (question.kind, question.code, question.title) == ("change", code_of(gateway), PROPOSAL["title"])
+    assert [file.path for file in question.files] == ["README.md"]
+    assert "+Run `python src/app.py`." in question.changes[0].diff
+    # The person decides with what the review left open.
+    assert "does not install" in question.problems[0].reason
+
+    gateway.answers = [read("README.md"), CORRECTION]
+    change.answer(question.code, approved=False, text="Use uv.")
+    change.work()
+    assert change.state() == "waiting for a person"
+    newer, answered = change.plans()
+    assert newer.reply == "Correct the command."
+    assert "+Run `uv run src/app.py`." in newer.changes[0].diff
+    assert (answered.code, answered.title, answered.changes) == (question.code, PROPOSAL["title"], [])
+    with pytest.raises(NotWaitingError, match="newer change"):
+        change.answer("00000000")
+
+    change.answer(newer.code)
+    change.work()
+    assert change.state() == "finished"
+    assert len(gateway.pulls) == 1
+    assert "Answer to the change" in gateway.conversation[-1]["body"]
+
+
+def test_the_terminal_gives_the_same_answers(gateway, change, monkeypatch, capsys):  # noqa: F811
+    def command(*words):
+        monkeypatch.setattr("sys.argv", ["platform-agent", *words])
+        cli.main()
+        return capsys.readouterr().out
+
+    first = code_of(gateway)
+    with pytest.raises(SystemExit, match="nothing with the code 00000000 waits"):
+        command("approve", "00000000")
+    with pytest.raises(SystemExit, match="needs a reason"):
+        command("reject", first, " ")
+    gateway.answers = [read("README.md"), CORRECTION]
+    said = command("reject", first, "Use uv.")
+    assert f"The change {first} is rejected." in said
+    assert "a worker continues it" in said
+    # The first answer is the one that counts.
+    assert "already had an answer" in command("approve", first)
+    change.work()
+
+    change.is_down = True
+    said = command("approve", code_of(gateway))
+    assert "is in the queue" not in said
+    assert f"platform-agent continue {change.run_id}" in said
+    continue_run(monkeypatch, change.run_id)
+    assert len(gateway.pulls) == 1
+    [_, last] = decision(change.run_id)
+    assert (last["place"], last["of"], last["approved"]) == ("a terminal", "change", True)

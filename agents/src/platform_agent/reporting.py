@@ -2,7 +2,7 @@
 
 import unicodedata
 
-from .errors import NoBudgetError, RunLimitError, ServiceError, TemporaryError
+from .errors import GateStopped, NoBudgetError, RunLimitError, ServiceError, TemporaryError
 from .markdown import command, cost_text, facts, heading
 
 MAX_REASON = 500
@@ -16,6 +16,9 @@ def failure_comment(
         next_action = (
             "it cannot continue, because the limit is for all its attempts. Start over, with a new limit:"
         )
+        next_command = f"platform-agent run --issue {_issue(run_id)}"
+    elif isinstance(error, GateStopped):
+        next_action = "make the issue clearer or smaller, or change the pipeline. Then start over:"
         next_command = f"platform-agent run --issue {_issue(run_id)}"
     else:
         next_action = (

@@ -90,30 +90,36 @@ def plan_comment(plan: Mapping[str, Any], run_id: str) -> str:
     code = plan["code"]
     return (
         f"{heading('📋', plan_mark(code), level=2)}\n\n{describe_plan(plan)}\n\n"
-        f"{heading('✍️', 'Your answer')}\n\n"
+        f"{heading('✍️', 'Your answer')}\n\n{how_to_answer(code, run_id, 'To ask for another plan')}"
+    )
+
+
+def how_to_answer(code: str, run_id: str, to_reject: str) -> str:
+    return (
         "Nothing is written to a branch before the owner of the repository approves. "
         "Answer on the page Approvals of platform.ai, or here.\n\n"
         "**To approve**, comment:\n\n"
-        f"```text\n/approve {code}\n```\n\n**To ask for another plan**, comment with the reason:\n\n"
+        f"```text\n/approve {code}\n```\n\n**{to_reject}**, comment with the reason:\n\n"
         f"```text\n/reject {code} The reason\n```\n\n"
         f"After a comment, continue the run:\n\n{command(f'platform-agent continue {run_id}')}"
     )
 
 
-def answer_mark(code: str) -> str:
-    return f"Answer to the plan `{code}`"
+def answer_mark(code: str, of: str = "plan") -> str:
+    """`of` is what the person answered about: `plan` or `change`."""
+    return f"Answer to the {of} `{code}`"
 
 
-def answer_comment(code: str, *, approved: bool, text: str) -> str:
+def answer_comment(code: str, *, of: str = "plan", approved: bool, text: str) -> str:
     """Keeps on the issue an answer that was given in the pages. It is a quote, and not a command."""
     emoji, done = ("✅", "Approved") if approved else ("↩️", "Rejected")
     quote = "\n".join(f"> {line}".rstrip() for line in text.splitlines())
-    title = heading(emoji, answer_mark(code), level=2)
+    title = heading(emoji, answer_mark(code, of), level=2)
     return f"{title}\n\n**{done}** in the UI of platform.ai.\n\n{quote}".strip()
 
 
 def find_decision(comments: Iterable[IssueComment], code: str, owner: str) -> Decision | None:
-    """The last answer of the owner to this plan. Anyone can comment, so the others do not count."""
+    """The last answer of the owner to this plan or change. Anyone can comment, so the others do not count."""
     decision = None
     for comment in comments:
         if not is_from_owner(comment.author, owner):

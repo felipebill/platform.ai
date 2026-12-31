@@ -62,7 +62,7 @@ The definitions of the agents stay as they are ([ADR 0003](0003-agent-loop-and-d
 
 `review`, `rule` and `approval` are the gates. Each one says to which earlier step the work goes back, and how many times. After the last round, `after_last` says if the run stops or continues with the problem shown in the pull request. A rejected approval has no such option: it always stops.
 
-When the work goes back, all the steps after that point run again, also the gates that had passed. So a person never approves one change and publishes another. The rounds of a gate count for the whole run and never start again. A correction that changes nothing goes to the step after the gate that asked for it, as today.
+When the work goes back, all the steps after that point run again, also the gates that had passed. So a person never approves one change and publishes another. The rounds of a gate count for the whole run and never start again. A correction that changes nothing goes to the step after a review with `after_last: continue`, as today. Any other gate looks at the work again, because an agent that disagrees must not go around a person or a `stop`.
 
 ### What the file cannot say
 
@@ -74,6 +74,7 @@ The fixed steps are not in the file, so nobody can remove or move them. Our code
 | `check`: the guardrails, on the whole change | After each step that writes a change, and after each member of a team |
 | `ask`: the question to the person | Before each approval |
 | `publish`: checks the issue again, then writes the branch and the pull request | After the last step |
+| `stop`: ends the run with the reason of the gate | Where a gate sends the work after its last round |
 
 The review by a person on GitHub is outside the pipeline, and the ruleset of `main` requires it.
 

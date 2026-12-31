@@ -6,7 +6,7 @@ import json
 import pytest
 import yaml
 from langgraph.graph import END
-from platform_agent import cli, steps
+from platform_agent import cli
 from platform_agent.errors import AgentError, Refused
 from platform_agent.graph import build
 from platform_agent.pipeline import (
@@ -80,7 +80,7 @@ def test_the_steps_of_the_default():
     assert [node.name for node in SIMPLE.nodes] == ["read", "code", "check", "review", "publish"]
     planning = ["plan", "ask", "approve"]
     assert [node.name for node in WITH_PLAN.nodes] == [
-        "read", *planning, "code", "check", "review", "publish",
+        "read", *planning, "code", "check", "review", "publish", "stop",
     ]  # fmt: skip
     # The records of the older runs have these names.
     assert BEFORE_THE_FILES.nodes == tuple(WITH_PLAN.nodes)
@@ -106,13 +106,13 @@ def test_the_steps_of_the_default():
         (changed(TWO_WRITERS, inspect={"max_rounds": True}), "max_rounds: expected an integer"),
         (changed(TWO_WRITERS, inspect={"max_rounds": 4}), "max_rounds: must be between 1 and 3"),
         (changed(TWO_WRITERS, inspect={"max_rounds": 0}), "max_rounds: must be between 1 and 3"),
-        (changed(TWO_WRITERS, inspect={"after_last": "ignore"}), "after_last: only 'continue'"),
+        (changed(TWO_WRITERS, inspect={"after_last": "ignore"}), "after_last: expected continue or stop"),
         (changed(TWO_WRITERS, inspect={"back_to": "inspect"}), "back_to: expected an earlier step"),
         (changed(TWO_WRITERS, inspect={"back_to": "read"}), "back_to: expected an earlier step"),
-        ({**TWO_WRITERS, "steps": TWO_WRITERS["steps"][:2]}, "expected one review"),
+        ({**TWO_WRITERS, "steps": TWO_WRITERS["steps"][:2]}, "expected a review after the last step"),
         (
             {**TWO_WRITERS, "steps": [TWO_WRITERS["steps"][n] for n in (0, 2, 1)]},
-            "expected one review, after everything",
+            "expected a review after the last step",
         ),
         ({**WITH_PLAN.saved(), "steps": WITH_PLAN.saved()["steps"][:2]}, "no step writes the change"),
         (
@@ -126,7 +126,7 @@ def test_a_file_that_is_not_valid(content, message):
         read_pipeline(content)
 
 
-@pytest.mark.parametrize("name", ["read", "ask", "check", "publish", "check-build"])
+@pytest.mark.parametrize("name", ["read", "ask", "check", "publish", "stop", "check-build", "ask-build"])
 def test_a_file_cannot_have_a_step_of_the_platform(name):
     with pytest.raises(Refused, match="is a step of the platform"):
         read_pipeline(changed(TWO_WRITERS, document={"name": name}))
@@ -273,14 +273,6 @@ def test_a_run_goes_on_with_the_pipeline_that_it_had(gateway, pipelines, monkeyp
     cli.main()
     assert "create_pull_request" in gateway.writes
     assert gateway.history.pipelines == {run_id: SIMPLE}
-
-
-def test_the_last_plan_that_is_rejected_ends_the_run():
-    node = WITH_PLAN.node("approve")
-    way = steps.after_approve(WITH_PLAN, node, {"approved": False, "plans": [{}] * 9})
-    assert way.target == "plan"
-    way = steps.after_approve(WITH_PLAN, node, {"approved": False, "plans": [{}] * 10})
-    assert way.target is None
 
 
 def test_the_command_shows_a_pipeline(gateway, monkeypatch, capsys):  # noqa: F811

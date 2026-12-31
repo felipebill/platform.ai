@@ -100,7 +100,7 @@ export function byStep(messages: readonly RunMessage[]): { step: string; message
 export function author({ kind, role, agent, decision }: RunMessage): string {
   if (kind === 'tool_call') return `${agent} used a tool`
   if (kind === 'error') return 'Error'
-  if (decision) return `${decision.author} ${decision.approved ? 'approved' : 'rejected'} the plan on ${decision.place}`
+  if (decision) return `${decision.author} ${decision.approved ? 'approved' : 'rejected'} the ${decision.of} on ${decision.place}`
   return { system: `Instructions of ${agent}`, user: `Task for ${agent}` }[role] ?? agent
 }
 

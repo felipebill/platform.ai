@@ -51,6 +51,8 @@ class ToolUse:
 class DecisionMade:
     author: str
     place: str
+    # `plan` or `change`.
+    of: str
     approved: bool
     url: str
 
@@ -180,6 +182,7 @@ def _message(line: _Line, content: dict[str, Any], output: str | None, called: s
             author=content.get("author", ""),
             # The ones from before the pages have no place.
             place=content.get("place", "GitHub"),
+            of=content.get("of", "plan"),
             approved=bool(content.get("approved")),
             url=content.get("url", ""),
         )

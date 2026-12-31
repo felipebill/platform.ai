@@ -6,13 +6,14 @@ and dictionaries, because it is saved after each step. Tokens and keys stay in `
 
 import json
 from collections.abc import Callable, Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 from typing import Any, TypedDict
 
 from .answers import Answer
+from .change_approval import change_code, change_comment, change_mark, open_problems
 from .coder import Proposal, check_proposal, check_write_limits, diff, task_for
 from .conversation import AgentRecorder, Recorder
-from .errors import AgentError, Cancelled, NoTimeError, Paused, Refused, ServiceError
+from .errors import AgentError, Cancelled, GateStopped, NoTimeError, Paused, Refused, ServiceError
 from .flow import Flow
 from .formatting import SETTINGS_FILE, PythonFormatter
 from .github import Comment, File, Issue, IssueComment, PullRequest, Repository, comment_on, label_of
@@ -36,15 +37,17 @@ from .planner import (
     plan_task,
 )
 from .publisher import LABEL, branch_prefix, describe, publish
-from .reviewer import Review, check_review, list_problems, review_task
+from .reviewer import WHOLE, Review, check_review, list_problems, review_task
+from .routing import BACK, PASSED, STOPPED, after_check, after_gate
+from .rules import broken, describe_rule
 from .runtime import Agent, Gateway, Usage, run_agent
 from .spending import RunBudget
 from .tools import ReadTools
 
 # Changes with the state, because a run that was saved with another one cannot continue.
-STATE_VERSION = 4
+STATE_VERSION = 5
 # The pages still understand these ones, which had the same texts in other steps.
-READABLE_VERSIONS = (3, STATE_VERSION)
+READABLE_VERSIONS = (3, 4, STATE_VERSION)
 
 
 class RunState(TypedDict, total=False):
@@ -65,6 +68,7 @@ class RunState(TypedDict, total=False):
     files: dict[str, dict[str, Any]]
     format_settings: str
     # From `plan`: each plan with its code. `approve` adds the answer of the person to the last one.
+    # `approved` is only about the plan. The answers about a change are in `rounds`.
     plans: list[dict[str, Any]]
     approved: bool
     # From `code`: the last answer, and the files that the agent read before it.
@@ -78,10 +82,18 @@ class RunState(TypedDict, total=False):
     after: dict[str, str]
     # Whether the last answer has changes, and whether it was a correction.
     has_changes: bool
-    was_correction: bool
-    # From `review`: the problems of each round, and what the coder answered.
+    # The gate that asked for the correction that was just made. Empty when it was not one.
+    corrected_for: str
+    # From `ask`: what waits for a person, with its code.
+    question: dict[str, str]
+    # From the gates of the change: the problems of each round, and what the agent answered.
     rounds: list[dict[str, Any]]
-    needs_correction: bool
+    # The gate that asks for a correction, until it is made.
+    asked_by: str
+    # How the last gate ended, which says where the run goes.
+    outcome: str
+    # Why a gate ended the run.
+    stopped: str
     # From `publish`.
     url: str
 
@@ -192,69 +204,145 @@ class Steps:
         }
 
     def ask(self, state: RunState, node: Node) -> RunState:
-        """Show the plan to the person, on the issue."""
-        plan = state["plans"][-1]
-        say(f"\n{describe_plan(plan)}\n")
+        """Show the plan or the change to the person, on the issue."""
+        of = self.pipeline.approves(node.step)
+        if of == "plan":
+            plan = state["plans"][-1]
+            code, text, mark = plan["code"], plan_comment(plan, state["run_id"]), plan_mark(plan["code"])
+            say(f"\n{describe_plan(plan)}\n")
+        else:
+            code, text = self._question(state, node.step.name)
+            mark = change_mark(code)
+        question: RunState = {"question": {"code": code, "of": of, "step": node.step.name}}
         if state["dry_run"]:
             say("Dry run: nothing was written to GitHub.")
-            return {"approved": False}
-        if self.comments is None:
-            raise AgentError("this run cannot comment on the issue")
+            return question
+        comments = self._comments()
         # This step can run again after the comment was written.
         written = self.repository.issue_comments(state["number"])
-        text = plan_comment(plan, state["run_id"])
-        links = [comment.url for comment in written if has_heading(comment.text, plan_mark(plan["code"]))]
+        links = [comment.url for comment in written if has_heading(comment.text, mark)]
         if links:
-            self.comments.confirm(comment_on(state["number"], text), links[0])
+            comments.confirm(comment_on(state["number"], text), links[0])
         else:
-            self.comments.comment(state["number"], text)
-        say(f"The plan was commented on issue #{state['number']}.")
-        return {"approved": False}
+            comments.comment(state["number"], text)
+        say(f"The {of} was commented on issue #{state['number']}. To answer: platform-agent approve {code}")
+        return question
+
+    def _question(self, state: RunState, step: str) -> tuple[str, str]:
+        """The code of a change that waits for approval, and the comment about it."""
+        before = _rounds_of(state, step)
+        code = change_code(state["run_id"], step, len(before), state["after"])
+        text = change_comment(
+            code,
+            state["run_id"],
+            state["proposal"],
+            diff(state["originals"], state["after"]),
+            answer=before[-1]["answer"] if before else "",
+            problems=open_problems(state.get("rounds", []), step),
+        )
+        return code, text
 
     def approve(self, state: RunState, node: Node) -> RunState | None:
         """Read the answer of the owner, in the pages or on the issue. Without one, the run has to wait."""
         # It can be days later. A change now would make the approval mean something else.
         self._check_issue_is_the_same(state)
-        plan = state["plans"][-1]
+        code, of = state["question"]["code"], state["question"]["of"]
         comments = self.repository.issue_comments(state["number"])
-        answer = self.find_answer(plan["code"]) if self.find_answer else None
+        answer = self.find_answer(code) if self.find_answer else None
         if answer:
-            decision = Decision(answer.approved, answer.text, self._keep_on_issue(state, answer, comments))
+            url = self._keep_on_issue(state, answer, of, comments)
+            decision = Decision(answer.approved, answer.text, url)
         else:
-            decision = find_decision(comments, plan["code"], self.repository.owner)
+            decision = find_decision(comments, code, self.repository.owner)
         if decision is None:
             return None
-        say(f"The plan was {'approved' if decision.approved else 'rejected'}: {decision.url}")
+        say(f"The {of} was {'approved' if decision.approved else 'rejected'}: {decision.url}")
         self.recorder.add(
             "decision",
             {
                 "author": answer.by if answer else self.repository.owner,
                 "place": answer.place if answer else "GitHub",
-                "plan": plan["code"],
+                "of": of,
+                # The name from when only a plan could wait.
+                "plan": code,
                 "approved": decision.approved,
                 "text": decision.text,
                 "url": decision.url,
             },
             step=node.name,
             # This step runs again if the process stops before the checkpoint.
-            same_as=f"decision/{plan['code']}/{decision}",
+            same_as=f"decision/{code}/{decision}",
         )
-        if not decision.approved and len(state["plans"]) >= node.step.max_rounds:
-            say(f"This was the last of {node.step.max_rounds} plans, so the run ends without a change.")
-        plan = {**plan, "answer": decision.text, "url": decision.url}
-        return {"plans": [*state["plans"][:-1], plan], "approved": decision.approved}
+        done: RunState
+        if of == "plan":
+            plan = {**state["plans"][-1], "answer": decision.text, "url": decision.url}
+            done = {"plans": [*state["plans"][:-1], plan], "approved": decision.approved}
+            count = len(state["plans"])
+        else:
+            problems = [] if decision.approved else [{"file": WHOLE, "reason": decision.text}]
+            proposal = state["proposal"]
+            files = [{"path": one["path"], "change": one["reason"]} for one in proposal["changes"]]
+            asked = {"code": code, "url": decision.url, "title": proposal["title"], "files": files}
+            done = self._with_round(state, node, problems, **asked)
+            count = len(_rounds_of(done, node.name))
+        if decision.approved:
+            return {**done, "outcome": PASSED}
+        if count >= node.step.max_rounds:
+            return {**done, **_stop(node, f"a person rejected the {of} {_times(count)}")}
+        return {**done, **_back(node, of)}
 
-    def _keep_on_issue(self, state: RunState, answer: Answer, comments: list[IssueComment]) -> str:
-        """GitHub has the whole history, also of an answer from the pages. Returns the link."""
+    def rule(self, state: RunState, node: Node) -> RunState:
+        """Our code checks the change with a rule that the pipeline chose."""
+        step = node.step
+        problem = broken(step.rule, step.value, state["originals"], state["after"])
+        say(problem or f"The change respects the rule `{step.rule}`: {describe_rule(step.rule, step.value)}.")
+        done = self._with_round(state, node, [{"file": WHOLE, "reason": problem}] if problem else [])
+        return {**done, **self._outcome(done, node)}
+
+    def stop(self, state: RunState, node: Node) -> RunState:
+        """End the run with the reason that a gate gave. It is a step, so the reason is where people look."""
+        raise GateStopped(state["stopped"])
+
+    def _with_round(
+        self, state: RunState, node: Node, problems: list[dict[str, str]], failure: str = "", **more: Any
+    ) -> RunState:
+        """Add what a gate said to the rounds of the run."""
+        new = {"gate": node.name, "problems": problems, "failure": failure, "answer": "", **more}
+        return {"rounds": [*state.get("rounds", []), new]}
+
+    def _outcome(self, state: RunState, node: Node) -> RunState:
+        """Where a gate of code or of an agent sends the change, after its round is in `state`."""
+        rounds = _rounds_of(state, node.name)
+        if not rounds[-1]["problems"] and not rounds[-1]["failure"]:
+            return {"outcome": PASSED}
+        # A correction only starts if it can end, because the change that exists must not be lost.
+        if (
+            rounds[-1]["problems"]
+            and len(rounds) < node.step.max_rounds
+            and self.budget.has_room_for(*(agent.limits for agent in self._between(node)))
+        ):
+            return _back(node, "change")
+        if node.step.after_last == "continue":
+            return {"outcome": PASSED}
+        reason = rounds[-1]["failure"] or list_problems(rounds[-1]["problems"])
+        return _stop(node, f"the change was not accepted, after {_times(len(rounds))}:\n{reason}")
+
+    def _comments(self) -> Repository:
         if self.comments is None:
             raise AgentError("this run cannot comment on the issue")
-        text = self.recorder.clean(answer_comment(answer.plan, approved=answer.approved, text=answer.text))
+        return self.comments
+
+    def _keep_on_issue(self, state: RunState, answer: Answer, of: str, comments: list[IssueComment]) -> str:
+        """GitHub has the whole history, also of an answer from the pages. Returns the link."""
+        text = self.recorder.clean(
+            answer_comment(answer.plan, of=of, approved=answer.approved, text=answer.text)
+        )
         # This step can run again after the comment was written.
         for comment in comments:
-            if has_heading(comment.text, answer_mark(answer.plan)):
-                self.comments.confirm(comment_on(state["number"], text), comment.url)
+            if has_heading(comment.text, answer_mark(answer.plan, of)):
+                self._comments().confirm(comment_on(state["number"], text), comment.url)
                 return comment.url
-        return self.comments.comment(state["number"], text)
+        return self._comments().comment(state["number"], text)
 
     def code(self, state: RunState, node: Node) -> RunState:
         """An agent writes the change, or corrects it. It gets the guardrails, to fix its own answer."""
@@ -265,13 +353,17 @@ class Steps:
         self._read_from(pull_request)
         changed = state.get("after", {})
         tools = ReadTools(self._reader(agent), _files(state), limits=agent.limits, changed=changed)
-        is_correction = state.get("needs_correction", False)
+        gate = self.pipeline.node(state.get("asked_by"))
+        is_correction = gate is not None
+        problems = state["rounds"][-1]["problems"] if gate else []
+        by_person = gate is not None and gate.action == "approve"
         task = task_for(
             _issue(state),
             is_update=pull_request is not None,
             review=_review(state),
             plan=_approved_plan(state),
-            problems=list_problems(state["rounds"][-1]["problems"]) if is_correction else "",
+            problems="" if by_person else list_problems(problems),
+            rejection=problems[0]["reason"] if by_person else "",
             # Also the ones of the agents before this one.
             changes=diff(state["originals"], changed) if changed else "",
             limits=agent.limits,
@@ -328,18 +420,18 @@ class Steps:
             say("The change stays as it was.")
         else:
             say("Nothing is missing, so nothing is published.")
-        was_correction = state.get("needs_correction", False)
+        corrected_for = state.get("asked_by", "")
         rounds = state.get("rounds", [])
-        if was_correction:
+        if corrected_for:
             rounds = [*rounds[:-1], {**rounds[-1], "answer": answer.summary}]
         done: RunState = {
             "proposal": _join(state.get("proposal"), answer, after),
             "originals": _originals(state, answer),
             "after": after,
             "has_changes": bool(answer.changes),
-            "was_correction": was_correction,
+            "corrected_for": corrected_for,
             "rounds": rounds,
-            "needs_correction": False,
+            "asked_by": "",
         }
         if state["dry_run"] and after_check(self.pipeline, node, {**state, **done}).target is None:
             say("Dry run: nothing was written to GitHub.")
@@ -354,8 +446,10 @@ class Steps:
         )
         proposal = state["proposal"]
         changes = diff(state["originals"], state["after"])
-        rounds, usages = state["rounds"], state["usages"]
-        say(f"Review {len(rounds) + 1} of up to {node.step.max_rounds}")
+        rounds, usages = _rounds_of(state, node.name), state["usages"]
+        number, most = len(rounds) + 1, node.step.max_rounds
+        # Another gate can send the work back after the last round, and then the new change is still reviewed.
+        say(f"Review {number} of up to {most}" if number <= most else f"Review {number}, only to know")
         problems, failure = [], ""
         try:
             verdict, usage = run_agent(
@@ -368,6 +462,7 @@ class Steps:
                     is_update=state["pull_request"] is not None,
                     review=_review(state),
                     plan=_approved_plan(state),
+                    rejections=self._rejections(state),
                     rounds=rounds,
                 ),
                 tools=tools.by_name(),
@@ -390,16 +485,20 @@ class Steps:
             say(f"\n{list_problems(problems)}\n" if problems else "\nApproved, without problems.\n")
             _print_usage(usage)
 
-        rounds = [*rounds, {"problems": problems, "failure": failure, "answer": ""}]
-        # A correction only starts if it can end, because the change that exists must not be lost.
-        needs_correction = (
-            bool(problems)
-            and len(rounds) < node.step.max_rounds
-            and self.budget.has_room_for(*(agent.limits for agent in self._between(node)))
-        )
-        if state["dry_run"] and not needs_correction:
+        done = self._with_round(state, node, problems, failure)
+        done = {**done, "usages": usages, **self._outcome(done, node)}
+        if state["dry_run"] and after_gate(self.pipeline, node, {**state, **done}).target is None:
             say("Dry run: nothing was written to GitHub.")
-        return {"rounds": rounds, "usages": usages, "needs_correction": needs_correction}
+        return done
+
+    def _rejections(self, state: RunState) -> list[str]:
+        """The reasons of the person who did not approve the change."""
+        return [
+            problem["reason"]
+            for round_ in state["rounds"]
+            if self.pipeline.action(round_["gate"]) == "approve"
+            for problem in round_["problems"]
+        ]
 
     def publish(self, state: RunState, node: Node) -> RunState:
         """Write to GitHub, if the issue is still the one that was approved."""
@@ -511,97 +610,23 @@ class Steps:
         return after
 
 
-@dataclass(frozen=True)
-class Way:
-    """One way out of a step. Without a target, the run ends."""
-
-    label: str
-    target: str | None
+def _rounds_of(state: RunState, gate: str) -> list[dict[str, Any]]:
+    """They count for the whole run, also when another gate sent the work back in the middle."""
+    return [round_ for round_ in state.get("rounds", []) if round_["gate"] == gate]
 
 
-NO_CHANGE = Way("nothing to change", None)
-DRY_RUN = Way("dry run", None)
+def _back(node: Node, of: str) -> RunState:
+    # The planner finds the reason with its plans.
+    return {"outcome": BACK, "asked_by": node.name if of == "change" else ""}
 
 
-def after_ask(pipeline: Pipeline, node: Node, state: RunState) -> Way:
-    return DRY_RUN if state["dry_run"] else Way("wait for the answer", _next(pipeline, node).name)
+def _stop(node: Node, reason: str) -> RunState:
+    say(f"This was the last round of `{node.name}`, so the run ends without a pull request.")
+    return {"outcome": STOPPED, "stopped": f"`{node.name}`: {reason}"}
 
 
-def after_approve(pipeline: Pipeline, node: Node, state: RunState) -> Way:
-    if state["approved"]:
-        return Way("approved", _next(pipeline, node).name)
-    if len(state["plans"]) >= node.step.max_rounds:
-        return Way("rejected too many times", None)
-    return Way("rejected", node.step.back_to)
-
-
-def after_check(pipeline: Pipeline, node: Node, state: RunState) -> Way:
-    following = _next(pipeline, node)
-    if not state["after"] and following.action != "code":
-        return NO_CHANGE
-    if state["was_correction"] and not state["has_changes"]:
-        # Nothing is new since the review that asked for the correction, so it goes on after it.
-        following = _next(pipeline, _gate(pipeline))
-    return _forward(following, state)
-
-
-def after_review(pipeline: Pipeline, node: Node, state: RunState) -> Way:
-    if state["needs_correction"]:
-        return Way("problems to correct", node.step.back_to)
-    return _forward(_next(pipeline, node), state)
-
-
-def _forward(following: Node, state: RunState) -> Way:
-    if following.action == "publish":
-        return DRY_RUN if state["dry_run"] else Way("ready to publish", following.name)
-    label = "changes to review" if following.action == "review" else "next agent"
-    return Way(label, following.name)
-
-
-def ways(pipeline: Pipeline, node: Node) -> list[Way]:
-    """All the ways out of a step, for the graph. A step with only one has no label."""
-    # Only the step where the review sends the work back can have a correction.
-    is_corrected = node.step is not None and node.step.name == _gate(pipeline).step.back_to
-    states: dict[str, list[RunState]] = {
-        "ask": [{"dry_run": dry_run} for dry_run in (False, True)],
-        "approve": [
-            {"approved": approved, "plans": [{}] * count}
-            for approved, count in ((True, 1), (False, 0), (False, node.step.max_rounds if node.step else 0))
-        ],
-        "check": [
-            {"after": after, "has_changes": changed, "was_correction": corrected, "dry_run": dry_run}
-            for after in ({"file": ""}, {})
-            for changed in (True, False)
-            for corrected in {False, is_corrected}
-            for dry_run in (False, True)
-        ],
-        "review": [
-            {"needs_correction": corrects, "dry_run": dry_run}
-            for corrects in (True, False)
-            for dry_run in (False, True)
-        ],
-    }
-    if node.action not in AFTER:
-        return [Way("", _next(pipeline, node).name if node.action != "publish" else None)]
-    return list(dict.fromkeys(AFTER[node.action](pipeline, node, state) for state in states[node.action]))
-
-
-AFTER: dict[str, Callable[[Pipeline, Node, RunState], Way]] = {
-    "ask": after_ask,
-    "approve": after_approve,
-    "check": after_check,
-    "review": after_review,
-}
-
-
-def _next(pipeline: Pipeline, node: Node) -> Node:
-    nodes = pipeline.nodes
-    return nodes[nodes.index(node) + 1]
-
-
-def _gate(pipeline: Pipeline) -> Node:
-    """The review, which is the only one that asks for a correction."""
-    return next(node for node in pipeline.nodes if node.action == "review")
+def _times(count: int) -> str:
+    return "1 round" if count == 1 else f"{count} rounds"
 
 
 def _approved_plan(state: RunState) -> str:

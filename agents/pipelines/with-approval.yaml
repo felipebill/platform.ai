@@ -1,0 +1,20 @@
+# As `simple`, but a person approves the change before anything is written to GitHub.
+name: with-approval
+description: A person approves the change before the pull request
+steps:
+  - name: code
+    type: agent
+    agent: coder
+    writes: change
+  - name: review
+    type: review
+    agent: reviewer
+    back_to: code
+    max_rounds: 3
+    # The person who approves sees the problems that are left.
+    after_last: continue
+  - name: approve
+    type: approval
+    back_to: code
+    # How many times the change can be asked about. After the last rejection, the run ends.
+    max_rounds: 5

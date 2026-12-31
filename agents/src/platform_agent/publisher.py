@@ -8,6 +8,7 @@ from .github import Comment, File, Issue, PullRequest, Repository, text_of
 from .markdown import closed, cost_text, facts, heading
 from .pipeline import Pipeline
 from .reviewer import list_problems
+from .rules import describe_rule
 from .runtime import Usage
 from .spending import RunBudget
 from .writes import Write
@@ -153,18 +154,19 @@ def describe(
     """The text of the pull request.
 
     `approval` is the link to the approval of the plan. `review` is from the person, and
-    `rounds` from the other agent.
+    `rounds` from the gates of the pipeline.
     """
+    results, gates = _describe_gates(pipeline, rounds)
     sections = [
         facts(
-            Review=_describe_result(rounds),
+            **results,
             Plan=f"✅ [approved by the owner of the repository]({approval})" if approval else "",
             Cost=cost_text(budget.calls, budget.cost),
             Pipeline=f"`{pipeline.name}`, version `{pipeline.version}`",
             Run=f"`{budget.run_id}`",
         ),
         f"{heading('📝', 'What changed')}\n\n{proposal['summary']}",
-        _describe_rounds(rounds),
+        gates,
     ]
     if review:
         # Links instead of the text, which could mention a user or close an issue.
@@ -179,9 +181,37 @@ def describe(
     return "\n\n".join(section for section in sections if section)
 
 
+def _describe_gates(pipeline: Pipeline, rounds: Sequence[Mapping[str, Any]]) -> tuple[dict[str, str], str]:
+    """The result of each gate of the change, and the text about the ones that have something to tell."""
+    reviews = [step for step in pipeline.steps if step.type == "review"]
+    results, texts = {}, []
+    for step in pipeline.steps:
+        own = [round_ for round_ in rounds if round_["gate"] == step.name]
+        if not own:
+            continue
+        if step.type == "approval":
+            results[f"Approval `{step.name}`"] = _describe_approval(own)
+        elif step.type == "rule":
+            name = f"Rule `{step.name}`"
+            results[name] = f"{_describe_result(own)}, {describe_rule(step.rule, step.value)}"
+            if any(round_["problems"] for round_ in own):
+                texts.append(f"{heading('📏', name)}\n\n{_describe_rounds(own)}")
+        else:
+            of = "" if len(reviews) == 1 else f" `{step.name}`"
+            results[f"Review{of}"] = _describe_result(own)
+            title = f"Review by another agent:{of}" if of else "Review by another agent"
+            texts.append(f"{heading('🔍', title)}\n\n{_describe_rounds(own)}")
+    return results, "\n\n".join(texts)
+
+
+def _describe_approval(rounds: Sequence[Mapping[str, Any]]) -> str:
+    """Only links, because the text of a person could mention a user or close an issue."""
+    link = f"[approved by the owner of the repository]({rounds[-1]['url']})"
+    rejected = [f"[{number}]({round_['url']})" for number, round_ in enumerate(rounds[:-1], 1)]
+    return f"✅ {link}" + (f", after the rejections {', '.join(rejected)}" if rejected else "")
+
+
 def _describe_result(rounds: Sequence[Mapping[str, Any]]) -> str:
-    if not rounds:
-        return ""
     last = rounds[-1]
     if last["problems"]:
         return f"⚠️ {len(last['problems'])} open problems" if len(last["problems"]) > 1 else "⚠️ 1 open problem"
@@ -189,8 +219,6 @@ def _describe_result(rounds: Sequence[Mapping[str, Any]]) -> str:
 
 
 def _describe_rounds(rounds: Sequence[Mapping[str, Any]]) -> str:
-    if not rounds:
-        return ""
     lines = []
     last = rounds[-1]
     if last["problems"]:
@@ -202,9 +230,12 @@ def _describe_rounds(rounds: Sequence[Mapping[str, Any]]) -> str:
     else:
         lines.append(f"Approved in round {len(rounds)}.")
     for number, round_ in enumerate(rounds[:-1], 1):
-        lines.append(f"**Problems of round {number}:**\n\n{list_problems(round_['problems'])}")
-        lines.append(f"**Answer of the coder:** {round_['answer']}")
-    return heading("🔍", "Review by another agent") + "\n\n" + "\n\n".join(lines)
+        # Another gate can send a change back after this one approved it.
+        if round_["problems"]:
+            lines.append(f"**Problems of round {number}:**\n\n{list_problems(round_['problems'])}")
+        if round_["answer"]:
+            lines.append(f"**Answer of the coder:** {round_['answer']}")
+    return "\n\n".join(lines)
 
 
 def _describe_usages(usages: Sequence[Usage], budget: RunBudget) -> str:

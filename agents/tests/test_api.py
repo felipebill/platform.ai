@@ -695,7 +695,8 @@ def test_a_decision_is_in_the_conversation(server):
     [message] = server.messages()["messages"]
     assert message["text"] == "Smaller"
     # The ones from before the pages have no place.
-    assert message["decision"] == {"author": "me", "place": "GitHub", "approved": False, "url": url}
+    decision = {"author": "me", "place": "GitHub", "of": "plan", "approved": False, "url": url}
+    assert message["decision"] == decision
 
 
 def test_a_long_conversation_comes_in_parts(server):

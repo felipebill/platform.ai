@@ -5,7 +5,7 @@ where it can go, is in `steps.py`.
 """
 
 import secrets
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
@@ -25,7 +25,8 @@ from psycopg.rows import dict_row
 from .errors import AgentError, ServiceError, TemporaryError
 from .log import context, say
 from .pipeline import BEFORE_THE_FILES, Node, Pipeline, pipeline_of
-from .steps import AFTER, RunState, Steps, ways
+from .routing import AFTER, Way, ways
+from .steps import RunState, Steps
 
 # By who does the work of a step.
 STEP_STYLES = {
@@ -55,19 +56,26 @@ def build(
     graph = StateGraph(RunState)
     graph.add_edge(START, pipeline.nodes[0].name)
     for node in pipeline.nodes:
-        # The guardrails never fail for a reason that ends by itself.
-        retry = None if node.action == "check" else RETRY
+        # These ones never fail for a reason that ends by itself.
+        retry = None if node.action in ("check", "rule", "stop") else RETRY
         graph.add_node(node.name, _action(node, steps), metadata={"kind": node.kind}, retry_policy=retry)
-        found = {way.label: way.target or END for way in ways(pipeline, node)}
+        found = ways(pipeline, node)
         if node.action in AFTER:
-            graph.add_conditional_edges(node.name, _way_out(pipeline, node), found)
+            targets = {_key(way, found): way.target or END for way in found}
+            graph.add_conditional_edges(node.name, _way_out(pipeline, node, found), targets)
         else:
-            graph.add_edge(node.name, found[""])
+            graph.add_edge(node.name, found[0].target or END)
     return graph.compile(checkpointer=checkpoints)
 
 
-def _way_out(pipeline: Pipeline, node: Node) -> Callable[[RunState], str]:
-    return lambda state: AFTER[node.action](pipeline, node, state).label
+def _way_out(pipeline: Pipeline, node: Node, found: Sequence[Way]) -> Callable[[RunState], str]:
+    return lambda state: _key(AFTER[node.action](pipeline, node, state), found)
+
+
+def _key(way: Way, found: Sequence[Way]) -> str:
+    """LangGraph keeps one target for each label, and two gates of the same type have the same label."""
+    is_alone = sum(one.label == way.label for one in found) == 1
+    return way.label if is_alone else f"{way.label}: {way.target}"
 
 
 def _action(node: Node, steps: Steps | None) -> Callable[[RunState], RunState]:

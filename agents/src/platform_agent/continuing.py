@@ -124,24 +124,25 @@ def _problem(run: Run, record: _Record, moment: Moment | None) -> tuple[str, str
     if moment and moment.state.get("version") != STATE_VERSION:
         return "It is from another version of the platform. Start a new run.", ""
     command = f"platform-agent send-back {run.id}" if record.request_state == "failed" else in_terminal
-    if record.cause == "refused" or (run.state == "failed" and record.step == "check"):
+    if record.cause == "refused" or (
+        run.state == "failed" and moment and moment.pipeline.action(record.step) == "check"
+    ):
         # The same rule would refuse it again.
         return "The guardrails refused it. Correct the reason before you continue it.", command
     if record.request_state is None and not (moment and "issue" in moment.state):
         return "It stopped before it read the issue. Start a new run.", ""
-    step = moment.next_step if moment else None
-    if limit := _limit(run, step):
+    if limit := _limit(run, moment.action if moment else None):
         return f"The run used all its {limit}, and a limit counts all the attempts. Start a new run.", ""
     if record.cause == "no budget":
         return "The key of the agent has no budget. Give it more before you continue the run.", command
     return "", ""
 
 
-def _limit(run: Run, step: str | None) -> str:
+def _limit(run: Run, action: str | None) -> str:
     """As in `RunBudget`: the time stops any step, and the others only stop the model."""
     if run.seconds >= MAX_RUN_SECONDS:
         return "time"
-    if step == "publish":
+    if action == "publish":
         return ""
     if run.cost >= MAX_RUN_COST:
         return "money"

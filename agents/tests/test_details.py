@@ -134,6 +134,11 @@ def test_a_run_that_does_not_match_its_state_shows_nothing():
     assert describe_step(["read"], [], []).input == []
 
 
+def test_a_run_from_before_the_files_still_shows_its_steps():
+    old = {"version": 3, "number": 12, "repo": "me/app", "plan_first": False}
+    assert describe_step(["read"], [Moment("read", old)], []).input
+
+
 def test_a_step_without_a_description_does_not_fail():
     state = {"version": STATE_VERSION}
     found = describe_step(["announce"], [Moment("announce", state), Moment(None, state)], [])

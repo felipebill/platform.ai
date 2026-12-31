@@ -5,25 +5,6 @@
     "version": "0.1.0"
   },
   "paths": {
-    "/api/graph": {
-      "get": {
-        "summary": "Read Graph",
-        "description": "The steps of a run and the order in which they can happen.",
-        "operationId": "read_graph_api_graph_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Graph"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/runs": {
       "get": {
         "summary": "Read Runs",
@@ -1315,85 +1296,6 @@
         ],
         "title": "FileChange"
       },
-      "Graph": {
-        "properties": {
-          "steps": {
-            "items": {
-              "$ref": "#/components/schemas/GraphStep"
-            },
-            "type": "array",
-            "title": "Steps"
-          },
-          "edges": {
-            "items": {
-              "$ref": "#/components/schemas/GraphEdge"
-            },
-            "type": "array",
-            "title": "Edges"
-          }
-        },
-        "type": "object",
-        "required": [
-          "steps",
-          "edges"
-        ],
-        "title": "Graph"
-      },
-      "GraphEdge": {
-        "properties": {
-          "source": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source"
-          },
-          "target": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Target"
-          },
-          "label": {
-            "type": "string",
-            "title": "Label"
-          }
-        },
-        "type": "object",
-        "required": [
-          "source",
-          "target",
-          "label"
-        ],
-        "title": "GraphEdge"
-      },
-      "GraphStep": {
-        "properties": {
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
-          "kind": {
-            "type": "string",
-            "title": "Kind"
-          }
-        },
-        "type": "object",
-        "required": [
-          "name",
-          "kind"
-        ],
-        "title": "GraphStep"
-      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -1566,6 +1468,29 @@
           "pause"
         ],
         "title": "PauseState"
+      },
+      "PipelineStep": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "model",
+              "code",
+              "person"
+            ],
+            "title": "Kind"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "kind"
+        ],
+        "title": "PipelineStep"
       },
       "PlanToAnswer": {
         "properties": {
@@ -2058,6 +1983,9 @@
           "run": {
             "$ref": "#/components/schemas/Run"
           },
+          "pipeline": {
+            "$ref": "#/components/schemas/RunPipeline"
+          },
           "steps": {
             "items": {
               "$ref": "#/components/schemas/Step"
@@ -2086,6 +2014,7 @@
         "type": "object",
         "required": [
           "run",
+          "pipeline",
           "steps",
           "attempts",
           "stop"
@@ -2274,6 +2203,47 @@
           "total_cost"
         ],
         "title": "RunMessage"
+      },
+      "RunPipeline": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/PipelineStep"
+            },
+            "type": "array",
+            "title": "Steps"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "version",
+          "steps"
+        ],
+        "title": "RunPipeline",
+        "description": "The one that the run started with, also after its file changed."
       },
       "RunToContinue": {
         "properties": {

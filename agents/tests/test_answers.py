@@ -208,8 +208,8 @@ def test_a_task_of_the_queue_waits_for_its_plan(
     monkeypatch,
     tmp_path,
 ):
-    """With `plan_first` in the file of options, as the workers have no `--plan`."""
-    (tmp_path / "flow.yaml").write_text("plan_first: true")
+    """With another pipeline in the file of options, as the workers have no `--plan`."""
+    (tmp_path / "flow.yaml").write_text("pipeline: with-plan")
     monkeypatch.setattr(cli, "FLOW_FILE", tmp_path / "flow.yaml")
     # Its own id, because its checkpoints stay in the database.
     run_id = new_run_id(12)

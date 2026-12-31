@@ -15,6 +15,7 @@ WORKDIR /app
 COPY pyproject.toml ./
 COPY src ./src
 COPY definitions ./definitions
+COPY pipelines ./pipelines
 COPY flow.yaml ./
 # Editable, because the definitions of the agents are found next to the code.
 RUN pip install --no-cache-dir --editable .

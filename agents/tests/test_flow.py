@@ -9,11 +9,11 @@ import yaml
 from platform_agent import cli
 from platform_agent.errors import AgentError, Refused
 from platform_agent.flow import Flow, configuration, flow_of, hash_of, load_flow
-from platform_agent.guardrails import MAX_CALL_RETRIES, MAX_REVIEWS
+from platform_agent.guardrails import MAX_CALL_RETRIES
+from platform_agent.pipeline import load_pipeline
 from platform_agent.runtime import Agent, Harness
 from platform_agent.spending import AgentUse
-from test_review import REJECTED
-from test_run import PROPOSAL, gateway, read, use  # noqa: F401 - a fixture
+from test_run import PROPOSAL, SIMPLE, gateway, read, use  # noqa: F401 - a fixture
 
 
 @pytest.fixture
@@ -49,12 +49,11 @@ def test_an_empty_file_is_valid(tmp_path):
         ({"publish": False}, "publish: unknown option"),
         ({"check": False}, "check: unknown option"),
         ({"max_run_cost": 10}, "max_run_cost: unknown option"),
-        ({"coder": ""}, "coder: expected the name"),
-        ({"reviewer": None}, "reviewer: expected the name"),
-        ({"plan_first": "no"}, "plan_first: expected true or false"),
-        ({"max_reviews": MAX_REVIEWS + 1}, "max_reviews: must be between 1 and 3"),
-        ({"max_reviews": 0}, "max_reviews: must be between 1 and 3"),
-        ({"max_reviews": True}, "max_reviews: expected an integer"),
+        ({"pipeline": ""}, "pipeline: expected the name"),
+        ({"pipeline": ["simple"]}, "pipeline: expected the name"),
+        ({"coder": "coder"}, "coder: this option moved: .* agents/pipelines/"),
+        ({"max_reviews": 2}, "max_reviews: this option moved"),
+        ({"plan_first": True}, "plan_first: this option moved: use the pipeline with-plan"),
         ({"harness": 3}, "harness: expected a mapping"),
         ({"harness": {"tools": []}}, r"harness\.tools: unknown option"),
         (
@@ -73,35 +72,36 @@ def test_an_option_that_is_not_valid_names_the_file(tmp_path, options, message):
 
 
 def test_a_maximum_is_a_refusal(tmp_path):
-    (tmp_path / "flow.yaml").write_text("max_reviews: 99")
+    (tmp_path / "flow.yaml").write_text("harness: {call_retries: 99}")
     with pytest.raises(Refused):
         load_flow(tmp_path / "flow.yaml")
 
 
 def test_a_run_from_before_the_file_has_the_defaults():
     assert flow_of(None) == Flow()
-    flow = Flow(max_reviews=1, harness=Harness(rejection="No: {problem}"))
+    flow = Flow("with-plan", harness=Harness(rejection="No: {problem}"))
     assert flow_of(json.loads(json.dumps(flow.saved()))) == flow
 
 
 def test_the_hash_changes_with_anything_that_was_used():
-    agents = {"coder": Agent("coder", "Write.", ())}
+    agents = [Agent("coder", "Write.", ())]
     changes = [
-        (Flow(), agents),
-        (Flow(max_reviews=2), agents),
-        (Flow(harness=Harness(call_retries=1)), agents),
-        (Flow(), {"coder": Agent("coder", "Write well.", ())}),
-        (Flow(), {**agents, "planner": Agent("planner", "Plan.", ())}),
+        (Flow(), SIMPLE, agents),
+        (Flow(harness=Harness(call_retries=1)), SIMPLE, agents),
+        (Flow(), load_pipeline(cli.PIPELINES_DIR, "with-plan"), agents),
+        (Flow(), SIMPLE.with_author("docs-writer"), agents),
+        (Flow(), SIMPLE, [Agent("coder", "Write well.", ())]),
     ]
     hashes = [hash_of(configuration(*change)) for change in changes]
     assert len(set(hashes)) == len(changes)
-    assert hash_of(configuration(Flow(), dict(agents))) == hashes[0]
+    assert hash_of(configuration(Flow(), SIMPLE, list(agents))) == hashes[0]
 
 
 def test_a_run_records_its_options_and_agents(gateway, options):  # noqa: F811
     cli.main()
     content = saved(gateway)
     assert content["flow"] == Flow().saved()
+    assert content["pipeline"] == {"version": SIMPLE.version, **SIMPLE.saved()}
     assert set(content["agents"]) == {"coder", "reviewer"}
     assert content["maximums"]["max_run_seconds"] == 1800
 
@@ -122,42 +122,6 @@ def test_the_command_shows_the_configuration(gateway, options, monkeypatch, caps
     assert json.loads(capsys.readouterr().out.partition("\n\n")[2]) == content
 
 
-def test_the_number_of_reviews(gateway, options, capsys):  # noqa: F811
-    options(max_reviews=1)
-    gateway.review_answers = [REJECTED]
-    cli.main()
-    assert len(gateway.review_requests) == 1
-    assert "Review 1 of up to 1" in capsys.readouterr().out
-    # The change is published with what is open.
-    assert "create_pull_request" in gateway.writes
-    assert saved(gateway)["flow"]["max_reviews"] == 1
-
-
-def test_who_writes_and_who_reviews(gateway, options):  # noqa: F811
-    options(coder="docs-writer", reviewer="planner")
-    cli.main()
-    assert {role: agent["name"] for role, agent in saved(gateway)["agents"].items()} == {
-        "coder": "docs-writer",
-        "reviewer": "planner",
-    }
-
-
-def test_the_command_wins_for_one_run(gateway, options, monkeypatch):  # noqa: F811
-    options(coder="docs-writer", plan_first=True)
-    monkeypatch.setattr("sys.argv", [*cli.sys.argv, "--agent", "coder", "--no-plan"])
-    cli.main()
-    flow = saved(gateway)["flow"]
-    assert (flow["coder"], flow["plan_first"]) == ("coder", False)
-    assert gateway.plan_requests == []
-
-
-def test_an_agent_that_does_not_exist_stops_before_the_run(gateway, options):  # noqa: F811
-    options(reviewer="nobody")
-    with pytest.raises(SystemExit, match="unknown agent 'nobody'"):
-        cli.main()
-    assert gateway.prompts == gateway.writes == []
-
-
 def test_the_text_of_a_rejection(gateway, options):  # noqa: F811
     options(harness={"rejection": "Wrong {here}: {problem} Try again."})
     gateway.answers = [read("README.md"), {"files": "README.md"}, PROPOSAL]
@@ -166,13 +130,12 @@ def test_the_text_of_a_rejection(gateway, options):  # noqa: F811
 
 
 def test_a_run_goes_on_with_the_options_that_it_had(gateway, options, monkeypatch):  # noqa: F811
-    options(max_reviews=1)
-    gateway.review_answers = [REJECTED]
+    options(harness={"rejection": "No: {problem}"})
     gateway.failing_tool = "create_branch"
     with pytest.raises(SystemExit):
         cli.main()
     gateway.failing_tool = None
-    options(max_reviews=3, harness={"call_retries": 0})
+    options(harness={"call_retries": 0})
     run_id = gateway.history.configurations[0][0]
     monkeypatch.setattr("sys.argv", ["platform-agent", "continue", run_id])
     cli.main()

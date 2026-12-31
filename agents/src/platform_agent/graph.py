@@ -1,18 +1,21 @@
-"""The order of the steps of a run, as a graph that is saved after each step.
+"""The steps of a pipeline as a graph, which is saved after each step.
 
-This is the only module that knows LangGraph (ADR 0004). What each step does is in `steps.py`.
+This is the only module that knows LangGraph (ADR 0004). What each step does, and
+where it can go, is in `steps.py`.
 """
 
 import secrets
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import partial
+from typing import Any
 
 import psycopg
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
-from langgraph.errors import GraphInterrupt
+from langgraph.errors import GraphInterrupt, GraphRecursionError
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import RetryPolicy, interrupt
@@ -21,13 +24,10 @@ from psycopg.rows import dict_row
 
 from .errors import AgentError, ServiceError, TemporaryError
 from .log import context, say
-from .steps import RunState, Steps, after_approve, after_ask, after_check, after_read, after_review
+from .pipeline import BEFORE_THE_FILES, Node, Pipeline, pipeline_of
+from .steps import AFTER, RunState, Steps, ways
 
-# Who does the work of a step.
-MODEL = {"kind": "model"}
-CODE = {"kind": "code"}
-PERSON = {"kind": "person"}
-
+# By who does the work of a step.
 STEP_STYLES = {
     "model": ("LLM", "#dbeafe", "#2563eb"),
     "code": ("Deterministic", "#dcfce7", "#15803d"),
@@ -48,53 +48,38 @@ RETRY = RetryPolicy(
 )
 
 
-def build(steps: Steps | None, checkpoints: BaseCheckpointSaver | None = None) -> CompiledStateGraph:
+def build(
+    pipeline: Pipeline, steps: Steps | None = None, checkpoints: BaseCheckpointSaver | None = None
+) -> CompiledStateGraph:
+    """Without `steps`, the graph can only be drawn or used to read a saved run."""
     graph = StateGraph(RunState)
-
-    def add_step(name: str, metadata: dict[str, str], retry: RetryPolicy | None = None) -> None:
-        action = getattr(steps, name) if steps is not None else _diagram_only
-        if metadata is PERSON:
-            action = _wait_for_person(action)
-        if steps is not None:
-            action = _recorded(steps, name, _with_time(steps, action))
-            if steps.before_step:
-                action = _after(steps.before_step, action)
-            action = _with_name(name, action)
-        graph.add_node(name, action, metadata=metadata, retry_policy=retry)
-
-    add_step("read", CODE, RETRY)
-    add_step("plan", MODEL, RETRY)
-    add_step("ask", CODE, RETRY)
-    add_step("approve", PERSON, RETRY)
-    add_step("code", MODEL, RETRY)
-    add_step("check", CODE)
-    add_step("review", MODEL, RETRY)
-    add_step("publish", CODE, RETRY)
-
-    graph.add_edge(START, "read")
-    graph.add_conditional_edges("read", after_read, {"plan first": "plan", "no plan": "code"})
-    graph.add_edge("plan", "ask")
-    graph.add_conditional_edges("ask", after_ask, {"wait for the answer": "approve", "dry run": END})
-    graph.add_conditional_edges("approve", after_approve, {"approved": "code", "rejected": "plan"})
-    graph.add_edge("code", "check")
-    # The only way out of `code` is through `check`, so nothing is published without it.
-    graph.add_conditional_edges(
-        "check",
-        after_check,
-        {
-            "changes to review": "review",
-            "ready to publish": "publish",
-            "dry run": END,
-            "nothing to change": END,
-        },
-    )
-    graph.add_conditional_edges(
-        "review",
-        after_review,
-        {"problems to correct": "code", "ready to publish": "publish", "dry run": END},
-    )
-    graph.add_edge("publish", END)
+    graph.add_edge(START, pipeline.nodes[0].name)
+    for node in pipeline.nodes:
+        # The guardrails never fail for a reason that ends by itself.
+        retry = None if node.action == "check" else RETRY
+        graph.add_node(node.name, _action(node, steps), metadata={"kind": node.kind}, retry_policy=retry)
+        found = {way.label: way.target or END for way in ways(pipeline, node)}
+        if node.action in AFTER:
+            graph.add_conditional_edges(node.name, _way_out(pipeline, node), found)
+        else:
+            graph.add_edge(node.name, found[""])
     return graph.compile(checkpointer=checkpoints)
+
+
+def _way_out(pipeline: Pipeline, node: Node) -> Callable[[RunState], str]:
+    return lambda state: AFTER[node.action](pipeline, node, state).label
+
+
+def _action(node: Node, steps: Steps | None) -> Callable[[RunState], RunState]:
+    if steps is None:
+        return _diagram_only
+    action = partial(getattr(steps, node.action), node=node)
+    if node.kind == "person":
+        action = _wait_for_person(action)
+    action = _recorded(steps, node.name, _with_time(steps, action))
+    if steps.before_step:
+        action = _after(steps.before_step, action)
+    return _with_name(node.name, action)
 
 
 def _after(check: Callable[[], None], step: Callable[[RunState], RunState]) -> Callable[[RunState], RunState]:
@@ -152,36 +137,9 @@ def _diagram_only(state: RunState) -> RunState:
     raise AgentError("the diagram graph cannot run steps")
 
 
-def describe() -> dict[str, list[dict[str, str | None]]]:
-    """The steps in the order of `build`, and where each one can go. Nothing is the start or the end."""
-    graph = build(None).get_graph()
-    ends = (START, END)
-    steps = [
-        {"name": name, "kind": _kind(name, node.metadata)}
-        for name, node in graph.nodes.items()
-        if name not in ends
-    ]
-    edges = [
-        {
-            "source": None if edge.source == START else edge.source,
-            "target": None if edge.target == END else edge.target,
-            "label": str(edge.data or ""),
-        }
-        for edge in graph.edges
-    ]
-    return {"steps": steps, "edges": edges}
-
-
-def _kind(name: str, metadata: dict[str, str] | None) -> str:
-    kind = (metadata or {}).get("kind")
-    if kind not in STEP_STYLES:
-        raise AgentError(f"graph step '{name}' must declare a supported type")
-    return kind
-
-
-def mermaid() -> str:
+def mermaid(pipeline: Pipeline) -> str:
     """Draw the compiled workflow locally, without creating the services a run needs."""
-    graph = build(None).get_graph()
+    graph = build(pipeline).get_graph()
     lines = ["flowchart TD"]
     for name, node in sorted(graph.nodes.items()):
         if name == START:
@@ -189,7 +147,7 @@ def mermaid() -> str:
         elif name == END:
             lines.append(f"    {name}([End])")
         else:
-            lines.append(f'    {name}["{name}"]:::{_kind(name, node.metadata)}')
+            lines.append(f'    {name}["{name}"]:::{node.metadata["kind"]}')
 
     for edge in sorted(graph.edges, key=lambda edge: (edge.source, edge.target, str(edge.data))):
         arrow = "-.->" if edge.conditional else "-->"
@@ -231,20 +189,35 @@ class Moment:
     # Nothing when the run ended here.
     next_step: str | None
     state: RunState
+    # The one that the run started with.
+    pipeline: Pipeline = BEFORE_THE_FILES
+
+    @property
+    def action(self) -> str | None:
+        """What the next step does, whatever its name is."""
+        return self.pipeline.action(self.next_step)
 
 
 def read_moments(connection: psycopg.Connection, run_id: str) -> list[Moment]:
     """All that was saved of a run, in order. It only reads, and the tables must exist."""
-    saved = build(None, _checkpoints(connection)).get_state_history(_config(run_id))
-    moments = [Moment(one.next[0] if one.next else None, one.values) for one in saved]
+    checkpoints = _checkpoints(connection)
+    pipeline = _saved_pipeline(checkpoints, run_id)
+    saved = build(pipeline, None, checkpoints).get_state_history(_config(run_id))
+    moments = [Moment(one.next[0] if one.next else None, one.values, pipeline) for one in saved]
     # The first one is from before LangGraph has the state.
     return [moment for moment in reversed(moments) if moment.next_step != START]
 
 
 def read_last_moment(connection: psycopg.Connection, run_id: str) -> Moment | None:
     """Where the run is. Nothing when it stopped before it saved anything."""
-    saved = build(None, _checkpoints(connection)).get_state(_config(run_id))
-    return Moment(saved.next[0] if saved.next else None, saved.values) if saved.values else None
+    checkpoints = _checkpoints(connection)
+    pipeline = _saved_pipeline(checkpoints, run_id)
+    saved = build(pipeline, None, checkpoints).get_state(_config(run_id))
+    return Moment(saved.next[0] if saved.next else None, saved.values, pipeline) if saved.values else None
+
+
+def _saved_pipeline(checkpoints: BaseCheckpointSaver, run_id: str) -> Pipeline:
+    return pipeline_of(find_saved_state(checkpoints, run_id)) or BEFORE_THE_FILES
 
 
 def new_run_id(number: int) -> str:
@@ -264,9 +237,10 @@ def find_saved_state(checkpoints: BaseCheckpointSaver, run_id: str) -> RunState 
     return saved.checkpoint["channel_values"] if saved else None
 
 
-def next_step(steps: Steps | None, checkpoints: BaseCheckpointSaver, run_id: str) -> str | None:
+def next_step(checkpoints: BaseCheckpointSaver, run_id: str) -> str | None:
     """The step where the run stopped, or nothing when it finished."""
-    waiting = build(steps, checkpoints).get_state(_config(run_id)).next
+    pipeline = _saved_pipeline(checkpoints, run_id)
+    waiting = build(pipeline, None, checkpoints).get_state(_config(run_id)).next
     return waiting[0] if waiting else None
 
 
@@ -276,10 +250,14 @@ def run_graph(
     """Run the steps and return the final state. Without a state, continue a saved run."""
     # LangSmith would send the state, with code and issues, to another service.
     with tracing_context(enabled=False):
-        # "sync" saves each step before the next one starts.
-        return build(steps, checkpoints).invoke(state, _config(run_id), durability="sync")
+        config = {**_config(run_id), "recursion_limit": steps.pipeline.max_steps}
+        try:
+            # "sync" saves each step before the next one starts.
+            return build(steps.pipeline, steps, checkpoints).invoke(state, config, durability="sync")
+        except GraphRecursionError as error:
+            raise AgentError("the run did more steps than its pipeline can have") from error
 
 
-def _config(run_id: str) -> dict:
+def _config(run_id: str) -> dict[str, Any]:
     """Saved with the checkpoints too, so it must never have a token or key."""
     return {"configurable": {"thread_id": run_id}}

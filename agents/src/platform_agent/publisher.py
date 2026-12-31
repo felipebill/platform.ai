@@ -6,6 +6,7 @@ from typing import Any
 from .errors import AgentError
 from .github import Comment, File, Issue, PullRequest, Repository, text_of
 from .markdown import closed, cost_text, facts, heading
+from .pipeline import Pipeline
 from .reviewer import list_problems
 from .runtime import Usage
 from .spending import RunBudget
@@ -144,6 +145,7 @@ def describe(
     budget: RunBudget,
     *,
     author: str,
+    pipeline: Pipeline,
     approval: str = "",
     review: Sequence[Comment] = (),
     rounds: Sequence[Mapping[str, Any]] = (),
@@ -158,6 +160,7 @@ def describe(
             Review=_describe_result(rounds),
             Plan=f"✅ [approved by the owner of the repository]({approval})" if approval else "",
             Cost=cost_text(budget.calls, budget.cost),
+            Pipeline=f"`{pipeline.name}`, version `{pipeline.version}`",
             Run=f"`{budget.run_id}`",
         ),
         f"{heading('📝', 'What changed')}\n\n{proposal['summary']}",

@@ -6,6 +6,7 @@ when it starts, so a person sees where a run is, how long it takes and why it st
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
+from datetime import datetime
 from time import monotonic
 from typing import Any, Literal
 
@@ -13,6 +14,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from .errors import Cancelled, NoBudgetError, Paused, Refused, ServiceError
+from .pipeline import Pipeline, as_saved
 
 End = Literal["done", "waiting", "failed", "cancelled", "stopped"]
 # What a new attempt cannot solve. Empty for the other errors.
@@ -38,6 +40,12 @@ CREATE TABLE IF NOT EXISTS run_configurations (
     first_used_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (run_id, hash)
 );
+CREATE TABLE IF NOT EXISTS pipeline_versions (
+    version text PRIMARY KEY,
+    name text NOT NULL,
+    content jsonb NOT NULL,  -- all that the file said
+    first_used_at timestamptz NOT NULL DEFAULT now()
+);
 CREATE TABLE IF NOT EXISTS step_visits (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     run_id text NOT NULL,
@@ -59,11 +67,18 @@ IF NOT EXISTS (
 ) THEN
     ALTER TABLE step_visits ADD COLUMN cause text NOT NULL DEFAULT '';  -- of the last attempt
 END IF;
+IF NOT EXISTS (
+    SELECT FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'runs' AND column_name = 'pipeline_version'
+) THEN
+    ALTER TABLE runs ADD COLUMN pipeline_version text;  -- empty in the runs from before the files
+END IF;
 END $$;
 """
 
 _START_RUN = """
-INSERT INTO runs (run_id, repository, issue, agent, dry_run) VALUES (%s, %s, %s, %s, %s)
+INSERT INTO runs (run_id, repository, issue, agent, dry_run, pipeline_version)
+VALUES (%s, %s, %s, %s, %s, %s)
 ON CONFLICT DO NOTHING
 """
 _NEWEST = "SELECT id, step, state FROM step_visits WHERE run_id = %s ORDER BY id DESC LIMIT 1"
@@ -86,10 +101,29 @@ class History:
     def __init__(self, connection: psycopg.Connection) -> None:
         self.connection = connection
 
-    def start_run(self, run_id: str, repo: str, issue: int, agent: str, *, dry_run: bool) -> None:
+    def start_run(
+        self, run_id: str, repo: str, issue: int, agent: str, pipeline: Pipeline, *, dry_run: bool
+    ) -> None:
         """Again when it continues, and then nothing changes."""
+        query = """
+            INSERT INTO pipeline_versions (version, name, content) VALUES (%s, %s, %s) ON CONFLICT DO NOTHING
+        """
+        version = pipeline.version
         with _explained():
-            self.connection.execute(_START_RUN, (run_id, repo.lower(), issue, agent, dry_run))
+            # First the content, so that no run has a version that nobody can read.
+            self.connection.execute(query, (version, pipeline.name, Jsonb(pipeline.saved())))
+            self.connection.execute(_START_RUN, (run_id, repo.lower(), issue, agent, dry_run, version))
+
+    def pipeline(self, version: str) -> tuple[Pipeline, datetime] | None:
+        """What a version says, and when it was used for the first time."""
+        query = "SELECT content, first_used_at FROM pipeline_versions WHERE version = %s"
+        with _explained():
+            found = self.connection.execute(query, (version,)).fetchone()
+        return (as_saved(found[0]), found[1]) if found else None
+
+    def pipeline_of_run(self, run_id: str) -> Pipeline | None:
+        with _explained():
+            return pipeline_used(self.connection, run_id)
 
     def save_configuration(self, run_id: str, hash_: str, content: dict[str, Any]) -> None:
         query = """
@@ -137,6 +171,16 @@ class History:
     ) -> None:
         with _explained():
             self.connection.execute(_END, (state, cause, seconds, error, state, *visit))
+
+
+def pipeline_used(connection: psycopg.Connection, run_id: str) -> Pipeline | None:
+    """The one of a run. Nothing in a run from before the files. It only reads."""
+    query = """
+        SELECT p.content FROM runs r JOIN pipeline_versions p ON p.version = r.pipeline_version
+        WHERE r.run_id = %s
+    """
+    found = connection.execute(query, (run_id,)).fetchone()
+    return as_saved(found[0]) if found else None
 
 
 class RunHistory:

@@ -1,11 +1,11 @@
-"""The options of the flow and of the harness, from a file that a person can change.
+"""The options of every run, from a file that a person can change.
 
-They only choose between what the code already allows. The order of the steps, the checks and the
-publishing are not here, and no option can pass a maximum of `guardrails.py`.
+They only choose between what the code already allows, and no option can pass a maximum of
+`guardrails.py`. The steps and who does them are in another file (`pipeline.py`).
 """
 
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, field
 from hashlib import sha256
 from importlib.metadata import version as version_of
@@ -17,21 +17,23 @@ import yaml
 from . import guardrails
 from .definitions import MAX_LIMITS
 from .errors import AgentError, Refused
+from .pipeline import Pipeline
 from .runtime import Agent, Harness
 
-_AGENTS = ("coder", "reviewer", "planner")
+# Where the options that were here are now.
+_MOVED = {
+    **dict.fromkeys(("coder", "reviewer", "planner"), "it is the agent of a step, in agents/pipelines/"),
+    "max_reviews": "it is the max_rounds of a review, in agents/pipelines/",
+    "plan_first": "use the pipeline with-plan",
+}
 _PROBLEM = "{problem}"
 _MAX_REJECTION = 1000
 
 
 @dataclass(frozen=True)
 class Flow:
-    # The names of the definitions.
-    coder: str = "coder"
-    reviewer: str = "reviewer"
-    planner: str = "planner"
-    plan_first: bool = False
-    max_reviews: int = guardrails.MAX_REVIEWS
+    # The name of a file in `pipelines/`.
+    pipeline: str = "simple"
     harness: Harness = field(default_factory=Harness)
 
     def saved(self) -> dict[str, Any]:
@@ -58,15 +60,16 @@ def flow_of(saved: Mapping[str, Any] | None) -> Flow:
     return _read(saved or {})
 
 
-def configuration(flow: Flow, used: Mapping[str, Agent]) -> dict[str, Any]:
-    """All that decides how a run works, apart from the issue and the code. `used` is by role.
+def configuration(flow: Flow, pipeline: Pipeline, agents: Iterable[Agent]) -> dict[str, Any]:
+    """All that decides how a run works, apart from the issue and the code.
 
     The maximums are here because a limit that a definition does not have is one of them.
     """
     return {
         "platform": version_of("platform-agent"),
         "flow": flow.saved(),
-        "agents": {role: {"name": agent.name, "version": agent.version} for role, agent in used.items()},
+        "pipeline": {"version": pipeline.version, **pipeline.saved()},
+        "agents": {agent.name: agent.version for agent in agents},
         "maximums": {
             **MAX_LIMITS,
             "max_run_cost": guardrails.MAX_RUN_COST,
@@ -82,13 +85,12 @@ def hash_of(content: Mapping[str, Any]) -> str:
 
 
 def _read(data: object) -> Flow:
+    for name, place in _MOVED.items():
+        if isinstance(data, dict) and name in data:
+            raise AgentError(f"{name}: this option moved: {place}")
     values = _mapping(data, Flow, "")
-    for name in _AGENTS:
-        if name in values and (not isinstance(values[name], str) or not values[name].strip()):
-            raise AgentError(f"{name}: expected the name of an agent")
-    if "plan_first" in values and not isinstance(values["plan_first"], bool):
-        raise AgentError("plan_first: expected true or false")
-    _check_number(values, "max_reviews", 1, guardrails.MAX_REVIEWS)
+    if "pipeline" in values and (not isinstance(values["pipeline"], str) or not values["pipeline"].strip()):
+        raise AgentError("pipeline: expected the name of a file in agents/pipelines/")
     harness = _mapping(values.get("harness", {}), Harness, "harness.")
     _check_number(harness, "call_retries", 0, guardrails.MAX_CALL_RETRIES, "harness.")
     if "rejection" in harness:

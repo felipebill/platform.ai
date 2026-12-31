@@ -64,6 +64,7 @@ from .locks import TaskBusy, TaskLost, open_locks
 from .log import say, warn
 from .mcp import McpClient, McpError, McpTemporaryError
 from .pauses import WAIT_SECONDS, Pause, Pauses, open_pauses
+from .pipeline import Pipeline, load_pipeline, pipeline_of
 from .publisher import what_is_left
 from .reporting import cancelled_comment, failure_comment, started_comment
 from .run_attempts import RunAttempts, code_version, open_run_attempts, worker_name
@@ -90,6 +91,7 @@ from .writes import WriteRecorder, open_writes
 
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 DEFINITIONS_DIR = Path(__file__).resolve().parents[2] / "definitions"
+PIPELINES_DIR = Path(__file__).resolve().parents[2] / "pipelines"
 FLOW_FILE = Path(__file__).resolve().parents[2] / "flow.yaml"
 DEFAULT_CONVERSATION_DAYS = "90"
 
@@ -98,7 +100,7 @@ def main() -> None:
     args = read_arguments()
     try:
         if args.command == "graph":
-            print(mermaid())
+            print(mermaid(_choose(None, args.pipeline)[1]))
             return
 
         # Windows consoles may not use UTF-8, and the model may answer with any character.
@@ -136,7 +138,7 @@ def main() -> None:
         elif args.command == "writes":
             print_writes(env, args.repo, args.of, last=args.last)
         elif args.command == "versions":
-            print_versions(env, DEFINITIONS_DIR, args.of)
+            print_versions(env, DEFINITIONS_DIR, PIPELINES_DIR, args.of)
         elif args.command == "ui":
             serve_ui(env, args.port, in_container=args.in_container)
         elif args.command == "clean":
@@ -147,7 +149,7 @@ def main() -> None:
                 args.repo,
                 args.issue,
                 dry_run=args.dry_run,
-                plan_first=args.plan,
+                pipeline_name=args.pipeline,
                 agent_name=args.agent,
             )
     except Refused as error:
@@ -190,29 +192,34 @@ def run(
     number: int,
     *,
     dry_run: bool,
-    plan_first: bool | None = None,
+    pipeline_name: str | None = None,
     agent_name: str | None = None,
 ) -> None:
-    """Without `plan_first` or `agent_name`, they come from the file with the options of the flow."""
+    """Without `pipeline_name` or `agent_name`, they come from the files."""
     # First, because a wrong name or option must not need a database.
-    flow = _flow(agent_name, plan_first)
-    agent_name = flow.coder
+    flow, pipeline = _choose(agent_name, pipeline_name)
     run_id = new_run_id(number)
-    state: RunState = {
-        "version": STATE_VERSION,
-        "run_id": run_id,
-        "repo": repo,
-        "agent": agent_name,
-        "number": number,
-        "dry_run": dry_run,
-        "plan_first": flow.plan_first,
-        "flow": flow.saved(),
-    }
+    state = _new_state(run_id, repo, number, flow, pipeline, dry_run=dry_run)
     _wait_for_the_agents(env, None)
     try:
         _start_run(env, state)
     except Paused:
         _continue_after_pause(env, run_id)
+
+
+def _new_state(
+    run_id: str, repo: str, number: int, flow: Flow, pipeline: Pipeline, *, dry_run: bool
+) -> RunState:
+    return {
+        "version": STATE_VERSION,
+        "run_id": run_id,
+        "repo": repo,
+        "agent": pipeline.author,
+        "number": number,
+        "dry_run": dry_run,
+        "flow": flow.saved(),
+        "pipeline": pipeline.saved(),
+    }
 
 
 def _start_run(env: dict[str, str | None], state: RunState) -> None:
@@ -232,7 +239,7 @@ def _start_run(env: dict[str, str | None], state: RunState) -> None:
     ):
         budget, before_write = _with_checks(cancellations, pauses, calls, run_id, check_lock)
         steps = _steps(env, state, budget, events, history, answers, before_write, pauses.check)
-        history.start_run(run_id, repo, number, agent_name, dry_run=dry_run)
+        history.start_run(run_id, repo, number, agent_name, steps.pipeline, dry_run=dry_run)
         say(f"Run {run_id}. If it stops: platform-agent continue {run_id}")
         with _attempt(attempts, run_id) as end:
             end(_run_and_explain(env, steps, checkpoints, run_id, state))
@@ -290,9 +297,14 @@ def _continue_run(env: dict[str, str | None], run_id: str) -> None:
         with _lock(env, state) as check_lock:
             budget, before_write = _with_checks(cancellations, pauses, calls, run_id, check_lock)
             steps = _steps(env, state, budget, events, history, answers, before_write, pauses.check)
-            step = next_step(steps, checkpoints, run_id)
+            step = next_step(checkpoints, run_id)
             history.start_run(
-                run_id, state["repo"], state["number"], state["agent"], dry_run=state["dry_run"]
+                run_id,
+                state["repo"],
+                state["number"],
+                state["agent"],
+                steps.pipeline,
+                dry_run=state["dry_run"],
             )
             if step is None:
                 history.finish_run(run_id)
@@ -354,7 +366,7 @@ def watch_issues(
     dry_run: bool = False,
     publish_again: bool = False,
 ) -> None:
-    agent_name = _flow(agent_name).coder
+    agent_name = _choose(agent_name)[1].author
     if dry_run:
         source = _github_source(env, repo, agent_name)
         for event in source.read_requests():
@@ -575,18 +587,8 @@ def _run_request(
     ):
         repo, number = issue_of_request(event)
         saved = find_saved_state(checkpoints, run_id)
-        flow = flow_of(saved.get("flow")) if saved else _flow(event.agent)
-        state: RunState = saved or {
-            "version": STATE_VERSION,
-            "run_id": run_id,
-            "repo": repo,
-            "agent": event.agent,
-            "number": number,
-            "dry_run": False,
-            # Without a plan, the label is the approval. A person always reviews the pull request.
-            "plan_first": flow.plan_first,
-            "flow": flow.saved(),
-        }
+        # Without a plan, the label is the approval. A person always reviews the pull request.
+        state = saved or _new_state(run_id, repo, number, *_choose(event.agent), dry_run=False)
         if state.get("version") != STATE_VERSION:
             raise Refused(f"run {run_id} is from another version, which cannot be continued")
         budget, before_write = _with_checks(cancellations, pauses, calls, run_id, current.check)
@@ -596,20 +598,20 @@ def _run_request(
             pauses.check()
 
         steps = _steps(env, state, budget, events, history, answers, before_write, check_step)
-        history.start_run(run_id, repo, number, event.agent, dry_run=False)
+        history.start_run(run_id, repo, number, event.agent, steps.pipeline, dry_run=False)
         steps.on_start = lambda: _try_to_comment_start(env, repo, number, event.agent, run_id, before_write)
-        if saved and next_step(steps, checkpoints, run_id) is None:
+        if saved and next_step(checkpoints, run_id) is None:
             # The worker stopped after the last step, and before it could record the end.
             return "finished"
         try:
-            _record_configuration(steps, run_id, plan_first=state["plan_first"])
+            _record_configuration(steps, run_id)
             run_graph(steps, checkpoints, run_id, None if saved else state)
         except Paused:
             raise
         except AgentError as error:
             _record_error(steps, checkpoints, run_id, error)
             raise
-        return "waiting for a person" if next_step(steps, checkpoints, run_id) else "finished"
+        return "waiting for a person" if next_step(checkpoints, run_id) else "finished"
 
 
 def _try_to_comment_start(
@@ -641,7 +643,7 @@ def _try_to_comment_giving_up(
         repo, number = issue_of_request(event)
         with open_checkpoints(database_url) as checkpoints, open_model_calls(database_url) as calls:
             is_saved = find_saved_state(checkpoints, run_id) is not None
-            step = (next_step(None, checkpoints, run_id) or "publish") if is_saved else "read"
+            step = (next_step(checkpoints, run_id) or "publish") if is_saved else "read"
             budget = RunBudget(calls, run_id)
         # A worker that disappeared used an attempt too, and the check of the next one is not an attempt.
         attempts = min(current.attempt.tries, MAX_TASK_ATTEMPTS)
@@ -686,7 +688,7 @@ def cancel(env: dict[str, str | None], run_id: str) -> None:
             print(f"Run {run_id} was already cancelled by {printable(before.by)} on {when}.")
         else:
             # The record of the request says it, and only a run that a person started has none.
-            has_ended = event is None and next_step(None, checkpoints, run_id) is None
+            has_ended = event is None and next_step(checkpoints, run_id) is None
             ended = "finished" if has_ended else cancellations.add(run_id, _user())
             if ended:
                 print(f"Run {run_id} already ended, as '{ended}'. Nothing changed.")
@@ -760,7 +762,7 @@ def _tell_cancelled(
                 return
             if state and state["dry_run"]:
                 return
-            step = next_step(None, checkpoints, run_id) if state else "read"
+            step = next_step(checkpoints, run_id) if state else "read"
             event = cancellations.requests.find(run_id)
             agent = event.agent if event else state["agent"]
             budget = RunBudget(calls, run_id)
@@ -904,14 +906,13 @@ def _run_and_explain(
     state: RunState | None = None,
 ) -> End:
     try:
-        started = state or saved_state(checkpoints, run_id)
-        _record_configuration(steps, run_id, plan_first=started["plan_first"])
+        _record_configuration(steps, run_id)
         run_graph(steps, checkpoints, run_id, state)
         # It can arrive after the last check of the run. A pause can too, and then nothing is left to stop.
         with suppress(Paused):
             steps.budget.check_cancelled()
         # A run that ended without an error and has a next step waits for a person.
-        if next_step(steps, checkpoints, run_id):
+        if next_step(checkpoints, run_id):
             say(f"Waiting for your answer on the issue. After it: platform-agent continue {run_id}")
             return "waiting for a person"
         steps.history.history.finish_run(run_id)
@@ -938,18 +939,15 @@ def _run_and_explain(
         raise
 
 
-def _record_configuration(steps: Steps, run_id: str, *, plan_first: bool) -> None:
+def _record_configuration(steps: Steps, run_id: str) -> None:
     """Now and not at the end, so that a run that failed has it too."""
-    used = {"coder": steps.agent, "reviewer": steps.reviewer}
-    if plan_first:
-        used["planner"] = steps.planner
-    content = configuration(steps.flow, used)
+    content = configuration(steps.flow, steps.pipeline, steps.agents.values())
     steps.history.history.save_configuration(run_id, hash_of(content), content)
 
 
 def _record_error(steps: Steps, checkpoints: BaseCheckpointSaver, run_id: str, error: AgentError) -> None:
     try:
-        steps.recorder.error(error, step=next_step(steps, checkpoints, run_id) or "publish")
+        steps.recorder.error(error, step=next_step(checkpoints, run_id) or "publish")
     except AgentError as problem:
         # The run already stopped, and its own error is the one to show.
         warn(f"the error is not in the conversation: {problem}")
@@ -979,7 +977,7 @@ def _comment_failure(
     # Before the first step ends, nobody checked who wrote the issue.
     if state["dry_run"] or "issue" not in state:
         return
-    step = next_step(steps, checkpoints, run_id) or "publish"
+    step = next_step(checkpoints, run_id) or "publish"
     text = failure_comment(error, run_id=run_id, step=step, calls=steps.budget.calls, cost=steps.budget.cost)
     # The token of the run cannot write to issues, and this one can do nothing else.
     token = installation_token(env, state["repo"], permissions=COMMENT_PERMISSIONS)
@@ -992,18 +990,18 @@ def _comment_failure(
     say(f"The reason was commented on issue #{state['number']}.")
 
 
-def _flow(agent_name: str | None, plan_first: bool | None = None) -> Flow:
-    """The options for a new run. A person can choose the agent and the plan for only one run."""
+def _choose(agent_name: str | None, pipeline_name: str | None = None) -> tuple[Flow, Pipeline]:
+    """The files for a new run. A person can choose who writes and the pipeline for only one run."""
     flow = load_flow(FLOW_FILE)
-    flow = replace(
-        flow,
-        coder=agent_name or flow.coder,
-        plan_first=flow.plan_first if plan_first is None else plan_first,
-    )
+    if pipeline_name:
+        flow = replace(flow, pipeline=pipeline_name)
+    pipeline = load_pipeline(PIPELINES_DIR, flow.pipeline)
+    if agent_name:
+        pipeline = pipeline.with_author(agent_name)
     # A name that is wrong must stop here, and not in the middle of a run.
-    for name in (flow.coder, flow.reviewer, flow.planner):
+    for name in pipeline.agents:
         load_named_agent(DEFINITIONS_DIR, name)
-    return flow
+    return flow, pipeline
 
 
 def _steps(
@@ -1017,22 +1015,20 @@ def _steps(
     before_step: Callable[[], None] | None = None,
 ) -> Steps:
     """What a run needs and is never saved, so it is created again to continue."""
-    # The ones of when it started, because the file can be another one now.
+    # The ones of when it started, because the files can be other ones now.
     flow = flow_of(state.get("flow"))
-    agent = load_named_agent(DEFINITIONS_DIR, state["agent"])
-    reviewer = load_named_agent(DEFINITIONS_DIR, flow.reviewer)
-    planner = load_named_agent(DEFINITIONS_DIR, flow.planner)
+    pipeline = pipeline_of(state)
+    agents = {name: load_named_agent(DEFINITIONS_DIR, name) for name in pipeline.agents}
     # All of them now, so that a key that is missing stops the run before it pays for anything.
-    used = (agent, reviewer, planner) if state["plan_first"] else (agent, reviewer)
-    gateway = Gateway(base_url(env), {one.name: find_key(env, one.name) for one in used})
+    gateway = Gateway(base_url(env), {agent.name: find_key(env, agent.name) for agent in agents.values()})
     repo = state["repo"]
     secrets = (*all_keys(env), database_url_of(env))
     recorder = Recorder(events, state["run_id"], repo, secrets)
     comments = None
-    if state["plan_first"] and not state["dry_run"]:
+    if pipeline.planner and not state["dry_run"]:
         # Now, because an App without this permission must stop the run before it pays for the plan.
         token = recorder.hide(installation_token(env, repo, permissions=COMMENT_PERMISSIONS))
-        comments = _repository(env, repo, token, before_write, run_id=state["run_id"], agent=planner.name)
+        comments = _repository(env, repo, token, before_write, run_id=state["run_id"], agent=pipeline.planner)
 
     def open_reader(name: str) -> Repository:
         token = recorder.hide(installation_token(env, repo, permissions=READ_FILES_PERMISSIONS))
@@ -1045,15 +1041,14 @@ def _steps(
             recorder.hide(installation_token(env, repo)),
             before_write,
             run_id=state["run_id"],
-            agent=agent.name,
+            agent=pipeline.author,
         ),
-        agent,
+        pipeline,
+        agents,
         gateway,
         budget,
         recorder,
         RunHistory(history, state["run_id"], recorder.clean),
-        reviewer=reviewer,
-        planner=planner,
         comments=comments,
         before_step=before_step,
         app_login=lambda: app_login(env, repo),

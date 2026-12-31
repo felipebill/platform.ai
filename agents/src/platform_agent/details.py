@@ -13,7 +13,7 @@ from .conversation import Event
 from .graph import Moment
 from .planner import describe_plan, plan_comment
 from .reviewer import bullet, list_problems
-from .steps import STATE_VERSION, RunState
+from .steps import READABLE_VERSIONS, RunState
 
 
 @dataclass(frozen=True)
@@ -47,13 +47,14 @@ def describe_step(names: Sequence[str], moments: Sequence[Moment], events: Seque
     before, after, later = (*states, None, None, None)[:3]
     numbered = _conversation(names, events)
     conversation = [event for _, event in numbered]
-    texts = _TEXTS.get(names[-1])
+    action = moments[0].pipeline.action(names[-1]) if moments else None
+    texts = _TEXTS.get(action)
     received, done = texts(before, after) if texts and before else ([], [])
     return StepDetails(
         input=[*received, *_task(conversation)],
         output=done,
         files=_files(conversation),
-        changes=_changes(names[-1], before, after, later),
+        changes=_changes(action, before, after, later),
         first_message=numbered[0][0] if numbered else None,
     )
 
@@ -67,7 +68,7 @@ def _states(names: Sequence[str], moments: Sequence[Moment]) -> list[RunState]:
     if [moment.next_step for moment in moments[: len(names)]] != list(names):
         return []
     states = [moment.state for moment in moments[len(names) - 1 : len(names) + 2]]
-    return states if states[0].get("version") == STATE_VERSION else []
+    return states if states[0].get("version") in READABLE_VERSIONS else []
 
 
 def _conversation(names: Sequence[str], events: Sequence[Event]) -> list[tuple[int, Event]]:
@@ -108,14 +109,14 @@ def _files(events: Sequence[Event]) -> list[str]:
 
 
 def _changes(
-    step: str, before: RunState | None, after: RunState | None, later: RunState | None
+    action: str | None, before: RunState | None, after: RunState | None, later: RunState | None
 ) -> list[FileChange]:
     if before is None:
         return []
-    if step == "publish":
+    if action == "publish":
         return _compare(before, {}, before.get("after", {}))
     # The agent answers with edits, and `check` turns them into files.
-    checked = {"code": later, "check": after}.get(step)
+    checked = {"code": later, "check": after}.get(action)
     return _compare(checked, before.get("after", {}), checked["after"]) if checked else []
 
 
@@ -206,7 +207,8 @@ def _publish(before: RunState, after: RunState | None) -> Texts:
     return received, [Part("Pull request", after["url"])] if after else []
 
 
-# A step that is not here shows only its times, its cost and its conversation.
+# By what the step does, because its name can be any. One that is not here shows only its times, its cost
+# and its conversation.
 _TEXTS: dict[str, Callable[[RunState, RunState | None], Texts]] = {
     "read": _read,
     "plan": _plan,

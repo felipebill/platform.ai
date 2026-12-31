@@ -1,0 +1,18 @@
+# One agent writes the change and another one reviews it. This is the default.
+# README.md explains the fields: "Pipelines". Our code adds the steps that are not here:
+# it reads the issue, applies the guardrails after each change, and publishes.
+name: simple
+description: One agent writes the change and another one reviews it
+steps:
+  - name: code
+    type: agent
+    agent: coder
+    writes: change
+  - name: review
+    type: review
+    agent: reviewer
+    # Who corrects the problems, and how many times the change can be reviewed.
+    back_to: code
+    max_rounds: 3
+    # The problems that are left are in the pull request.
+    after_last: continue

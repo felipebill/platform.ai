@@ -78,9 +78,9 @@ flowchart TB
 
 ### Current agent graph
 
-This diagram shows the workflow that runs today. One agent writes the change and another reviews it, and the change goes back when there are problems. With `--plan`, the run first waits for a person to approve a plan.
+The steps come from a file in [`agents/pipelines`](agents/pipelines), and the platform adds the ones that no file can remove, such as the guardrails. This diagram shows [`simple`](agents/pipelines/simple.yaml), the default. One agent writes the change and another reviews it, and the change goes back when there are problems. With [`with-plan`](agents/pipelines/with-plan.yaml), the run first waits for a person to approve a plan.
 
-After changing the workflow, run `platform-agent graph` in the agent's virtual environment and replace the Mermaid text between the markers below. The command needs no gateway or credentials, and the tests check that the diagram is up to date.
+After changing this pipeline, run `platform-agent graph` in the agent's virtual environment and replace the Mermaid text between the markers below. The command needs no gateway or credentials, and the tests check that the diagram is up to date.
 
 <!-- BEGIN AGENT GRAPH -->
 
@@ -88,27 +88,18 @@ After changing the workflow, run `platform-agent graph` in the agent's virtual e
 flowchart TD
     __end__([End])
     __start__([Start])
-    approve["approve"]:::person
-    ask["ask"]:::code
     check["check"]:::code
     code["code"]:::model
-    plan["plan"]:::model
     publish["publish"]:::code
     read["read"]:::code
     review["review"]:::model
     __start__ --> read
-    approve -.->|approved| code
-    approve -.->|rejected| plan
-    ask -.->|dry run| __end__
-    ask -.->|wait for the answer| approve
     check -.->|dry run| __end__
     check -.->|ready to publish| publish
     check -.->|changes to review| review
     code --> check
-    plan --> ask
     publish --> __end__
-    read -.->|no plan| code
-    read -.->|plan first| plan
+    read --> code
     review -.->|dry run| __end__
     review -.->|problems to correct| code
     review -.->|ready to publish| publish

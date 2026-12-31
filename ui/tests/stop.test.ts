@@ -4,7 +4,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import type { Run, Stop } from '../src/api'
 import App from '../src/App.vue'
 import { routes } from '../src/router'
-import { GRAPH, makeDetails, makeRun, makeStep } from './make'
+import { PIPELINE, makeDetails, makeRun, makeStep } from './make'
 
 const fetched = vi.fn<(path: string, options?: RequestInit) => Promise<Response>>()
 let page: VueWrapper
@@ -29,9 +29,8 @@ async function serve(path: string, options?: RequestInit) {
     sent.push([path, JSON.parse(options.body as string)])
     return answer()
   }
-  if (path === '/api/graph') return Response.json(GRAPH)
   if (path.includes('/steps/')) return Response.json(makeDetails())
-  return Response.json({ run, steps: [makeStep('publish', 'failed')], stop })
+  return Response.json({ run, pipeline: PIPELINE, steps: [makeStep('publish', 'failed')], stop })
 }
 async function open() {
   const router = createRouter({ history: createMemoryHistory(), routes })

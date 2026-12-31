@@ -7,6 +7,7 @@ import sys
 import threading
 import uuid
 from contextlib import contextmanager, nullcontext
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -22,6 +23,7 @@ from platform_agent.formatting import PythonFormatter
 from platform_agent.github_app import READ_FILES_PERMISSIONS
 from platform_agent.guardrails import MAX_ATTEMPTS, MAX_MODEL_CALLS, MAX_TOOL_CALLS
 from platform_agent.mcp import McpClient
+from platform_agent.pipeline import load_pipeline
 from platform_agent.run_attempts import AttemptRecord
 
 FILES = {"README.md": "# Demo", "src/app.py": "print('hi')"}
@@ -102,12 +104,21 @@ class FakeHistory:
 
     def __init__(self):
         self.titles = {}
+        self.pipelines = {}
         self.configurations = []
         self.finished = set()
         self.steps = []
 
-    def start_run(self, run_id, repo, issue, agent, *, dry_run):
+    def start_run(self, run_id, repo, issue, agent, pipeline, *, dry_run):
         self.titles.setdefault(run_id, "")
+        self.pipelines.setdefault(run_id, pipeline)
+
+    def pipeline_of_run(self, run_id):
+        return self.pipelines.get(run_id)
+
+    def pipeline(self, version):
+        found = next((one for one in self.pipelines.values() if one.version == version), None)
+        return (found, datetime.now(UTC)) if found else None
 
     def save_configuration(self, run_id, hash_, content):
         self.configurations.append((run_id, hash_, content))
@@ -224,6 +235,9 @@ class FakeEvents:
 
     def events(self, run_id):
         return [event for event in self.saved.values() if event.run_id == run_id]
+
+
+SIMPLE = load_pipeline(cli.PIPELINES_DIR, "simple")
 
 
 class FakeGateway(ThreadingHTTPServer):

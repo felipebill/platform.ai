@@ -36,11 +36,11 @@ from .definitions import MAX_LIMITS, DefinitionFile, read_definitions
 from .details import StepDetails
 from .editing import AgentChange, AgentForm, OpenedPullRequest
 from .errors import AgentError, ChangedError, NotWaitingError, ServiceError
-from .graph import describe
 from .guardrails import ALLOWED_TOOLS, MAX_FILE_BYTES
 from .log import say, warn
 from .messages import MAX_MESSAGES, Conversation
 from .pauses import Pause, find_pause
+from .pipeline import BEFORE_THE_FILES, Kind, Pipeline
 from .results import AgentResults, read_results
 from .run_attempts import RunAttempt
 from .runs import STATES, Run, Runs, State, Step
@@ -80,23 +80,20 @@ Read = TypeVar("Read")
 CHANGED: dict[int | str, dict[str, Any]] = {409: {"description": "It changed on GitHub"}}
 
 
-class GraphStep(BaseModel):
+class PipelineStep(BaseModel):
     name: str
-    # model, code or person: who does the work.
-    kind: str
+    # Who does the work.
+    kind: Kind
 
 
-class GraphEdge(BaseModel):
-    # Empty for the start of the run.
-    source: str | None
-    # Empty for its end.
-    target: str | None
-    label: str
+class RunPipeline(BaseModel):
+    """The one that the run started with, also after its file changed."""
 
-
-class Graph(BaseModel):
-    steps: list[GraphStep]
-    edges: list[GraphEdge]
+    # Both are empty in a run from before the files.
+    name: str | None
+    version: str | None
+    # Also our own steps, which are not in the file.
+    steps: list[PipelineStep]
 
 
 class RunList(BaseModel):
@@ -107,6 +104,7 @@ class RunList(BaseModel):
 
 class RunDetails(BaseModel):
     run: Run
+    pipeline: RunPipeline
     # In order. A step appears again each time that the run comes back to it.
     steps: list[Step]
     # In order. The ones from before they were recorded are not here.
@@ -211,7 +209,6 @@ def create_app(
     # The page with the documentation would load its scripts from another site.
     app = FastAPI(title="platform.ai", docs_url=None, redoc_url=None, openapi_url="/api/openapi.json")
     app.add_middleware(OnlyThisSite, port=port)
-    graph = Graph.model_validate(describe())
 
     @app.exception_handler(ServiceError)
     @app.exception_handler(AgentError)
@@ -219,11 +216,6 @@ def create_app(
         # Its text can have internal details, so it goes only to the terminal.
         warn(str(error))
         return JSONResponse({"detail": "a service did not answer. The terminal says why"}, 503)
-
-    @app.get("/api/graph")
-    def read_graph() -> Graph:
-        """The steps of a run and the order in which they can happen."""
-        return graph
 
     @app.get("/api/runs")
     def read_runs(
@@ -246,7 +238,9 @@ def create_app(
             run, steps = found
             attempts = runs.attempts(run)
             stop = read_stop(runs, run)
-        return _clean(RunDetails(run=run, steps=steps, attempts=attempts, stop=stop), clean)
+            pipeline = _pipeline(runs.pipeline(run))
+        details = RunDetails(run=run, pipeline=pipeline, steps=steps, attempts=attempts, stop=stop)
+        return _clean(details, clean)
 
     @app.get("/api/runs/{run_id}/steps/{number}")
     def read_step(run_id: RunId, number: Annotated[int, Path(ge=1, le=MAX_STEPS)]) -> StepDetails:
@@ -518,3 +512,12 @@ def serve(app: FastAPI, port: int = PORT, address: str = HOST) -> None:
     with listen(port, address) as listener, suppress(KeyboardInterrupt):
         say(f"Open http://{HOST}:{port}. Press Ctrl+C to stop.")
         uvicorn.Server(config).run(sockets=[listener])
+
+
+def _pipeline(used: Pipeline | None) -> RunPipeline:
+    nodes = (used or BEFORE_THE_FILES).nodes
+    return RunPipeline(
+        name=used.name if used else None,
+        version=used.version if used else None,
+        steps=[PipelineStep(name=node.name, kind=node.kind) for node in nodes],
+    )

@@ -18,7 +18,9 @@ from .events import RequestEvent
 from .github import task_key
 from .graph import read_moments
 from .guardrails import MAX_TASK_ATTEMPTS
+from .history import pipeline_used
 from .messages import Conversation, read_messages
+from .pipeline import Pipeline
 from .run_attempts import RunAttempt, attempts_of
 
 State = Literal[
@@ -196,6 +198,11 @@ class Runs:
             return found
         # The record of a process that disappeared still says that it works.
         return [replace(one, state="disappeared") if one.state == "running" else one for one in found]
+
+    def pipeline(self, run: Run) -> Pipeline | None:
+        """Nothing in a run from before the files, or that no worker started yet."""
+        with _explained():
+            return pipeline_used(self.connection, run.id)
 
     def details(self, run_id: str, number: int) -> StepDetails | None:
         """What the step with this number did, from 1, in the order of `find`."""

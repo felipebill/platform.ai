@@ -19,7 +19,7 @@ from platform_agent.tokens import Tokens
 from platform_agent.writes import open_writes
 from test_checkpoints import DATABASE_URL, continue_run, saved, stop  # noqa: F401 - a fixture
 from test_locks import client  # noqa: F401 - a fixture
-from test_run import gateway, use  # noqa: F401 - a fixture
+from test_run import SIMPLE, gateway, use  # noqa: F401 - a fixture
 from test_source import requests  # noqa: F401 - a fixture
 from test_worker import needs_services, run_of, work  # noqa: F401 - a fixture
 
@@ -250,7 +250,7 @@ def test_a_run_that_continued_in_another_worker_has_both(
     cli.main()
     output = capsys.readouterr().out
     assert f"worker worker-1, commit {COMMIT[:12]}, " in output
-    assert "worker worker-2, commit unknown, finished\n" in output
+    assert f"worker worker-2, commit unknown, pipeline simple {SIMPLE.version}, finished\n" in output
     assert "Before the attempts" not in output
 
 

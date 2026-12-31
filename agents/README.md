@@ -60,15 +60,15 @@ See the [current agent graph](../README.md#current-agent-graph), or run `platfor
 | Step | What it does |
 |---|---|
 | `read` | Reads the issue and its open pull request, and refuses what the owner did not approve |
-| `plan` | Only with `--plan`, or with `plan_first` in the [options](#options-of-the-flow): another agent proposes what to change |
-| `ask` | Comments the plan on the issue |
-| `approve` | Waits for the answer of the owner |
+| `plan` | Only in the pipeline `with-plan`: another agent proposes what to change |
+| `ask` | Only with a plan: comments it on the issue |
+| `approve` | Only with a plan: waits for the answer of the owner |
 | `code` | The agent writes the change |
 | `check` | Applies the guardrails to the change. It is the only way out of `code` |
 | `review` | Another agent compares the change with the issue, and sends its problems back to `code` |
 | `publish` | Checks that the issue and the files are still the same, then writes to GitHub |
 
-Only `plan`, `code` and `review` use a model. The steps are in [`steps.py`](src/platform_agent/steps.py), and their order is a LangGraph graph in [`graph.py`](src/platform_agent/graph.py). See [ADR 0004](../docs/adr/0004-orchestration-with-langgraph.md).
+Only `plan`, `code` and `review` use a model. The order comes from a file, the [pipeline](#pipelines). What each step does is in [`steps.py`](src/platform_agent/steps.py), and [`graph.py`](src/platform_agent/graph.py) builds a LangGraph graph from the file. See [ADR 0004](../docs/adr/0004-orchestration-with-langgraph.md) and [ADR 0008](../docs/adr/0008-pipelines-in-a-file.md).
 
 ### Approve a plan first
 
@@ -91,7 +91,7 @@ The [`planner`](definitions/planner.yaml) reads the repository and comments a pl
 Your answer can come days later.
 
 - **An approval** starts the change. Text after the code reaches the agent as a note.
-- **A rejection** needs a reason, and makes a new plan with a new code.
+- **A rejection** needs a reason, and makes a new plan with a new code. When the 10th plan is rejected, the run ends without a change.
 - **Only the owner of the repository counts.** Answers of other people are ignored, and so is an approval of an older plan.
 - **If the issue changes while the run waits**, the run stops, because you approved a plan for another text. Use `run` to start again.
 - **An answer in the browser is also commented on the issue**, when the run goes on, with your text and without your name. It counts before a command on the issue. The database keeps who answered, when and where.
@@ -105,7 +105,7 @@ The App needs the permission **Issues: Read and write**. Without it, the run sto
 The [`reviewer`](#reviewer) reads the change before the pull request is opened. It sees the repository with the change in it.
 
 - **If it finds problems**, the agent that wrote the change receives them and corrects it, or explains why not. The guardrails check the whole change again.
-- **It always ends.** There are at most 3 reviews, or fewer with `max_reviews` in the [options](#options-of-the-flow). A correction starts only if the run has enough money left to finish it, and a change that stayed the same is not reviewed again.
+- **It always ends.** There are at most 3 reviews, or fewer with `max_rounds` in the [pipeline](#pipelines). A correction starts only if the run has enough money left to finish it, and a change that stayed the same is not reviewed again.
 - **A change that is ready is not lost.** If a correction or a review does not finish, the last change that passed the guardrails is published. A failure of the model or of GitHub stops the run instead, so that you can continue it.
 - **The pull request shows** the problems of each round, the answers, what is still open and the cost of each agent.
 
@@ -192,7 +192,7 @@ This builds the image and starts one source, two workers and the pages, with the
 | `PLATFORM_PARALLEL_RUNS` | 2 | How many runs each worker has at the same time, up to 4 |
 
 - **The cost adds up.** Each run has its own [limit](#guardrails), and four can run at once. The budget of the virtual key of each agent limits all its runs together.
-- **There is no plan to approve.** The label is the approval, and you review the pull request. To have a plan in every task, set `plan_first` in the [options of the flow](#options-of-the-flow). For a plan in only one, use `run --plan`, which needs the label too. Run `docker compose stop source` before you add it, or the source starts another run without a plan. The workers can stay on. Start the source again when the issue is closed.
+- **There is no plan to approve.** The label is the approval, and you review the pull request. To have a plan in every task, set `pipeline: with-plan` in the [options of the flow](#options-of-the-flow). For a plan in only one, use `run --plan`, which needs the label too. Run `docker compose stop source` before you add it, or the source starts another run without a plan. The workers can stay on. Start the source again when the issue is closed.
 - **A run that fails is tried again**, up to 3 times, from the step where it stopped. All the attempts share the limit of the run. After the last one, the task [waits for you](#look-at-the-failed-tasks). A refusal, or a run that reached its [limit](#guardrails), is not tried again.
 - **A worker that disappears is replaced.** Another one continues its runs after about a minute.
 - **When you stop a worker**, it ends the current step, for up to 2 minutes, and saves it. The next start continues from there, and this does not count as an attempt.
@@ -202,16 +202,16 @@ After a change in the code or in the definitions, run `bash up.sh` again. It is 
 
 ### See which worker and code a run used
 
-A run keeps its id in all its attempts, and each attempt can run in another worker, from another image. The page of the run shows them in "Attempts of the run", and so does the terminal, with the versions of the agents in each one:
+A run keeps its id in all its attempts, and each attempt can run in another worker, from another image. The page of the run shows them in "Attempts of the run", and so does the terminal, with the pipeline and the versions of the agents in each one:
 
 ```bash
 platform-agent versions 12-1f3a9c07
 ```
 
 ```text
-Attempt 1, 2026-12-30 10:02:11, worker 3f2a9b1c0d2e, commit eb69d8a6cbb6, disappeared
+Attempt 1, 2026-12-30 10:02:11, worker 3f2a9b1c0d2e, commit eb69d8a6cbb6, pipeline simple d3dc950e299d, disappeared
   18dd4a74f974  coder, platform 0.7.0, openai/gpt-5: 5 calls, US$ 0.0913
-Attempt 2, 2026-12-30 10:04:30, worker 9e8d7c6b5a40, commit eb69d8a6cbb6, finished
+Attempt 2, 2026-12-30 10:04:30, worker 9e8d7c6b5a40, commit eb69d8a6cbb6, pipeline simple d3dc950e299d, finished
   4be1c07d92aa  reviewer, platform 0.7.0, openai/gpt-5: 2 calls, US$ 0.0196
 ```
 
@@ -354,10 +354,9 @@ curl http://127.0.0.1:4100/api/runs
 |---|---|
 | `/api/runs` | The runs, with their state, cost and pull request. What needs you comes first. `?state=failed` shows only one state, and `?limit=20` a shorter list |
 | `/api/queue` | The tasks that a worker has, that wait and that failed, and how many there are in each state |
-| `/api/runs/12-1f3a9c07` | One run and its steps: state, start, end, attempts, tokens, cost and error. Also each attempt of the run, with its worker and commit |
+| `/api/runs/12-1f3a9c07` | One run and its steps: state, start, end, attempts, tokens, cost and error. Also its pipeline, and each attempt of the run, with its worker and commit |
 | `/api/runs/12-1f3a9c07/steps/2` | What the second step of the run received and did: texts, files read and changes. A step that ran again has another number |
 | `/api/runs/12-1f3a9c07/messages` | The conversation of the run, 50 messages at a time. `?after=50` shows the ones after message 50, `?before=50` the last ones before it, `?search=login` only the ones with a text, and `?limit=200` up to 200 of them |
-| `/api/graph` | The steps that a run can have, their type and where each one can go |
 | `/api/pause` | Whether all the agents are paused, since when and by whom |
 | `/api/plans` | The plans that wait for your answer, and the ones answered in the last 7 days |
 
@@ -483,21 +482,70 @@ platform-agent run --issue N --agent docs-writer
 
 Every run uses it, whichever agent writes the change. See [the review by another agent](#the-review-by-another-agent).
 
+### Pipelines
+
+A pipeline is the list of steps of a run, in the order in which they happen. Each one is a file in [`pipelines`](pipelines):
+
+| Pipeline | Steps |
+|---|---|
+| [`simple`](pipelines/simple.yaml) | One agent writes the change and another one reviews it. This is the default |
+| [`with-plan`](pipelines/with-plan.yaml) | The same, after a person [approves a plan](#approve-a-plan-first) |
+
+To make another one, write a file with these fields. All of them are required:
+
+```yaml
+# pipelines/with-docs.yaml
+name: with-docs
+description: The coder writes the change, and another agent updates the documentation
+steps:
+  - name: code
+    type: agent
+    agent: coder
+    writes: change
+  - name: document
+    type: agent
+    agent: docs-writer
+    writes: change
+  - name: review
+    type: review
+    agent: reviewer
+    back_to: code
+    max_rounds: 2
+    after_last: continue
+```
+
+| Type | What it does | Its fields |
+|---|---|---|
+| `agent` | An agent works | `agent`: a file in [`definitions`](#agent-definitions). `writes`: `plan` or `change` |
+| `approval` | A person approves the plan | `back_to` and `max_rounds`. When the last plan is rejected, the run ends |
+| `review` | An agent looks for problems in the change | `agent`, `back_to`, `max_rounds`, and `after_last: continue`: the change is published with the problems that are left |
+
+`back_to` is the earlier step where the work starts again when it is not accepted, and all the steps after that one run again too. Look at the result before you use it, and then try it without writing to GitHub:
+
+```bash
+platform-agent graph --pipeline with-docs
+platform-agent run --issue 12 --pipeline with-docs --dry-run
+```
+
+- **The file cannot remove a guardrail.** The steps `read`, `ask`, `check` and `publish` are ours: the code adds them, with a `check` after each agent that changes files. A file that names one is refused.
+- **A mistake stops the run before it pays for anything**, and the message says which step and which field. The tests check all the files in this folder.
+- **It always ends.** `max_rounds` is up to 3 in a review and 10 in an approval, and a pipeline has up to 10 steps. The [limits of the run](#guardrails) are for all its agents together.
+- **A run keeps the pipeline that it started with**, also when the file changes while it waits for you.
+- **For now**, a pipeline has one review, after all the changes, and can start with one plan and its approval. More gates come with [issue 151](https://github.com/felipebill/platform.ai/issues/151).
+- **The workers use the files of their image**, so a change needs `bash up.sh`.
+
 ### Options of the flow
 
-[`flow.yaml`](flow.yaml) chooses who does each step and how. Without the file, or without an option in it, the default is used:
+[`flow.yaml`](flow.yaml) chooses the pipeline and how the agents are called. Without the file, or without an option in it, the default is used:
 
 | Option | Default | What it does |
 |---|---|---|
-| `coder` | `coder` | The agent that writes the change |
-| `reviewer` | `reviewer` | The agent that reviews it |
-| `planner` | `planner` | The agent that proposes the plan |
-| `plan_first` | `false` | Every run waits for [the approval of a plan](#approve-a-plan-first), also in the workers |
-| `max_reviews` | `3` | How many times a change can be reviewed, from 1 to 3 |
+| `pipeline` | `simple` | The steps of every run, also in the workers: a file in [`pipelines`](#pipelines) |
 | `harness.call_retries` | `3` | How many times a call that failed is tried again, to the model or to a tool, from 0 to 3 |
 | `harness.rejection` | `Rejected: {problem}. …` | What the agent receives when its answer does not pass the checks. It must have `{problem}` once |
 
-- **For only one run**, use `--agent NAME`, `--plan` or `--no-plan`.
+- **For only one run**, use `--pipeline NAME` or `--agent NAME`. `--plan` is the same as `--pipeline with-plan`, and `--no-plan` as `--pipeline simple`.
+- **The agents, the plan and the number of reviews moved** to the pipelines. An older file with `coder`, `reviewer`, `planner`, `plan_first` or `max_reviews` is refused, and the message says where each one is now.
 - **No option turns off a check**, the review or the publishing step, or goes over a maximum of [`guardrails.py`](src/platform_agent/guardrails.py). An unknown option, or an agent that does not exist, stops the run before it pays for anything.
 - **The attempts to give a valid answer** are not here, because each agent has its own: `max_attempts` in its [limits](#agent-definitions).
 - **A run keeps the options that it started with**, also if you change the file and then use `continue`.
@@ -508,16 +556,17 @@ Every run uses it, whichever agent writes the change. See [the review by another
 A definition changes by pull request, so git has its history. Each version also has an identifier, calculated from all its fields and the text of its prompt, and each call to the model records it:
 
 ```bash
-platform-agent versions                 # of the definitions in this checkout
+platform-agent versions                 # of the definitions and pipelines in this checkout
 platform-agent versions 12-1f3a9c07     # that a run used
 platform-agent versions 4be1c07d92aa    # all that a version says
 ```
 
-- **The pull request shows it** next to each agent, so you can tell which prompt wrote a change.
+- **A pipeline has one too**, calculated from all its fields. The pull request, the page of the run and `platform-agent versions RUN` show it. Its content is kept in the table `pipeline_versions`. A run from before the pipelines says `unknown`.
+- **The pull request shows the one of each agent**, so you can tell which prompt wrote a change.
 - **The content of each version is kept** in the table `agent_versions`, also after the files change. The workers use the files of their image, so a change in a definition needs a new build.
 - **A run can have two versions of an agent**, when it continues after a change. Both are recorded, with their calls and cost.
 - **`unknown`** in the place of a version is a call from before the versions were recorded.
-- **The whole configuration of a run** has an identifier too, in the last line of `platform-agent versions RUN`. It covers the [options of the flow](#options-of-the-flow), the version of each agent, the maximums and the version of the platform. Two runs with the same one used the same configuration. `platform-agent versions` with that identifier shows it. It does not say which model is behind an alias such as `default`: the lines above it do. A run that continued after a change has more than one.
+- **The whole configuration of a run** has an identifier too, in the last line of `platform-agent versions RUN`. It covers the [options of the flow](#options-of-the-flow), the pipeline, the version of each agent, the maximums and the version of the platform. Two runs with the same one used the same configuration. `platform-agent versions` with that identifier shows it. It does not say which model is behind an alias such as `default`: the lines above it do. A run that continued after a change has more than one.
 
 ## Guardrails
 

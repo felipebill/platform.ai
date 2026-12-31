@@ -105,8 +105,8 @@ def test_the_decision_of_the_person_is_there_once(gateway, saved, capsys, monkey
     # The process stops after the step records it, and before the checkpoint.
     approve = cli.Steps.approve
 
-    def stopped(steps, state):
-        approve(steps, state)
+    def stopped(steps, state, node):
+        approve(steps, state, node)
         raise ServiceError("the process stopped")
 
     monkeypatch.setattr(cli.Steps, "approve", stopped)

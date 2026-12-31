@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { type Graph, type RunDetails, usePolling } from '../api'
+import { type RunDetails, usePolling } from '../api'
 import AttemptList from '../components/AttemptList.vue'
 import PageSection from '../components/PageSection.vue'
 import ProblemNote from '../components/ProblemNote.vue'
@@ -15,15 +15,13 @@ import { tell } from '../timeline'
 
 const props = defineProps<{ id: string }>()
 const details = usePolling<RunDetails>(`/api/runs/${encodeURIComponent(props.id)}`, ({ run }) => pauseFor([run]))
-// It only changes with the program, so one answer is enough.
-const graph = usePolling<Graph>('/api/graph', () => null)
 
 const run = computed(() => details.answer.value?.run)
-const problem = computed(() => details.problem.value || graph.problem.value)
-const updatedAt = details.updatedAt
+const { problem, updatedAt } = details
+const pipeline = computed(() => details.answer.value?.pipeline ?? { name: null, version: null, steps: [] })
 const now = computed(() => updatedAt.value ?? new Date())
 const isOver = computed(() => ['finished', 'cancelled'].includes(run.value?.state ?? ''))
-const timeline = computed(() => tell(details.answer.value?.steps ?? [], graph.answer.value))
+const timeline = computed(() => tell(details.answer.value?.steps ?? [], pipeline.value))
 const visits = computed(() => timeline.value.visits)
 const news = computed(() => {
   const last = visits.value.at(-1)
@@ -57,10 +55,6 @@ async function showQueue(isNew: boolean) {
   if (document.activeElement === document.body) queue.value?.focus()
 }
 
-function retry() {
-  void details.ask()
-  if (!graph.answer.value) void graph.ask()
-}
 watch(run, (found) => {
   if (found?.title) document.title = `${found.title}, platform.ai`
 })
@@ -68,7 +62,7 @@ watch(run, (found) => {
 
 <template>
   <RouterLink class="back" to="/">All runs</RouterLink>
-  <ProblemNote v-if="problem" what="The run" :problem="problem" :updated-at="updatedAt" @retry="retry" />
+  <ProblemNote v-if="problem" what="The run" :problem="problem" :updated-at="updatedAt" @retry="details.ask" />
   <h1 v-if="!run" :class="{ sr: !problem }">Run {{ id }}</h1>
   <template v-if="!run && !problem">
     <p class="sr" role="status">Loading the run…</p>
@@ -92,6 +86,7 @@ watch(run, (found) => {
       <div><dt>Time working</dt><dd>{{ duration(run) }}</dd></div>
       <div><dt>Cost</dt><dd>{{ money(run.cost) }}</dd></div>
       <div><dt>Calls to the model</dt><dd>{{ run.calls }}</dd></div>
+      <div v-if="visits.length"><dt>Pipeline</dt><dd>{{ pipeline.name ?? 'Unknown' }} <code v-if="pipeline.version">{{ pipeline.version }}</code></dd></div>
     </dl>
     <p v-if="wasContinued" role="status">It had already continued, so nothing else was sent.</p>
     <p v-if="run.state === 'waiting'" ref="queue" class="panel queue" tabindex="-1">The run is in the queue, and a worker takes it. If none is running, start them with <code>bash up.sh</code> in the folder <code>agents</code>.</p>

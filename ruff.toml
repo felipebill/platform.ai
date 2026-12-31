@@ -8,3 +8,4 @@ ignore = ["S310"]
 
 [lint.per-file-ignores]
 "agents/tests/*" = ["S101", "S105", "S106"]
+"e2e/inside/*" = ["S101", "S603"]

@@ -221,8 +221,14 @@ jobs:
       - name: Check the types
         run: npm run check
 
-      - name: Run the scenarios against the containers
+      - name: Run the scenarios of the pages against the containers
         run: npm test
+
+      - name: Follow a task through Postgres and Kafka
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet --requirement inside/requirements.txt
+          "$RUNNER_TEMP/venv/bin/pytest" inside
 
       - name: Keep the logs of the containers and the trace
         if: ${{ failure() }}

@@ -1,0 +1,18 @@
+# A supervisor chooses who works, for an issue that needs more than one type of work.
+# It costs more than `simple`, because the supervisor is paid to choose.
+name: with-team
+description: A supervisor divides the work between the coder and the writer of the documentation
+steps:
+  - name: build
+    type: supervisor
+    agent: lead
+    writes: change
+    # Who it can call, and how many times. It starts to count again when a gate sends the work back.
+    team: [coder, docs-writer]
+    max_calls: 4
+  - name: review
+    type: review
+    agent: reviewer
+    back_to: build
+    max_rounds: 2
+    after_last: continue

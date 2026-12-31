@@ -1506,12 +1506,24 @@
               "person"
             ],
             "title": "Kind"
+          },
+          "called_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Called By"
           }
         },
         "type": "object",
         "required": [
           "name",
-          "kind"
+          "kind",
+          "called_by"
         ],
         "title": "PipelineStep"
       },

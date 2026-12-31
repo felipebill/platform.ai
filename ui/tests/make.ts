@@ -75,10 +75,10 @@ export const PIPELINE: RunPipeline = {
   name: 'with-plan',
   version: '44e00817e1b3',
   steps: [
-    { name: 'read', kind: 'code' },
-    { name: 'approve', kind: 'person' },
-    { name: 'code', kind: 'model' },
-    { name: 'check', kind: 'code' },
-    { name: 'publish', kind: 'code' },
+    { name: 'read', kind: 'code', called_by: null },
+    { name: 'approve', kind: 'person', called_by: null },
+    { name: 'code', kind: 'model', called_by: null },
+    { name: 'check', kind: 'code', called_by: null },
+    { name: 'publish', kind: 'code', called_by: null },
   ],
 }

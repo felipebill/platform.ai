@@ -256,7 +256,7 @@ def gateway(monkeypatch, tmp_path):
     monkeypatch.setattr(runtime, "CALL_RETRIES", 0)
     monkeypatch.setattr(cli, "open_checkpoints", lambda url: nullcontext(server.checkpoints))
     monkeypatch.setenv("LITELLM_BASE_URL", f"http://127.0.0.1:{server.server_port}")
-    for name in ("PLATFORM", "CODER", "DOCS_WRITER", "REVIEWER", "PLANNER", "TEST_CODER"):
+    for name in ("PLATFORM", "CODER", "DOCS_WRITER", "LEAD", "REVIEWER", "PLANNER", "TEST_CODER"):
         monkeypatch.setenv(f"LITELLM_KEY_{name}", f"sk-virtual-{name.lower()}")
     monkeypatch.setattr("sys.argv", ["platform-agent", "run", "--issue", "12", "--repo", "me/app"])
     yield server

@@ -29,6 +29,12 @@ NOTES = {"path": "notes.md", "action": "create", "reason": "Explain.", "content"
 TWO_FILES = {**PROPOSAL, "changes": [*PROPOSAL["changes"], NOTES]}
 
 
+TEAM = {
+    "name": "build", "type": "supervisor", "agent": "lead", "writes": "change",
+    "team": ["coder", "docs-writer"], "max_calls": 3,
+}  # fmt: skip
+
+
 def make(*steps):
     return {"name": "gates", "description": "For a test", "steps": list(steps)}
 
@@ -192,12 +198,26 @@ ORDERS = [
     (CODE, APPROVE, REVIEW),
     (CODE, SMALL, APPROVE, {**CODE, "name": "docs"}, REVIEW, {**APPROVE, "name": "again", "back_to": "docs"}),
     (CODE, {**REVIEW, "after_last": "stop"}, SMALL),
+    (TEAM, {**SMALL, "back_to": "build"}, {**REVIEW, "back_to": "build"}, {**APPROVE, "back_to": "build"}),
+    (CODE, {**APPROVE, "name": "first"}, TEAM, {**REVIEW, "back_to": "build", "after_last": "stop"}),
 ]
 
 
 def next_states(pipeline, node, state):
     """Each way in which a step can end. `said_yes` has the gates that accepted the change as it is now."""
-    if node.action == "code":
+    if node.step and node.step.team:
+        ended = {"calls": [{"agent": ""}], "corrected_for": state["asked_by"], "asked_by": ""}
+        ended |= {"has_changes": state.get("team_wrote", False), "team_wrote": False}
+        if node.action == "code":
+            yield state
+            yield {**state, "team_wrote": True, "said_yes": ()}
+            return
+        # After the guardrails, the calls can have ended.
+        yield {**state, **ended, "outcome": PASSED}
+        yield {**state, **ended, "outcome": STOPPED}
+        names = node.step.team if node.action == "choose" else ["coder"]
+        yield from ({**state, "calls": [{"agent": name}]} for name in names)
+    elif node.action == "code":
         for has_changes in (True, False):
             yes = () if has_changes else state["said_yes"]
             new = {"has_changes": has_changes, "corrected_for": state["asked_by"], "asked_by": ""}
@@ -228,7 +248,7 @@ def test_nothing_is_published_without_all_the_gates(steps):
             writers = [step.name for step in pipeline.writers]
             order = [step.name for step in pipeline.steps]
             last = order.index(writers[-1])
-            needed = {step.name for step in pipeline.steps[last:] if step.can_stop}
+            needed = {step.name for step in pipeline.steps[last:] if step.back_to and step.can_stop}
             assert needed <= set(state["said_yes"])
         for new in next_states(pipeline, node, state):
             ways_out = AFTER[node.action](pipeline, node, new) if node.action in AFTER else None

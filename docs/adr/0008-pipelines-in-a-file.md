@@ -91,11 +91,13 @@ The rest is refused by one function, before the first call to a model. The run, 
 
 A supervisor is a step of our graph, and so is each member of its team. It answers with one name of its team, or with "done", the task for that member, and the reason. Our code checks the name, runs the member, applies the guardrails to its change, and shows the supervisor the result. The supervisor sees a summary and the list of files, never the whole conversation. It has only tools that read.
 
+A member that does not finish is a result too, so the supervisor can choose again with the calls that are left. When a gate sends the work back, it goes to the supervisor, which starts to count again: a person who rejects a change does not have to find a team without calls. If the supervisor itself does not finish, the run goes on with the change that passed the guardrails.
+
 A member can be another supervisor, with its own team and its own `max_calls`. That is the hierarchy, and it stops at two levels.
 
 **A supervisor that does not end is stopped by four limits**, and none of them depends on the model:
 
-1. **`max_calls`** of its step. When it ends, the supervisor is not asked again. If there is a change that passed the guardrails, the run goes to the next step, and the pull request says that the limit was reached. Without one, the run stops with an error.
+1. **`max_calls`** of its step, each time that the work comes to it. When it ends, the supervisor is not asked again. If there is a change that passed the guardrails, the run goes to the next step, and the pull request says that the limit was reached. Without one, the run ends in the step `stop`, with the reason.
 2. **The limits of the agent** in its definition.
 3. **The limits of the run**, which all the agents share: US$ 2.00, 60 calls to the model and 30 minutes of work.
 4. **The number of steps of the graph**, calculated from the file. It is only for a mistake in our code. The default of LangGraph is 10,007, which is too high to protect anything.

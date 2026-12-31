@@ -808,7 +808,7 @@ def command(monkeypatch, tmp_path):
 
 def test_the_agents_come_from_their_files(server):
     found = {agent["name"]: agent for agent in server.get("/api/agents")}
-    assert list(found) == ["coder", "docs-writer", "planner", "reviewer"]
+    assert list(found) == ["coder", "docs-writer", "lead", "planner", "reviewer"]
     planner = found["planner"]["definition"]
     agent = load_named_agent(server.definitions, "planner")
     assert (planner["version"], planner["prompt"]) == (agent.version, agent.prompt)
@@ -838,7 +838,7 @@ def test_an_agent_that_is_not_valid_does_not_hide_the_others(server, text, probl
     broken, *others = server.get("/api/agents")
     assert (broken["name"], broken["definition"]) == ("broken", None)
     assert broken["problem"].startswith(problem)
-    assert len(others) == 4 and all(agent["definition"] for agent in others)
+    assert len(others) == 5 and all(agent["definition"] for agent in others)
 
 
 def test_the_results_of_each_version(server):

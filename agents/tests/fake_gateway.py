@@ -41,6 +41,9 @@ class FakeGateway(ThreadingHTTPServer):
         # The reviewer is apart, so that a test about the coder does not depend on it.
         self.review_answers = []
         self.review_requests = []
+        # The supervisor of a team.
+        self.choices = []
+        self.choice_requests = []
         self.plan_answers = []
         self.plan_requests = []
         # What people wrote on the issue, and also the comments of the App.
@@ -135,6 +138,8 @@ class Handler(BaseHTTPRequestHandler):
             self.server.plan_requests.append(body)
         elif kind == "Review":
             self.server.review_requests.append(body)
+        elif kind == "Choice":
+            self.server.choice_requests.append(body)
         else:
             self.server.requests.append(body)
             self.server.prompts.append(body["messages"][-1]["content"])
@@ -144,6 +149,8 @@ class Handler(BaseHTTPRequestHandler):
             answer = self.server.plan_answers.pop(0)
         elif kind == "Review":
             answer = self.server.review_answers.pop(0) if self.server.review_answers else APPROVED
+        elif kind == "Choice":
+            answer = self.server.choices.pop(0)
         else:
             answer = self.server.answers.pop(0)
         message = {"role": "assistant", "content": json.dumps(answer)}

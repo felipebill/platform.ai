@@ -22,8 +22,12 @@ class Way:
     target: str | None
 
 
+# The steps where an agent starts to write a change.
+_WRITE = ("choose", "code")
+
 NO_CHANGE = Way("nothing to change", None)
 DRY_RUN = Way("dry run", None)
+_STOP = Way("no change was made", "stop")
 
 _BACK = {"approve": "rejected", "review": "problems to correct", "rule": "problems to correct"}
 _TO = {
@@ -31,6 +35,7 @@ _TO = {
     "review": "changes to review",
     "rule": "changes to check",
     "ask": "changes to approve",
+    "choose": "next team",
     "code": "next agent",
 }
 
@@ -39,10 +44,26 @@ def after_ask(pipeline: Pipeline, node: Node, state: State) -> Way:
     return DRY_RUN if state["dry_run"] else Way("wait for the answer", _next(pipeline, node).name)
 
 
+def after_choose(pipeline: Pipeline, node: Node, state: State) -> Way:
+    """The name was checked against the team, and here only a step of the team can be found."""
+    if name := state["calls"][-1]["agent"]:
+        return Way(name, next(one.name for one in _team(pipeline, node) if one.member == name))
+    return _after_change(pipeline, node, state)
+
+
 def after_check(pipeline: Pipeline, node: Node, state: State) -> Way:
+    if node.step.team and state["calls"][-1]["agent"]:
+        return Way("result", node.step.name)
+    return _after_change(pipeline, node, state)
+
+
+def _after_change(pipeline: Pipeline, node: Node, state: State) -> Way:
+    """When a step of the file ended its work."""
+    if node.step.team and state["outcome"] == STOPPED:
+        return _STOP
     if not state["after"]:
         # The gates have nothing to look at, but another agent can still have something to do.
-        writer = next((one for one in _after(pipeline, node) if one.action == "code"), None)
+        writer = next((one for one in _after(pipeline, node) if one.action in _WRITE), None)
         return _to(writer, state) if writer else NO_CHANGE
     gate = pipeline.node(state["corrected_for"])
     if gate is None or state["has_changes"]:
@@ -59,7 +80,7 @@ def after_gate(pipeline: Pipeline, node: Node, state: State) -> Way:
     if outcome == BACK:
         return Way(_BACK[node.action], node.step.back_to)
     if outcome == STOPPED:
-        return Way("no more rounds", next(one.name for one in pipeline.nodes if one.action == "stop"))
+        return Way("no more rounds", _STOP.target)
     way = _to(_next(pipeline, node), state)
     return Way("approved", way.target) if node.action == "approve" else way
 
@@ -73,6 +94,7 @@ def _to(following: Node, state: State) -> Way:
 AFTER: dict[str, Callable[[Pipeline, Node, State], Way]] = {
     "ask": after_ask,
     "approve": after_gate,
+    "choose": after_choose,
     "check": after_check,
     "review": after_gate,
     "rule": after_gate,
@@ -82,18 +104,24 @@ AFTER: dict[str, Callable[[Pipeline, Node, State], Way]] = {
 def ways(pipeline: Pipeline, node: Node) -> list[Way]:
     """All the ways out of a step, for the graph. A step with only one has no label."""
     if node.action not in AFTER:
-        is_last = node.action in ("publish", "stop")
-        return [Way("", None if is_last else _next(pipeline, node).name)]
+        if node.action in ("publish", "stop"):
+            return [Way("", None)]
+        following = (one for one in _after(pipeline, node) if node.action != "code" or one.action == "check")
+        return [Way("", next(following).name)]
     # Only the step where a gate sends the work back can have a correction.
     gates = [step.name for step in pipeline.steps if node.step and step.back_to == node.step.name]
     outcomes = [PASSED, BACK, STOPPED] if node.step and node.step.can_stop else [PASSED, BACK]
-    states = {
-        "ask": [{}],
-        "check": [
-            {"after": after, "has_changes": has_changes, "corrected_for": gate}
-            for after, has_changes, gate in product(({"file": ""}, {}), (True, False), ("", *gates))
-        ],
-    }
+    changes = [
+        {"after": after, "has_changes": has_changes, "corrected_for": gate}
+        for after, has_changes, gate in product(({"file": ""}, {}), (True, False), ("", *gates))
+    ]
+    if node.step and node.step.team:
+        # The team can go on, end its work, or stop the run.
+        calls = [{"calls": [{"agent": name}]} for name in node.step.team]
+        ended = {"calls": [{"agent": ""}]}
+        changes = [*calls, *({**ended, "outcome": PASSED, **one} for one in changes)]
+        changes.append({**ended, "outcome": STOPPED})
+    states = {"ask": [{}], "choose": changes, "check": changes}
     found = states.get(node.action, [{"outcome": outcome} for outcome in outcomes])
     # A real run waits for a person, and a dry run ends before it.
     dry_runs = (False,) if node.action == "approve" else (False, True)
@@ -106,8 +134,15 @@ def ways(pipeline: Pipeline, node: Node) -> list[Way]:
     )
 
 
+def _team(pipeline: Pipeline, node: Node) -> tuple[Node, ...]:
+    return tuple(one for one in pipeline.nodes if one.member and one.step == node.step)
+
+
 def _after(pipeline: Pipeline, node: Node) -> tuple[Node, ...]:
     nodes = pipeline.nodes
+    if node.action == "choose":
+        # The next step is the one after the team.
+        node = next(one for one in nodes if one.action == "check" and one.step == node.step)
     return nodes[nodes.index(node) + 1 :]
 
 

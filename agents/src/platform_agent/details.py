@@ -14,6 +14,7 @@ from .graph import Moment
 from .planner import describe_plan, plan_comment
 from .reviewer import bullet, list_problems
 from .steps import READABLE_VERSIONS, RunState
+from .supervisor import describe_result
 
 
 @dataclass(frozen=True)
@@ -182,9 +183,21 @@ def _approve(before: RunState, after: RunState | None) -> Texts:
     return received, [Part("Approved" if after["approved"] else "Rejected", text)]
 
 
+def _choose(before: RunState, after: RunState | None) -> Texts:
+    if after is None:
+        return [], []
+    call = after["calls"][-1]
+    if not call["agent"]:
+        return [], [Part("The work of the team ended", call["reason"])]
+    return [], [Part("Chose", call["agent"]), Part("Reason", call["reason"]), Part("Task", call["task"])]
+
+
 def _code(before: RunState, after: RunState | None) -> Texts:
     if after is None:
         return [], []
+    # In a team, the result of an agent that did not finish is in its call.
+    if (calls := after.get("calls")) and calls[-1]["problem"]:
+        return [], [Part("Result", describe_result(calls[-1]))]
     answer = after["answer"]
     done = [Part("Answer", f"{answer['title']}\n\n{answer['summary']}")]
     if answer["changes"]:
@@ -194,6 +207,9 @@ def _code(before: RunState, after: RunState | None) -> Texts:
 
 
 def _check(before: RunState, after: RunState | None) -> Texts:
+    if (calls := before.get("calls")) and calls[-1]["problem"]:
+        # There is no new answer, and the one in the state is from another agent.
+        return [], [Part("Result", "The agent did not finish, so there was nothing to check.")]
     count = len(before["answer"]["changes"])
     received = [Part("Answer of the agent", f"{count} changed {'file' if count == 1 else 'files'}")]
     if after is None:
@@ -230,6 +246,7 @@ _TEXTS: dict[str, Callable[[RunState, RunState | None], Texts]] = {
     "plan": _plan,
     "ask": _ask,
     "approve": _approve,
+    "choose": _choose,
     "code": _code,
     "check": _check,
     "review": _review,

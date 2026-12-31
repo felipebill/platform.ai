@@ -84,6 +84,8 @@ class PipelineStep(BaseModel):
     name: str
     # Who does the work.
     kind: Kind
+    # The supervisor whose team it belongs to. Its guardrails belong to the team too.
+    called_by: str | None
 
 
 class RunPipeline(BaseModel):
@@ -519,5 +521,5 @@ def _pipeline(used: Pipeline | None) -> RunPipeline:
     return RunPipeline(
         name=used.name if used else None,
         version=used.version if used else None,
-        steps=[PipelineStep(name=node.name, kind=node.kind) for node in nodes],
+        steps=[PipelineStep(name=node.name, kind=node.kind, called_by=node.called_by) for node in nodes],
     )

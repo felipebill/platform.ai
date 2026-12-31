@@ -283,3 +283,21 @@ test('a run that waits for a worker has no attempt yet', async () => {
   await open()
   expect(section('attempts').text()).toContain('No attempt started yet.')
 })
+
+test('a team is in the box of its supervisor, and its steps say who called them', async () => {
+  const steps = [
+    { name: 'read', kind: 'code' as const, called_by: null },
+    { name: 'build', kind: 'model' as const, called_by: null },
+    { name: 'build/coder', kind: 'model' as const, called_by: 'build' },
+    { name: 'check', kind: 'code' as const, called_by: 'build' },
+  ]
+  answer(['read', 'build', 'build/coder', 'check', 'build'].map((name) => makeStep(name)), {}, { ...PIPELINE, steps })
+  await open()
+  expect(page.findAll('.team')).toHaveLength(1)
+  expect(page.get('.team').text()).toMatch(/^build called 1 agent, /)
+  expect(visits().map(nameOf)).toEqual(['read', 'build', 'coder', 'check', 'build'])
+  expect(visits()[1]!.text()).toContain('supervisor, called 1 agent')
+  expect(visits()[2]!.text()).toContain('in the team of build')
+  await click('coder')
+  expect(detail().text()).toContain('build/coder')
+})

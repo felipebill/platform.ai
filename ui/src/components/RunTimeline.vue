@@ -2,8 +2,8 @@
 import { computed, nextTick, onMounted, useTemplateRef, watch } from 'vue'
 import type { Step } from '../api'
 import { useCarousel } from '../carousel'
-import { duration } from '../runs'
-import { kindName, type Round, type Timeline, type Visit } from '../timeline'
+import { duration, money } from '../runs'
+import { kindName, type Round, shortName, type Team, type Timeline, type Visit } from '../timeline'
 
 /** `selected` is from 1. */
 const props = defineProps<{ timeline: Timeline; selected: number; isOver: boolean }>()
@@ -27,9 +27,32 @@ function note({ step, kind }: Visit): string {
   return kind === 'person' ? 'you' : duration({ seconds: step.seconds, calls: 1 })
 }
 const roundName = ({ number, after }: Round) => `Round ${number}${after ? `, after ${after}` : ''}`
-/** What the page shows with a shape or a color, or above the step. */
-const hidden = ({ step, kind, round }: Visit) =>
-  [round === null ? '' : `round ${round}`, kindName(kind), step.state === 'done' ? 'done' : ''].filter(Boolean).join(', ')
+const teamName = ({ calls, seconds, cost }: Team) =>
+  `called ${calls} ${calls === 1 ? 'agent' : 'agents'}, ${duration({ seconds, calls: 1 })}, ${money(cost)}`
+
+/** The columns of some visits in a row, as CSS wants them. */
+function columns({ from, length }: { from: number; length: number }): string {
+  const own = props.timeline.visits.slice(from, from + length).map(({ column }) => column)
+  return `${Math.min(...own)} / ${Math.max(...own) + 1}`
+}
+/** The last step on the line, which can have its team below it. */
+const end = computed(() => props.timeline.visits.findLastIndex(({ calledBy }) => !calledBy))
+/** How many more columns the line crosses until the next step on it, while the team works below. */
+function reach(n: number): number {
+  const { visits } = props.timeline
+  const next = visits.slice(n + 1).find(({ calledBy }) => !calledBy)
+  return (next?.column ?? Math.max(...visits.map(({ column }) => column)) + 1) - visits[n]!.column - 1
+}
+/** The agent hangs from its supervisor, and its guardrails come after it. */
+const isCalled = (n: number) => !!props.timeline.visits[n]!.calledBy && !props.timeline.visits[n - 1]?.calledBy
+const isBoxed = (n: number) => props.timeline.teams.some(({ from, length }) => n >= from && n < from + length)
+const hasNextBelow = (n: number) => !!props.timeline.visits[n + 1]?.calledBy
+
+/** What the page shows with a shape or a color, or around the step. */
+const hidden = ({ step, kind, round, calledBy }: Visit, n: number) => {
+  const team = props.timeline.teams.find(({ from }) => from === n)
+  return [team && `supervisor, ${teamName(team)}`, calledBy && `in the team of ${calledBy}`, round === null ? '' : `round ${round}`, kindName(kind), step.state === 'done' ? 'done' : ''].filter(Boolean).join(', ')
+}
 
 const box = useTemplateRef<HTMLElement>('box')
 const buttons = () => [...(box.value?.querySelectorAll<HTMLElement>('button.visit') ?? [])]
@@ -68,20 +91,23 @@ function onKey(event: KeyboardEvent) {
   <div class="frame" :class="{ before: view.hasBefore, after: view.hasAfter }">
     <div ref="box" class="timeline" :class="{ long: view.isLong }" @scroll.passive="look" @pointerdown="press" @click.capture="stopClick" @keydown="onKey" @dragstart.prevent>
       <div class="track">
-        <span v-for="round in timeline.rounds" :key="round.from" class="round" :style="{ gridColumn: `${round.from + 1} / span ${round.length}` }" aria-hidden="true">{{ roundName(round) }}</span>
+        <span v-for="round in timeline.rounds" :key="round.from" class="round" :style="{ gridColumn: columns(round) }" aria-hidden="true">{{ roundName(round) }}</span>
+        <div v-for="team in timeline.teams" :key="team.from" class="team" :style="{ gridColumn: columns(team) }" aria-hidden="true">
+          <p><span><strong>{{ team.supervisor }}</strong> {{ teamName(team) }}</span></p>
+        </div>
         <ol>
-          <li v-for="(visit, n) in timeline.visits" :key="n" :style="{ gridColumn: n + 1 }">
+          <li v-for="(visit, n) in timeline.visits" :key="n" :class="{ below: visit.calledBy, boxed: isBoxed(n) }" :style="{ gridColumn: visit.column, '--reach': reach(n) }">
             <button
               class="visit"
-              :class="{ first: n === 0, last: isLast(n), open: isLast(n) && !isOver }"
+              :class="visit.calledBy ? { called: isCalled(n), last: !hasNextBelow(n) } : { first: n === 0, last: n === end, open: n === end && !isOver }"
               :data-state="visit.step.state"
               :aria-pressed="n + 1 === selected"
               :aria-current="isLast(n) && !isOver ? 'step' : undefined"
               @click="$emit('select', n + 1)"
             >
               <span class="node" :data-kind="visit.kind"><svg viewBox="0 0 16 16"><path :d="SHAPES[visit.step.state]" /></svg></span>
-              <strong>{{ visit.step.step }}<span class="sr">, </span></strong>
-              <span class="note">{{ note(visit) }}<span class="sr">, {{ hidden(visit) }}</span></span>
+              <strong>{{ shortName(visit) }}<span class="sr">, </span></strong>
+              <span class="note">{{ note(visit) }}<span class="sr">, {{ hidden(visit, n) }}</span></span>
             </button>
           </li>
         </ol>

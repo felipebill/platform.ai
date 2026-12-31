@@ -238,6 +238,14 @@ def test_a_saved_team_is_the_same():
     assert pipeline.saved()["steps"][0] == TEAM
 
 
+def test_the_pages_know_who_called_each_agent():
+    nodes = {node.name: node.called_by for node in read_pipeline(WITH_TEAM).nodes}
+    assert nodes == {
+        "read": None, "build": None, "build/coder": "build", "build/docs-writer": "build", "check": "build",
+        "review": None, "publish": None, "stop": None,
+    }  # fmt: skip
+
+
 def test_the_file_of_the_repository():
     pipeline = load_pipeline(cli.PIPELINES_DIR, "with-team")
     assert pipeline.agents == ("lead", "coder", "docs-writer", "reviewer")

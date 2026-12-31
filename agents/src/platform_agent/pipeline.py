@@ -90,6 +90,11 @@ class Node:
         """Who works in it. Empty in a step without a model."""
         return self.member or (self.step.agent if self.step and self.kind == "model" else "")
 
+    @property
+    def called_by(self) -> str | None:
+        """The step of the supervisor, in the ones where its team works."""
+        return self.step.name if self.step and self.step.team and self.name != self.step.name else None
+
 
 @dataclass(frozen=True)
 class Pipeline:

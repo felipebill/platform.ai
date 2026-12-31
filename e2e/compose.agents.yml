@@ -19,6 +19,12 @@ services:
     # The API only answers to its own port, so it is the same inside and outside.
     command: !override [ui, --in-container, --port, "14100"]
     ports: !override ["127.0.0.1:14100:14100"]
+    # Docker opens the port before the program listens, so the start waits for an answer.
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:14100/', timeout=2)"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
 
 secrets:
   # Never the key of the person, also when the terminal has its path.

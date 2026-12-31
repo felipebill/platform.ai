@@ -26,3 +26,9 @@ services:
       default:
         aliases: [litellm]
     ports: ["127.0.0.1:14000:4000"]
+    # Docker opens the port before the program listens, so the start waits for an answer.
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/e2e/state', timeout=2)"]
+      interval: 1s
+      timeout: 3s
+      retries: 60

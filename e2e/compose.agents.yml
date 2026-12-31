@@ -5,7 +5,9 @@ x-e2e: &e2e
   # Never the keys of the person.
   env_file: !override [../e2e/settings.env]
   networks: !override [default]
-  volumes: ["../e2e/launch.py:/e2e/launch.py:ro"]
+  volumes:
+    - ../e2e/launch.py:/e2e/launch.py:ro
+    - ../e2e/.flow:/e2e/flow:ro
 
 services:
   source:

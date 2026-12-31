@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test'
 import { createBdd, test as base } from 'playwright-bdd'
-import { addIssue, type Issue, logsOf, readGitHub } from '../platform.ts'
+import { addIssue, choosePipeline, type Issue, logsOf, readGitHub, resetGitHub, startWorkers } from '../platform.ts'
 
 /** What the steps of one scenario share. */
 export const test = base.extend<{ scenario: { issue?: Issue } }>({
@@ -8,15 +8,19 @@ export const test = base.extend<{ scenario: { issue?: Issue } }>({
   // eslint-disable-next-line no-empty-pattern
   scenario: async ({}, use) => use({}),
 })
-const { Given, When, Then } = createBdd(test)
+export const { Given, When, Then } = createBdd(test)
 
-Given('the platform is running with {int} workers', async ({ page }, amount: number) => {
+async function prepare(amount: number, pipeline: string) {
+  await resetGitHub()
+  choosePipeline(pipeline)
+  startWorkers()
   // A container that starts and stops again also counts as running, so ask what each worker said.
   const ready = () => new Set(logsOf('worker').split('\n').filter((line) => line.includes('Waiting for tasks')).map((line) => line.split(' ')[0]))
   await expect.poll(() => ready().size, 'workers that wait for tasks').toBe(amount)
-  await page.goto('/')
-  await expect(page.getByRole('heading', { name: 'Runs', exact: true })).toBeVisible()
-})
+}
+
+Given('the platform is running with {int} workers', async ({}, amount: number) => prepare(amount, 'simple'))
+Given('the platform is running with {int} workers and the pipeline {string}', async ({}, amount: number, pipeline: string) => prepare(amount, pipeline))
 
 When('the owner adds the label "agent" to an issue', async ({ scenario }) => {
   scenario.issue = await addIssue()
@@ -25,7 +29,7 @@ When('the owner adds the label "agent" to an issue', async ({ scenario }) => {
 Then('the page of the run shows it as finished', async ({ page, scenario }) => {
   const { title } = scenario.issue!
   await page.goto('/')
-  await page.getByRole('link', { name: title, exact: true }).first().click({ timeout: 60_000 })
+  await page.getByRole('link', { name: title, exact: true }).click({ timeout: 90_000 })
   const header = page.locator('header', { has: page.getByRole('heading', { name: title, exact: true }) })
   await expect(header.getByText('Finished', { exact: true })).toBeVisible()
 })

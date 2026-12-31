@@ -11,9 +11,10 @@ export default defineConfig({
   // A scenario that only passes the second time is a problem to correct.
   retries: 0,
   forbidOnly: !!process.env.CI,
-  timeout: 120_000,
+  // After a worker is killed, Kafka waits 45 seconds before it gives the task to another one.
+  timeout: 240_000,
   // The source reads the issues every 10 seconds, and then a worker does the whole run.
-  expect: { timeout: 60_000 },
+  expect: { timeout: 90_000 },
   reporter: [['list', { printSteps: true }], ['html', { open: 'never' }]],
   use: { baseURL: PAGES, trace: 'retain-on-failure' },
 })

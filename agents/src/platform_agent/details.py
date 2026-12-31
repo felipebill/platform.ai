@@ -113,14 +113,14 @@ def _changes(
 ) -> list[FileChange]:
     if before is None:
         return []
-    if action == "publish":
-        return _compare(before, {}, before.get("after", {}))
+    if action == "publish" or (action == "ask" and before.get("proposal")):
+        return compare(before, {}, before.get("after", {}))
     # The agent answers with edits, and `check` turns them into files.
     checked = {"code": later, "check": after}.get(action)
-    return _compare(checked, before.get("after", {}), checked["after"]) if checked else []
+    return compare(checked, before.get("after", {}), checked["after"]) if checked else []
 
 
-def _compare(state: RunState, old: dict[str, str], new: dict[str, str]) -> list[FileChange]:
+def compare(state: RunState, old: dict[str, str], new: dict[str, str]) -> list[FileChange]:
     """A file that is in none of the two is as it was in the repository."""
     originals = state.get("originals", {})
     changes = []
@@ -152,19 +152,31 @@ def _plan(before: RunState, after: RunState | None) -> Texts:
 
 
 def _ask(before: RunState, after: RunState | None) -> Texts:
-    plan = before["plans"][-1]
-    received = [Part("Plan", describe_plan(plan))]
+    received = _asked(before)
     if after is None:
         return received, []
     if before["dry_run"]:
         return received, [Part("Result", "Dry run: nothing was written to GitHub.")]
-    return received, [Part("Comment on the issue", plan_comment(plan, before["run_id"]))]
+    if before.get("proposal"):
+        return received, [Part("Result", f"It was commented on the issue #{before['number']}.")]
+    return received, [Part("Comment on the issue", plan_comment(before["plans"][-1], before["run_id"]))]
+
+
+def _asked(before: RunState) -> list[Part]:
+    """What the person saw: a plan until there is a change."""
+    if proposal := before.get("proposal"):
+        return [Part("Change", f"{proposal['title']}\n\n{proposal['summary']}")]
+    return [Part("Plan", describe_plan(before["plans"][-1]))]
 
 
 def _approve(before: RunState, after: RunState | None) -> Texts:
-    received = [Part("Plan", describe_plan(before["plans"][-1]))]
+    received = _asked(before)
     if after is None:
         return received, []
+    if before.get("proposal"):
+        last = after["rounds"][-1]
+        text = "\n\n".join([*(problem["reason"] for problem in last["problems"]), last["url"]])
+        return received, [Part("Rejected" if last["problems"] else "Approved", text)]
     plan = after["plans"][-1]
     text = "\n\n".join(text for text in (plan["answer"], plan["url"]) if text)
     return received, [Part("Approved" if after["approved"] else "Rejected", text)]
@@ -201,6 +213,10 @@ def _review(before: RunState, after: RunState | None) -> Texts:
     return [], [Part("Problems", list_problems(last["problems"]))]
 
 
+def _stop(before: RunState, after: RunState | None) -> Texts:
+    return [Part("Why the run ended", before["stopped"])], []
+
+
 def _publish(before: RunState, after: RunState | None) -> Texts:
     proposal = before["proposal"]
     received = [Part("Change", f"{proposal['title']}\n\n{proposal['summary']}")]
@@ -217,5 +233,7 @@ _TEXTS: dict[str, Callable[[RunState, RunState | None], Texts]] = {
     "code": _code,
     "check": _check,
     "review": _review,
+    "rule": _review,
+    "stop": _stop,
     "publish": _publish,
 }

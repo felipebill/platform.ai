@@ -74,7 +74,7 @@ class StepsWithoutAgent(Steps):
         return {"answer": self.proposal, "contents": {}, "usages": [usage]}
 
     def review(self, state, node):
-        return {"rounds": [{"problems": [], "failure": "", "answer": ""}], "needs_correction": False}
+        return {**self._with_round(state, node, []), "outcome": "passed"}
 
 
 def start(steps, dry_run=False):
@@ -126,6 +126,7 @@ def test_each_step_says_who_does_the_work():
         "check": "code",
         "review": "model",
         "publish": "code",
+        "stop": "code",
     }
 
 

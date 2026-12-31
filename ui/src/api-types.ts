@@ -434,6 +434,8 @@ export interface components {
             author: string;
             /** Place */
             place: string;
+            /** Of */
+            of: string;
             /** Approved */
             approved: boolean;
             /** Url */
@@ -516,6 +518,13 @@ export interface components {
             /** Paused */
             paused: boolean;
         };
+        /** OpenProblem */
+        OpenProblem: {
+            /** File */
+            file: string;
+            /** Reason */
+            reason: string;
+        };
         /** OpenedPullRequest */
         OpenedPullRequest: {
             /** Number */
@@ -554,15 +563,31 @@ export interface components {
              */
             kind: "model" | "code" | "person";
         };
-        /** PlanToAnswer */
+        /**
+         * PlanToAnswer
+         * @description A plan or a change.
+         */
         PlanToAnswer: {
             /** Code */
             code: string;
             run: components["schemas"]["Run"];
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "plan" | "change";
+            /** Title */
+            title: string;
             /** Summary */
             summary: string;
             /** Files */
             files: components["schemas"]["PlannedChange"][];
+            /** Changes */
+            changes: components["schemas"]["FileChange"][];
+            /** Problems */
+            problems: components["schemas"]["OpenProblem"][];
+            /** Reply */
+            reply: string;
             answer: components["schemas"]["Answer"] | null;
         };
         /** PlannedChange */

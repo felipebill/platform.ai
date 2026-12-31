@@ -16,8 +16,9 @@ import yaml
 
 from .errors import AgentError, Refused
 from .guardrails import MAX_APPROVALS, MAX_PIPELINE_STEPS, MAX_REVIEWS
+from .rules import MAX_VALUE, RULES
 
-Action = Literal["read", "plan", "ask", "approve", "code", "check", "review", "publish"]
+Action = Literal["read", "plan", "ask", "approve", "code", "check", "review", "rule", "publish", "stop"]
 Kind = Literal["model", "code", "person"]
 
 _FIELDS = ("name", "description", "steps")
@@ -26,13 +27,16 @@ _TYPES = {
     "agent": ("name", "type", "agent", "writes"),
     "approval": ("name", "type", "back_to", "max_rounds"),
     "review": ("name", "type", "agent", "back_to", "max_rounds", "after_last"),
+    "rule": ("name", "type", "rule", "value", "back_to", "max_rounds", "after_last"),
 }
-_MAX_ROUNDS = {"approval": MAX_APPROVALS, "review": MAX_REVIEWS}
+_MAX_ROUNDS = {"approval": MAX_APPROVALS, "review": MAX_REVIEWS, "rule": MAX_REVIEWS}
 _NAME = re.compile(r"[a-z][a-z0-9]*(-[a-z0-9]+)*")
 _MAX_NAME = 40
 _MAX_DESCRIPTION = 200
-# Our own steps. With more than one agent that writes, the name of the agent's step comes after `check-`.
-_FIXED = ("read", "ask", "check", "publish")
+# Our own steps. When there is more than one of them, the name of the step that they belong to comes after
+# `check-` or `ask-`.
+_FIXED = ("read", "ask", "check", "publish", "stop")
+_FIXED_PREFIXES = ("ask-", "check-")
 
 
 @dataclass(frozen=True)
@@ -46,7 +50,16 @@ class Step:
     writes: str = ""
     back_to: str = ""
     max_rounds: int = 0
+    # What happens after the last round of a gate: `continue` or `stop`.
     after_last: str = ""
+    # One of `RULES`, and its number.
+    rule: str = ""
+    value: int = 0
+
+    @property
+    def can_stop(self) -> bool:
+        """Whether this gate can end the run. Nobody goes on without the approval of a person."""
+        return self.type == "approval" or self.after_last == "stop"
 
 
 @dataclass(frozen=True)
@@ -98,20 +111,35 @@ class Pipeline:
         return tuple(dict.fromkeys(step.agent for step in self.steps if step.agent))
 
     @property
+    def asks_a_person(self) -> bool:
+        return any(step.type == "approval" for step in self.steps)
+
+    def approves(self, step: Step) -> str:
+        """What a person approves in this step: `plan` or `change`."""
+        return next(one.writes for one in self.steps if one.name == step.back_to)
+
+    @property
     def nodes(self) -> tuple[Node, ...]:
         """All the steps of a run, in order. Only here our own steps are put between the ones of the file."""
         found = [Node("read", "read", "code")]
+        approvals = [step for step in self.steps if step.type == "approval"]
         for step in self.steps:
             if step.type == "approval":
-                found += [Node("ask", "ask", "code", step), Node(step.name, "approve", "person", step)]
+                ask = "ask" if len(approvals) == 1 else f"ask-{step.name}"
+                found += [Node(ask, "ask", "code", step), Node(step.name, "approve", "person", step)]
             elif step.type == "review":
                 found.append(Node(step.name, "review", "model", step))
+            elif step.type == "rule":
+                found.append(Node(step.name, "rule", "code", step))
             elif step.writes == "plan":
                 found.append(Node(step.name, "plan", "model", step))
             else:
                 check = "check" if len(self.writers) == 1 else f"check-{step.name}"
                 found += [Node(step.name, "code", "model", step), Node(check, "check", "code", step)]
-        return (*found, Node("publish", "publish", "code"))
+        found.append(Node("publish", "publish", "code"))
+        if any(step.can_stop for step in self.steps):
+            found.append(Node("stop", "stop", "code"))
+        return tuple(found)
 
     @property
     def max_steps(self) -> int:
@@ -205,7 +233,7 @@ def _step(data: object, number: int) -> Step:
         raise AgentError(f"{place}: unknown type {data['type']!r}. The types are {', '.join(_TYPES)}")
     fields = _mapping(data, _TYPES[data["type"]], place)
     name = _name(fields["name"], f"{place}: name")
-    if name in _FIXED or name.startswith("check-"):
+    if name in _FIXED or name.startswith(_FIXED_PREFIXES):
         raise Refused(f"{place}: {name!r} is a step of the platform, which cannot be changed")
     place = f"step {name!r}"
     if "agent" in fields and (not isinstance(fields["agent"], str) or not fields["agent"].strip()):
@@ -219,8 +247,13 @@ def _step(data: object, number: int) -> Step:
         most = _MAX_ROUNDS[fields["type"]]
         if not 1 <= fields["max_rounds"] <= most:
             raise Refused(f"{place}: max_rounds: must be between 1 and {most}")
-    if "after_last" in fields and fields["after_last"] != "continue":
-        raise AgentError(f"{place}: after_last: only 'continue' is possible for now")
+    if "after_last" in fields and fields["after_last"] not in ("continue", "stop"):
+        raise AgentError(f"{place}: after_last: expected continue or stop")
+    if "rule" in fields:
+        if not isinstance(fields["rule"], str) or fields["rule"] not in RULES:
+            raise AgentError(f"{place}: unknown rule {fields['rule']!r}. The rules are {', '.join(RULES)}")
+        if type(fields["value"]) is not int or not 1 <= fields["value"] <= MAX_VALUE:
+            raise AgentError(f"{place}: value: expected an integer between 1 and {MAX_VALUE}")
     return Step(**fields)
 
 
@@ -228,25 +261,25 @@ def _check_order(steps: tuple[Step, ...]) -> None:
     names = [step.name for step in steps]
     if repeated := next((name for name in names if names.count(name) > 1), None):
         raise AgentError(f"step {repeated!r}: the name is repeated")
+    kinds = [step.writes or step.type for step in steps]
+    if "change" not in kinds:
+        raise AgentError("steps: no step writes the change")
+    first = kinds.index("change")
+    if kinds[:first] not in ([], ["plan", "approval"]) or "plan" in kinds[first:]:
+        raise AgentError("steps: before the change there can be only a plan, and its approval right after it")
     # What each gate looks at has to come before it, and it can only go back to who wrote that.
     for number, step in enumerate(steps):
-        if not step.back_to:
+        if not step.back_to and step.type == "agent":
             continue
-        looks_at = "plan" if step.type == "approval" else "change"
+        looks_at = "change" if number > first else "plan"
         if not any(one.name == step.back_to and one.writes == looks_at for one in steps[:number]):
             raise AgentError(
                 f"step {step.name!r}: back_to: expected an earlier step that writes the {looks_at}, "
                 f"and not {step.back_to!r}"
             )
-    kinds = [step.writes or step.type for step in steps]
-    if "change" not in kinds:
-        raise AgentError("steps: no step writes the change")
-    if kinds.count("review") != 1 or kinds[-1] != "review":
-        raise Refused("steps: expected one review, after everything that writes the change")
-    if ("plan" in kinds or "approval" in kinds) and (
-        kinds[:2] != ["plan", "approval"] or kinds.count("plan") + kinds.count("approval") > 2
-    ):
-        raise AgentError("steps: a plan comes first, and its approval right after it")
+    last = len(kinds) - 1 - kinds[::-1].index("change")
+    if "review" not in kinds[last:]:
+        raise Refused("steps: expected a review after the last step that writes the change")
 
 
 def _name(value: object, place: str) -> str:

@@ -11,12 +11,12 @@ from .guardrails import check_text
 from .runtime import Answer
 
 MAX_PROBLEMS = 20
+# In the place of a file, when a problem is not about only one.
+WHOLE = "the whole pull request"
 
 
 class Problem(Answer):
-    file: str = Field(
-        description="Repository-relative path, or 'the whole pull request' if not file-specific"
-    )
+    file: str = Field(description=f"Repository-relative path, or '{WHOLE}' if not file-specific")
     reason: str = Field(description="What is wrong or missing and why it matters")
 
 
@@ -40,9 +40,10 @@ def review_task(
     is_update: bool,
     review: Sequence[Comment] = (),
     plan: str = "",
+    rejections: Sequence[str] = (),
     rounds: Sequence[Mapping[str, Any]] = (),
 ) -> str:
-    """`review` and `plan` come from the person, and `rounds` are the reviews that this agent already did."""
+    """`review`, `plan` and `rejections` come from the person. `rounds` are the reviews already done here."""
     task = f"is_update: {str(is_update).lower()}\n\n{issue.as_prompt()}"
     if review:
         comments = "\n".join(comment.as_prompt() for comment in review)
@@ -50,7 +51,12 @@ def review_task(
     if plan:
         task += f"\n\n<plan>\n{plan}\n</plan>"
     task += f"\n\n<changes>\n{title}\n\n{summary}\n\n{changes}\n</changes>"
-    if rounds:
+    for rejection in rejections:
+        task += (
+            "\n\nThe owner of the repository rejected an earlier version of the changes. The reason is a "
+            f"requirement too, and newer than the plan.\n\n<rejection>\n{rejection}\n</rejection>"
+        )
+    if rounds and rounds[-1]["problems"]:
         # Without it, the reviewer could ask to undo what it asked for before.
         last = rounds[-1]
         task += (

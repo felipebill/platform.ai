@@ -14,8 +14,13 @@ let sent: NewAnswer[]
 const makePlan = (changes: Partial<Plan> = {}): Plan => ({
   code: '1f3a9c07',
   run: makeRun({ state: 'waiting for a person' }),
+  kind: 'plan',
+  title: '',
   summary: 'Add a section with the command.',
   files: [{ path: 'README.md', change: 'Add how to run.' }],
+  changes: [],
+  problems: [],
+  reply: '',
   answer: null,
   ...changes,
 })
@@ -138,7 +143,7 @@ test('a link comes to the plan of a run that waits', async () => {
 test('nothing waits, and a plan of before shows its answer', async () => {
   plans = [makePlan({ run: makeRun(), answer: makeAnswer() })]
   await open()
-  expect(page.text()).toContain('No plan waits for you')
+  expect(page.text()).toContain('Nothing waits for you')
   expect(page.text()).toContain('Answered in the last 7 days')
   expect(page.find('.plan button').exists()).toBe(false)
   expect(page.get('.answered').text()).not.toContain('in the queue')
@@ -149,4 +154,19 @@ test('HTML of a plan is only text', async () => {
   plans = [makePlan({ summary: html, files: [{ path: html, change: html }], answer: makeAnswer({ text: html, by: html }) })]
   await open()
   expect(page.find('img').exists()).toBe(false)
+})
+
+test('a change shows its diff, what is open and what the agent answered', async () => {
+  const html = '<img src=x onerror=alert(1)>'
+  const diff = `--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-old\n+${html}`
+  const waiting = { kind: 'change', title: 'docs: explain', changes: [{ path: 'a.py', diff }] } as const
+  plans = [makePlan({ ...waiting, changes: [...waiting.changes], problems: [{ file: 'a.py', reason: html }], reply: 'I use uv now.' })]
+  await open()
+  for (const text of ['docs: explain', 'I use uv now.', 'Problems that are still open', 'a.py +1 −1', 'change 1f3a9c07'])
+    expect(page.get('.plan').text()).toContain(text)
+  expect(page.find('.plan img').exists()).toBe(false)
+  await page.get('textarea').setValue('Use uv')
+  await press('Reject and send it back')
+  expect(sent).toEqual([{ plan: '1f3a9c07', approved: false, text: 'Use uv' }])
+  expect(page.get('.answered').text()).toContain('Rejected by ana')
 })

@@ -18,7 +18,7 @@ from dotenv import dotenv_values
 
 from . import api, log
 from .answers import Answer, Answers, open_answers
-from .approvals import answer_plan
+from .approvals import answer_plan, read_plans
 from .arguments import DEFAULT_REPO, read_arguments
 from .attempts import Claim, End, claim, open_requests
 from .cancellations import Cancellations, open_cancellations
@@ -109,6 +109,8 @@ def main() -> None:
         _configure_log(env, args.command)
         if args.command == "continue":
             continue_run(env, args.run)
+        elif args.command in ("approve", "reject"):
+            answer_question(env, args.code, approved=args.command == "approve", text=args.text)
         elif args.command == "source":
             watch_issues(
                 env,
@@ -673,6 +675,53 @@ def send_back(env: dict[str, str | None], run_id: str) -> None:
     print(f"Run {run_id} is in the queue again. A worker continues it from where it stopped.")
 
 
+def answer_question(env: dict[str, str | None], code: str, *, approved: bool, text: str) -> None:
+    """The same answer as in the pages. The code says which plan or change, so it is never another one."""
+    text = text.strip()
+    if not approved and not text:
+        raise AgentError("a rejection needs a reason, so that the agent knows what to change")
+    if len(text) > api.MAX_ANSWER:
+        raise AgentError(f"the text can have up to {api.MAX_ANSWER} characters")
+    database_url = database_url_of(env)
+    is_published = False
+
+    def publish_waiting(answers: Answers) -> None:
+        nonlocal is_published
+        queue = TaskQueue(env.get("PLATFORM_KAFKA_SERVERS") or DEFAULT_SERVERS)
+        while answers.requests.publish_next(queue.publish):
+            pass
+        is_published = True
+
+    with (
+        open_answers(database_url) as answers,
+        open_runs(database_url, _held_keys(env.get("PLATFORM_REDIS_URL"))) as runs,
+    ):
+        found = next((question for question in read_plans(runs) if question.code == code), None)
+        if found is None:
+            raise AgentError(f"nothing with the code {code} waits for an answer")
+        run_id = found.run.id
+        by = env.get("PLATFORM_USER") or _user()
+        saved = answer_plan(
+            runs,
+            answers,
+            publish_waiting,
+            run_id,
+            code,
+            approved=approved,
+            text=text,
+            by=by,
+            place="a terminal",
+        )
+    done = "approved" if saved.approved else "rejected"
+    if (saved.approved, saved.text) != (approved, text):
+        print(f"The {found.kind} {code} already had an answer, and the first one counts: {done}.")
+        return
+    print(f"The {found.kind} {code} is {done}.")
+    if is_published:
+        print("The run is in the queue, and a worker continues it.")
+    print(f"Without a worker: platform-agent continue {run_id}")
+
+
 def cancel(env: dict[str, str | None], run_id: str) -> None:
     database_url = database_url_of(env)
     with (
@@ -785,7 +834,6 @@ def _new_run_id(event: RequestEvent) -> str:
 def serve_ui(env: dict[str, str | None], port: int, *, in_container: bool = False) -> None:
     """The local pages and their API (ADR 0007). They change little, and an agent only by pull request."""
     database_url = database_url_of(env)
-    redis_url = env.get("PLATFORM_REDIS_URL")
     # Creates the tables that are missing, because the connections of the API cannot.
     with (
         open_history(database_url),
@@ -800,17 +848,7 @@ def serve_ui(env: dict[str, str | None], port: int, *, in_container: bool = Fals
     ):
         pass
 
-    def find_held(task_keys: Collection[str]) -> Collection[str] | None:
-        if not redis_url:
-            return None
-        try:
-            with open_locks(redis_url) as locks:
-                return {key for key in task_keys if locks.is_held(key)}
-        except ServiceError as error:
-            # The records are still worth showing.
-            warn(f"nobody knows which runs stopped: {error}")
-            return None
-
+    find_held = _held_keys(env.get("PLATFORM_REDIS_URL"))
     queue = None
 
     def publish_waiting(answers: Answers) -> None:
@@ -860,6 +898,23 @@ def serve_ui(env: dict[str, str | None], port: int, *, in_container: bool = Fals
         _Editor(env, secrets),
     )
     api.serve(app, port, "0.0.0.0" if in_container else api.HOST)  # noqa: S104 - only when it is asked
+
+
+def _held_keys(redis_url: str | None) -> Callable[[Collection[str]], Collection[str] | None]:
+    """Finds which tasks somebody works on. Nothing when nobody knows."""
+
+    def find_held(task_keys: Collection[str]) -> Collection[str] | None:
+        if not redis_url:
+            return None
+        try:
+            with open_locks(redis_url) as locks:
+                return {key for key in task_keys if locks.is_held(key)}
+        except ServiceError as error:
+            # The records are still worth showing.
+            warn(f"nobody knows which runs stopped: {error}")
+            return None
+
+    return find_held
 
 
 class _Editor:
@@ -1025,10 +1080,12 @@ def _steps(
     secrets = (*all_keys(env), database_url_of(env))
     recorder = Recorder(events, state["run_id"], repo, secrets)
     comments = None
-    if pipeline.planner and not state["dry_run"]:
-        # Now, because an App without this permission must stop the run before it pays for the plan.
+    if pipeline.asks_a_person and not state["dry_run"]:
+        # Now, because an App without this permission must stop the run before it pays for the work.
         token = recorder.hide(installation_token(env, repo, permissions=COMMENT_PERMISSIONS))
-        comments = _repository(env, repo, token, before_write, run_id=state["run_id"], agent=pipeline.planner)
+        comments = _repository(
+            env, repo, token, before_write, run_id=state["run_id"], agent=pipeline.planner or pipeline.author
+        )
 
     def open_reader(name: str) -> Repository:
         token = recorder.hide(installation_token(env, repo, permissions=READ_FILES_PERMISSIONS))

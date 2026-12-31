@@ -28,6 +28,10 @@ class NoTimeError(RunLimitError):
     """The time ended, so nothing else starts, not even the publishing of what is ready."""
 
 
+class GateStopped(AgentError):  # noqa: N818 - it is not an error
+    """A gate of the pipeline did not accept the work in its last round, so the run ends without a change."""
+
+
 class ServiceError(AgentError):
     """Another service failed. Its text can have internal details, so it is never published."""
 

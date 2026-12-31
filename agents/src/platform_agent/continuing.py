@@ -123,6 +123,8 @@ def _problem(run: Run, record: _Record, moment: Moment | None) -> tuple[str, str
         return "It is a dry run, and the workers do not run them.", in_terminal
     if moment and moment.state.get("version") != STATE_VERSION:
         return "It is from another version of the platform. Start a new run.", ""
+    if moment and moment.action == "stop":
+        return "The work was not accepted in the last round of its pipeline. Start a new run.", ""
     command = f"platform-agent send-back {run.id}" if record.request_state == "failed" else in_terminal
     if record.cause == "refused" or (
         run.state == "failed" and moment and moment.pipeline.action(record.step) == "check"

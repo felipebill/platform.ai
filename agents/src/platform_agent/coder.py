@@ -95,12 +95,14 @@ def task_for(
     review: Sequence[Comment] = (),
     plan: str = "",
     problems: str = "",
+    rejection: str = "",
     changes: str = "",
     limits: Mapping[str, int | float] | None = None,
 ) -> str:
-    """A person approved `plan`. Another agent found `problems` in `changes`, which this run made.
+    """A person approved `plan`. Another agent or a rule found `problems` in `changes`, which this run made,
+    or a person rejected them with the reason in `rejection`.
 
-    Without problems, `changes` are from the agents that worked before this one.
+    Without any of them, `changes` are from the agents that worked before this one.
     """
     max_changes = (limits or {}).get("max_changes", MAX_CHANGES)
     task = f"max_changes: {max_changes}\nis_update: {str(is_update).lower()}\n\n{issue.as_prompt()}"
@@ -111,6 +113,13 @@ def task_for(
         task += f"\n\n<plan>\n{plan}\n</plan>"
     if problems:
         task += f"\n\n<changes>\n{changes}\n</changes>\n\n<problems>\n{problems}\n</problems>"
+    elif rejection:
+        task += (
+            "\n\nThe owner of the repository rejected the <changes> that this run made. The files you read "
+            "include them. The reason is a requirement, so send the corrections that it asks for, and say in "
+            f"the summary what you did.\n\n<changes>\n{changes}\n</changes>"
+            f"\n\n<rejection>\n{rejection}\n</rejection>"
+        )
     elif changes:
         task += (
             "\n\nAnother agent of this run already made the <changes> below, and the files you read include "

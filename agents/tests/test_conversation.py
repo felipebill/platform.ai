@@ -118,6 +118,7 @@ def test_the_decision_of_the_person_is_there_once(gateway, saved, capsys, monkey
     assert decision.content == {
         "author": "me",
         "place": "GitHub",
+        "of": "plan",
         "plan": code,
         "approved": True,
         "text": "Be short.",

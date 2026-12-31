@@ -1169,6 +1169,10 @@
             "type": "string",
             "title": "Place"
           },
+          "of": {
+            "type": "string",
+            "title": "Of"
+          },
           "approved": {
             "type": "boolean",
             "title": "Approved"
@@ -1182,6 +1186,7 @@
         "required": [
           "author",
           "place",
+          "of",
           "approved",
           "url"
         ],
@@ -1395,6 +1400,24 @@
         ],
         "title": "NewPause"
       },
+      "OpenProblem": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "title": "File"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file",
+          "reason"
+        ],
+        "title": "OpenProblem"
+      },
       "OpenedPullRequest": {
         "properties": {
           "number": {
@@ -1501,6 +1524,18 @@
           "run": {
             "$ref": "#/components/schemas/Run"
           },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "plan",
+              "change"
+            ],
+            "title": "Kind"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
           "summary": {
             "type": "string",
             "title": "Summary"
@@ -1511,6 +1546,24 @@
             },
             "type": "array",
             "title": "Files"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/FileChange"
+            },
+            "type": "array",
+            "title": "Changes"
+          },
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/OpenProblem"
+            },
+            "type": "array",
+            "title": "Problems"
+          },
+          "reply": {
+            "type": "string",
+            "title": "Reply"
           },
           "answer": {
             "anyOf": [
@@ -1527,11 +1580,17 @@
         "required": [
           "code",
           "run",
+          "kind",
+          "title",
           "summary",
           "files",
+          "changes",
+          "problems",
+          "reply",
           "answer"
         ],
-        "title": "PlanToAnswer"
+        "title": "PlanToAnswer",
+        "description": "A plan or a change."
       },
       "PlannedChange": {
         "properties": {

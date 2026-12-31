@@ -1,10 +1,13 @@
-"""The plans that wait for a person, and what the pages can do with them (ADR 0007)."""
+"""The plans and changes that wait for a person, and what the pages can do with them (ADR 0007)."""
 
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Literal
 
 from .answers import Answer, Answers, find_answer, newest_answers
+from .change_approval import open_problems
+from .details import FileChange, compare
 from .errors import NotWaitingError, ServiceError
 from .events import RequestEvent, make_request_id
 from .github import SOURCE, task_key
@@ -17,6 +20,9 @@ from .steps import STATE_VERSION, RunState
 DAYS = 7
 
 
+Kind = Literal["plan", "change"]
+
+
 @dataclass(frozen=True)
 class PlannedChange:
     path: str
@@ -24,12 +30,29 @@ class PlannedChange:
 
 
 @dataclass(frozen=True)
+class OpenProblem:
+    file: str
+    reason: str
+
+
+@dataclass(frozen=True)
 class PlanToAnswer:
-    # Belongs to this plan only, so an answer never approves another one.
+    """A plan or a change."""
+
+    # Belongs to this one only, so an answer never approves another one.
     code: str
     run: Run
+    kind: Kind
+    # Only of a change.
+    title: str
     summary: str
     files: list[PlannedChange]
+    # The diff of a change that waits. After the answer, the page of the run has it.
+    changes: list[FileChange]
+    # What the other gates left open in a change that waits.
+    problems: list[OpenProblem]
+    # What the agent did about the last rejection of the change.
+    reply: str
     # Only an answer from the pages. One on the issue is read when the run continues.
     answer: Answer | None
 
@@ -48,16 +71,14 @@ def read_plans(runs: Runs) -> list[PlanToAnswer]:
     waiting = []
     for run in by_id.values():
         if run.state == "waiting for a person" and (state := _asking(read(run.id))):
-            plan = state["plans"][-1]
-            waiting.append(_plan(run, plan, find_answer(connection, plan["code"])))
+            found = find_answer(connection, state["question"]["code"])
+            waiting.append(_waiting(run, state, found))
     shown = {plan.code for plan in waiting}
     answered = []
     for answer in newest_answers(connection, DAYS):
         moment, run = read(answer.run_id), by_id.get(answer.run_id)
-        plans = moment.state.get("plans", []) if moment else []
-        found = next((plan for plan in plans if plan["code"] == answer.plan), None)
-        if run and found and answer.plan not in shown:
-            answered.append(_plan(run, found, answer))
+        if moment and run and answer.plan not in shown and (found := _answered(run, moment.state, answer)):
+            answered.append(found)
     # An answer that was just saved is not something that waits.
     return [*sorted(waiting, key=lambda plan: plan.answer is not None), *answered]
 
@@ -97,8 +118,8 @@ def _waiting_state(runs: Runs, run_id: str, code: str) -> RunState:
     found = runs.find(run_id)
     if not state or not found or found[0].state != "waiting for a person":
         raise NotWaitingError(f"the run {run_id} does not wait for an answer")
-    if state["plans"][-1]["code"] != code:
-        raise NotWaitingError("there is a newer plan, so read it before you answer")
+    if state["question"]["code"] != code:
+        raise NotWaitingError(f"there is a newer {state['question']['of']}, so read it before you answer")
     return state
 
 
@@ -108,9 +129,46 @@ def _asking(moment: Moment | None) -> RunState | None:
     return moment.state
 
 
+def _waiting(run: Run, state: RunState, answer: Answer | None) -> PlanToAnswer:
+    if state["question"]["of"] == "plan":
+        return _plan(run, state["plans"][-1], answer)
+    proposal, step = state["proposal"], state["question"]["step"]
+    before = [round_ for round_ in state["rounds"] if round_["gate"] == step]
+    return PlanToAnswer(
+        code=state["question"]["code"],
+        run=run,
+        kind="change",
+        title=proposal["title"],
+        summary=proposal["summary"],
+        files=[PlannedChange(change["path"], change["reason"]) for change in proposal["changes"]],
+        changes=compare(state, {}, state["after"]),
+        problems=[OpenProblem(**problem) for problem in open_problems(state["rounds"], step)],
+        reply=before[-1]["answer"] if before else "",
+        answer=answer,
+    )
+
+
+def _answered(run: Run, state: RunState, answer: Answer) -> PlanToAnswer | None:
+    for plan in state.get("plans", []):
+        if plan["code"] == answer.plan:
+            return _plan(run, plan, answer)
+    for round_ in state.get("rounds", []):
+        if round_.get("code") == answer.plan:
+            return _short("change", run, answer.plan, round_["title"], "", round_["files"], answer)
+    # No worker read the answer yet.
+    is_last = state.get("question", {}).get("code") == answer.plan
+    return _waiting(run, state, answer) if is_last else None
+
+
 def _plan(run: Run, plan: dict, answer: Answer | None) -> PlanToAnswer:
-    files = [PlannedChange(file["path"], file["change"]) for file in plan["files"]]
-    return PlanToAnswer(plan["code"], run, plan["summary"], files, answer)
+    return _short("plan", run, plan["code"], "", plan["summary"], plan["files"], answer)
+
+
+def _short(
+    kind: Kind, run: Run, code: str, title: str, summary: str, files: list[dict], answer: Answer | None
+) -> PlanToAnswer:
+    listed = [PlannedChange(file["path"], file["change"]) for file in files]
+    return PlanToAnswer(code, run, kind, title, summary, listed, [], [], "", answer)
 
 
 def request_of(state: RunState) -> RequestEvent:

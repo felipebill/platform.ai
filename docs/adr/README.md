@@ -10,3 +10,4 @@ Short records of decisions that are costly to reverse: the context, the choice a
 | [0004](0004-orchestration-with-langgraph.md) | Orchestrate the agents with LangGraph | Accepted |
 | [0005](0005-events-with-kafka-redis-and-postgres.md) | Start the agents with events, using Kafka, Redis and Postgres | Accepted |
 | [0007](0007-local-ui-with-vue.md) | Build the local UI with Vue, on top of a small API | Accepted |
+| [0008](0008-pipelines-in-a-file.md) | Describe a pipeline in a file, as a list of steps between fixed ones | Accepted |

@@ -4,7 +4,6 @@ x-e2e: &e2e
   entrypoint: [python, /e2e/launch.py]
   # Never the keys of the person.
   env_file: !override [../e2e/settings.env]
-  secrets: !reset []
   networks: !override [default]
   volumes: ["../e2e/launch.py:/e2e/launch.py:ro"]
 
@@ -22,7 +21,6 @@ services:
     ports: !override ["127.0.0.1:14100:14100"]
 
 secrets:
-  github-app-key: !reset null
-
-networks:
-  gateway: !reset null
+  # Never the key of the person, also when the terminal has its path.
+  github-app-key:
+    file: /dev/null

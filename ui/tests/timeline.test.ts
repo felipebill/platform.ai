@@ -68,7 +68,7 @@ test('a team is below its supervisor, in order', () => {
   expect(visits.map(({ column }) => column)).toEqual([1, 2, 2, 3, 4, 4, 5, 6, 7])
   expect(visits.map(({ calledBy }) => !!calledBy)).toEqual([false, false, true, true, false, true, true, false, false])
   expect(visits.map(shortName)).toEqual(['read', 'build', 'coder', 'check', 'build', 'docs', 'check', 'build', 'review'])
-  expect(teams).toEqual([{ supervisor: 'build', from: 1, length: 7, calls: 2, seconds: 70, cost: expect.closeTo(0.07) }])
+  expect(teams).toEqual([{ supervisor: 'build', from: 1, length: 7, calls: 2, depth: 0, seconds: 70, cost: expect.closeTo(0.07) }])
 })
 
 test('each time that the work comes to a team has its own box', () => {
@@ -78,6 +78,24 @@ test('each time that the work comes to a team has its own box', () => {
     [4, 1, 0],
     [6, 2, 1],
   ])
+})
+
+test('a team inside another one is below its supervisor, with the guardrails that came after its agents', () => {
+  const [lead, coder] = ['build/lead', 'build/lead/coder']
+  const pipeline: RunPipeline = {
+    ...TEAM,
+    steps: [...TEAM.steps, { name: lead, kind: 'model', called_by: 'build' }, { name: coder, kind: 'model', called_by: lead }],
+  }
+  const names = ['build', lead, coder, 'check', lead, coder, 'check', 'build', 'build/docs', 'check', 'build', 'review']
+  const { visits, teams, rounds } = tell(names.map((step) => makeStep(step)), pipeline)
+  expect(visits.map(({ depth }) => depth)).toEqual([0, 1, 2, 2, 1, 2, 2, 0, 1, 1, 0, 0])
+  expect(visits.map(({ column }) => column)).toEqual([1, 1, 1, 2, 3, 3, 4, 5, 5, 6, 7, 8])
+  expect(visits.map(shortName).slice(1, 4)).toEqual(['lead', 'coder', 'check'])
+  expect(teams.map(({ supervisor, depth, from, length, calls }) => [supervisor, depth, from, length, calls])).toEqual([
+    ['build', 0, 0, 11, 2],
+    [lead, 1, 1, 6, 2],
+  ])
+  expect(rounds).toEqual([])
 })
 
 test('without a team, each step has its own column', () => {

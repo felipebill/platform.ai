@@ -33,6 +33,8 @@ TEAM = {
     "name": "build", "type": "supervisor", "agent": "lead", "writes": "change",
     "team": ["coder", "docs-writer"], "max_calls": 3,
 }  # fmt: skip
+INSIDE = {"agent": "code-lead", "team": ["coder", "test-writer"], "max_calls": 2}
+HIERARCHY = {**TEAM, "team": [INSIDE, "docs-writer"]}
 
 
 def make(*steps):
@@ -199,6 +201,7 @@ ORDERS = [
     (CODE, SMALL, APPROVE, {**CODE, "name": "docs"}, REVIEW, {**APPROVE, "name": "again", "back_to": "docs"}),
     (CODE, {**REVIEW, "after_last": "stop"}, SMALL),
     (TEAM, {**SMALL, "back_to": "build"}, {**REVIEW, "back_to": "build"}, {**APPROVE, "back_to": "build"}),
+    (HIERARCHY, {**SMALL, "back_to": "build"}, {**REVIEW, "back_to": "build", "after_last": "stop"}),
     (CODE, {**APPROVE, "name": "first"}, TEAM, {**REVIEW, "back_to": "build", "after_last": "stop"}),
 ]
 
@@ -206,17 +209,25 @@ ORDERS = [
 def next_states(pipeline, node, state):
     """Each way in which a step can end. `said_yes` has the gates that accepted the change as it is now."""
     if node.step and node.step.team:
-        ended = {"calls": [{"agent": ""}], "corrected_for": state["asked_by"], "asked_by": ""}
+        ended = {
+            "calls": [{"step": "build", "agent": ""}],
+            "corrected_for": state["asked_by"],
+            "asked_by": "",
+        }
         ended |= {"has_changes": state.get("team_wrote", False), "team_wrote": False}
         if node.action == "code":
-            yield state
-            yield {**state, "team_wrote": True, "said_yes": ()}
+            now = {**state, "calls": [{"step": node.called_by, "agent": node.agent}]}
+            yield now
+            yield {**now, "team_wrote": True, "said_yes": ()}
             return
+        if node.action == "check":
+            yield state
+        elif node.called_by:
+            yield {**state, "calls": [{"step": node.name, "agent": ""}]}
         # After the guardrails, the calls can have ended.
         yield {**state, **ended, "outcome": PASSED}
         yield {**state, **ended, "outcome": STOPPED}
-        names = node.step.team if node.action == "choose" else ["coder"]
-        yield from ({**state, "calls": [{"agent": name}]} for name in names)
+        yield from ({**state, "calls": [{"step": node.name, "agent": one.agent}]} for one in node.team)
     elif node.action == "code":
         for has_changes in (True, False):
             yes = () if has_changes else state["said_yes"]

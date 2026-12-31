@@ -187,17 +187,19 @@ def _describe_team(name: str, calls: Sequence[Mapping[str, Any]]) -> str:
     """Who the supervisor chose, in order, with its reasons. In one line each, as they are from a model."""
     lines = []
     for call in calls:
-        if call["step"] != name:
+        if name not in (call["step"], call["step"].partition("/")[0]):
             continue
+        # A team inside another one is below the call to its supervisor.
+        mark = "  " * call["step"].count("/") + "-"
         reason = " ".join(call["reason"].split())
         if call["agent"]:
             count = len(call["files"])
             result = (
                 "did not finish" if call["problem"] else f"{count} changed file{'' if count == 1 else 's'}"
             )
-            lines.append(f"- `{call['agent']}`, {result}: {reason}")
+            lines.append(f"{mark} `{call['agent']}`, {result}: {reason}")
         else:
-            lines.append(f"- End: {reason}")
+            lines.append(f"{mark} End: {reason}")
     return f"{heading('👥', f'Team `{name}`')}\n\n" + "\n".join(lines) if lines else ""
 
 

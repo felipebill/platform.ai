@@ -65,7 +65,7 @@ See the [current agent graph](../README.md#current-agent-graph), or run `platfor
 | `approve` | Only with an approval: waits for the answer of the owner |
 | `code` | The agent writes the change |
 | `check` | Applies the guardrails to the change. It is the only way out of `code` |
-| `build`, `build/coder`, … | Only in the pipeline `with-team`: the [supervisor](#supervisor-of-a-team) chooses who works, and that agent works |
+| `build`, `build/coder`, … | Only in the pipelines with a team: the [supervisor](#supervisor-of-a-team) chooses who works, and that agent works |
 | `review` | Another agent compares the change with the issue, and sends its problems back to `code` |
 | `publish` | Checks that the issue and the files are still the same, then writes to GitHub |
 | `stop` | Only when a gate did not accept the work in its last round, or a team made no change: ends the run with the reason, without a pull request |
@@ -510,6 +510,7 @@ A pipeline is the list of steps of a run, in the order in which they happen. Eac
 | [`with-plan`](pipelines/with-plan.yaml) | The same, after a person [approves a plan](#approve-a-plan-first) |
 | [`with-approval`](pipelines/with-approval.yaml) | The same as `simple`, and then a person [approves the change](#approve-the-change-before-the-pull-request) |
 | [`with-team`](pipelines/with-team.yaml) | A [supervisor](#a-team-with-a-supervisor) divides the work between the coder and the writer of the documentation, and another agent reviews it |
+| [`with-hierarchy`](pipelines/with-hierarchy.yaml) | The same, with a [second supervisor](#a-team-inside-another-one) in the team, for the code and its tests |
 
 To make another one, write a file with these fields. All of them are required:
 
@@ -592,7 +593,7 @@ platform-agent run --issue 12 --pipeline with-team --dry-run
 
 The supervisor answers with the name of one agent of its team, a task and the reason, or says that the work is ready. Our code runs that agent, applies the guardrails to its change, and shows the result to the supervisor.
 
-- **It needs its own key.** Run [`create_key.py`](../gateway/README.md#create-the-virtual-keys-and-test-them) once to create the one of `lead`.
+- **It needs its own key.** Run [`create_key.py`](../gateway/README.md#create-the-virtual-keys-and-test-them) once to create the ones of `lead`, `code-lead` and `test-writer`.
 - **It can only call its team**, and our code checks the name. It writes nothing, and it cannot skip a gate that comes after it.
 - **It sees the result of each agent**: what it said and the files that it changed, and never its conversation.
 - **It always ends.** `max_calls` is for each time that the work comes to the team, so it starts to count again when a gate sends the work back. After the last call the supervisor is not asked again. The limits of the run are for all of them together.
@@ -600,6 +601,24 @@ The supervisor answers with the name of one agent of its team, a task and the re
 - **Without any change, the run ends** in the step `stop`, with the reason.
 - **A run that stopped goes on from the agent that had not ended.** The others are not paid again.
 - **Each choice is recorded**, with its reason, in the page of the run, in its conversation and in the pull request. The cost of the supervisor and the one of each agent are apart.
+
+#### A team inside another one
+
+A member of a team can be another supervisor. In the file, it has its own `team` and `max_calls` instead of only a name:
+
+```yaml
+    team:
+      - agent: code-lead
+        team: [coder, test-writer]
+        max_calls: 3
+      - docs-writer
+    max_calls: 3
+```
+
+- **The supervisor above sees only one result**, with what the whole inner team said and changed. The inner one receives its task, and divides only that part.
+- **There are at most two levels**, and an agent cannot be in its own team. A file that does it is refused.
+- **Each level counts its own calls.** The limits of the run are for all of them together.
+- **It costs more**, because two supervisors are paid to choose. Use it when one supervisor would need a large team. The page of the run draws one box inside the other, with the cost of each.
 
 ### Options of the flow
 
@@ -638,6 +657,8 @@ platform-agent versions 4be1c07d92aa    # all that a version says
 ### Supervisor of a team
 
 [`lead`](definitions/lead.yaml) chooses which agent of a team works next, in the pipelines with a step of the type [`supervisor`](#pipelines). It has only read tools and low limits. It receives the issue, the description of each agent of its team, and the result of each call. Its [prompt](definitions/lead.md) asks for as few calls as possible.
+
+[`code-lead`](definitions/code-lead.yaml) does the same for a team inside another one. It uses the same prompt, so a change there is for both. [`test-writer`](definitions/test-writer.yaml) writes only tests.
 
 ## Guardrails
 

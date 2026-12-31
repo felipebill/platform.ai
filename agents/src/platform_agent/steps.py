@@ -22,7 +22,7 @@ from .history import RunHistory
 from .locks import TaskLost
 from .log import say, warn
 from .markdown import has_heading
-from .pipeline import DONE, Node, Pipeline
+from .pipeline import DONE, Member, Node, Pipeline
 from .planner import (
     Decision,
     Plan,
@@ -352,35 +352,38 @@ class Steps:
 
     def choose(self, state: RunState, node: Node) -> RunState:
         """The supervisor of a team says who works now, or that the work is ready. It only reads."""
-        supervisor, step = self.agents[node.agent], node.step
+        supervisor = self.agents[node.agent]
         pull_request = _pull_request(state)
         self._read_from(pull_request)
         after = state.get("after", {})
         tools = ReadTools(self._reader(supervisor), _files(state), limits=supervisor.limits, changed=after)
-        calls = open_calls(state, step.name)
+        calls = open_calls(state, node.name)
         problems, rejection = self._asked(state)
         reasons = {one["path"]: one["reason"] for one in state.get("proposal", {}).get("changes", [])}
-        say(f"Call {len(calls) + 1} of up to {step.max_calls} to the team")
+        say(f"Call {len(calls) + 1} of up to {node.max_calls} to the team")
         usages = state.get("usages", [])
         try:
             choice, usage = run_agent(
                 supervisor,
                 supervisor_task(
                     _issue(state),
-                    team={name: self.agents[name].description for name in step.team},
-                    calls_left=step.max_calls - len(calls),
+                    team={member.agent: self._describe(member) for member in node.team},
+                    calls_left=node.max_calls - len(calls),
                     is_update=pull_request is not None,
                     review=_review(state),
                     plan=_approved_plan(state),
                     files={path: reasons.get(path, "Changed") for path in after},
                     problems=problems,
                     rejection=rejection,
+                    assignment=open_calls(state, node.called_by)[-1]["task"] if node.called_by else "",
                     calls=calls,
                 ),
                 tools=tools.by_name(),
                 answer=Choice,
                 check=lambda choice: check_choice(
-                    choice, step.team, may_end=bool(calls or after or pull_request)
+                    choice,
+                    [member.agent for member in node.team],
+                    may_end=bool(calls or after or pull_request),
                 ),
                 gateway=self.gateway,
                 budget=self.budget,
@@ -390,29 +393,52 @@ class Steps:
         except (Refused, Cancelled, Paused, ServiceError, NoTimeError):
             raise
         except AgentError as error:
-            if not after:
+            if not after and not node.called_by:
                 raise
-            # What the team made passed the guardrails, so it is not lost.
+            # What the team made passed the guardrails, so it is not lost. A supervisor above can go on.
             say(f"The supervisor did not finish: {error}")
-            return self._end_team(state, node, f"The supervisor did not finish: {error}")
+            return self._end_team(state, node.name, f"The supervisor did not finish: {error}", failed=True)
         _print_usage(usage)
         usages = [*usages, asdict(usage)]
         say(f"\nNext: {choice.agent}. {choice.reason}\n")
         if choice.agent != DONE:
-            call = new_call(step.name, choice.agent, choice.task, choice.reason)
+            call = new_call(node.name, choice.agent, choice.task, choice.reason)
             return {"calls": [*state.get("calls", []), call], "usages": usages}
-        done = {**self._end_team(state, node, choice.reason), "usages": usages}
+        done = {**self._end_team(state, node.name, choice.reason), "usages": usages}
         if state["dry_run"] and after_choose(self.pipeline, node, {**state, **done}).target is None:
             say("Dry run: nothing was written to GitHub.")
         return done
 
-    def _end_team(self, state: RunState, node: Node, reason: str) -> RunState:
-        """The work goes on to the next step of the file, if there is a change."""
-        calls = open_calls(state, node.step.name)
-        ended = new_call(node.step.name, "", "", reason)
+    def _describe(self, member: Member) -> str:
+        description = self.agents[member.agent].description
+        team = ", ".join(one.agent for one in member.team)
+        return f"{description}. It leads a team: {team}" if team else description
+
+    def _after_call(self, state: RunState, done: RunState, supervisor: str) -> RunState:
+        """The supervisor is not paid to say that it cannot call anybody."""
+        now = {**state, **done}
+        count = len(open_calls(now, supervisor))
+        if count < self.pipeline.node(supervisor).max_calls:
+            return done
+        times = "its only call" if count == 1 else f"all its {count} calls"
+        return {**done, **self._end_team(now, supervisor, f"The team used {times}.")}
+
+    def _end_team(self, state: RunState, name: str, reason: str, *, failed: bool = False) -> RunState:
+        """The work goes on to the next step of the file, if there is a change, or to the supervisor above."""
+        calls = open_calls(state, name)
+        all_calls = [*state.get("calls", []), new_call(name, "", "", reason)]
         answers = [call["answer"] for call in calls if call["answer"]]
+        if caller := self.pipeline.node(name).called_by:
+            files = list(dict.fromkeys(path for call in calls for path in call["files"]))
+            problems = [f"{call['agent']}: {call['problem']}" for call in calls if call["problem"]]
+            if files or not (failed or problems):
+                result = {"answer": "\n\n".join([*answers, reason] if failed else answers or [reason])}
+            else:
+                result = {"problem": "\n".join([reason, *problems])}
+            done = {"calls": _with_result(all_calls, caller, files=files, **result)}
+            return self._after_call(state, done, caller)
         done: RunState = {
-            "calls": [*state.get("calls", []), ended],
+            "calls": all_calls,
             # An update can need nothing. In the others, a team without a change did not do its work.
             "after": state.get("after", {}),
             "has_changes": any(call["files"] for call in calls),
@@ -423,7 +449,7 @@ class Steps:
         if not done["after"] and is_missing:
             say("The team made no change, so the run ends without a pull request.")
             problems = [f"{call['agent']}: {call['problem']}" for call in calls if call["problem"]]
-            stopped = "\n".join([f"`{node.step.name}`: the team made no change. {reason}", *problems])
+            stopped = "\n".join([f"`{name}`: the team made no change. {reason}", *problems])
             return {**done, "outcome": STOPPED, "stopped": stopped}
         return done
 
@@ -475,7 +501,7 @@ class Steps:
             if node.member:
                 # The supervisor decides what to do, with the calls that are left.
                 say(f"The agent did not finish: {error}")
-                return {"calls": _with_result(state, problem=str(error))}
+                return {"calls": _with_result(state["calls"], node.called_by, problem=str(error))}
             if not state.get("asked_by"):
                 raise
             # The change from before it passed the guardrails, so it is not lost.
@@ -495,11 +521,7 @@ class Steps:
         """Apply the guardrails to the whole change, whatever happened inside the agent."""
         done = self._check(state, node)
         if node.step.team:
-            calls = open_calls({**state, **done}, node.step.name)
-            if len(calls) >= node.step.max_calls:
-                # The supervisor is not paid to say that it cannot call anybody.
-                times = "its only call" if len(calls) == 1 else f"all its {len(calls)} calls"
-                done = {**done, **self._end_team({**state, **done}, node, f"The team used {times}.")}
+            done = self._after_call(state, done, state["calls"][-1]["step"])
         else:
             done = {**done, "has_changes": bool(state["answer"]["changes"])}
             done = {**done, **_answered(state, state["answer"]["summary"])}
@@ -540,7 +562,9 @@ class Steps:
         }
         if node.step.team:
             files = [change.path for change in answer.changes]
-            done["calls"] = _with_result(state, answer=answer.summary, files=files)
+            done["calls"] = _with_result(
+                state["calls"], state["calls"][-1]["step"], answer=answer.summary, files=files
+            )
         return done
 
     def review(self, state: RunState, node: Node) -> RunState:
@@ -650,15 +674,22 @@ class Steps:
         names = [step.name for step in self.pipeline.steps]
         steps = self.pipeline.steps[names.index(gate.step.back_to) : names.index(gate.name) + 1]
         agents = [self.agents[step.agent].limits for step in steps if step.agent]
-        # At least one agent of a team works too, and it can be the most expensive one.
-        teams = [[self.agents[name].limits for name in step.team] for step in steps if step.team]
-        return agents + [
-            {
-                "max_cost": max(limits.get("max_cost", MAX_COST) for limits in team),
-                "max_model_calls": max(limits.get("max_model_calls", MAX_MODEL_CALLS) for limits in team),
-            }
-            for team in teams
-        ]
+        return agents + [self._most_expensive(step.team) for step in steps if step.team]
+
+    def _most_expensive(self, team: tuple[Member, ...]) -> Mapping[str, int | float]:
+        """At least one agent of a team works, with the supervisor over it if there is another one."""
+
+        def most(name: str, default: float) -> float:
+            return max(
+                self.agents[one.agent].limits.get(name, default)
+                + (self._most_expensive(one.team)[name] if one.team else 0)
+                for one in team
+            )
+
+        return {
+            "max_cost": most("max_cost", MAX_COST),
+            "max_model_calls": most("max_model_calls", MAX_MODEL_CALLS),
+        }
 
     def _check_issue_is_the_same(self, state: RunState) -> None:
         issue = _issue(state)
@@ -734,9 +765,10 @@ def _answered(state: RunState, answer: str) -> RunState:
     return {"corrected_for": asked_by, "asked_by": "", "rounds": rounds}
 
 
-def _with_result(state: RunState, **result: Any) -> list[dict[str, Any]]:
-    """The calls of the teams, with how the last one ended."""
-    return [*state["calls"][:-1], {**state["calls"][-1], **result}]
+def _with_result(calls: list[dict[str, Any]], supervisor: str, **result: Any) -> list[dict[str, Any]]:
+    """The calls of the teams, with how the last one of a supervisor ended."""
+    last = max(number for number, call in enumerate(calls) if call["step"] == supervisor)
+    return [*calls[:last], {**calls[last], **result}, *calls[last + 1 :]]
 
 
 def _rounds_of(state: RunState, gate: str) -> list[dict[str, Any]]:

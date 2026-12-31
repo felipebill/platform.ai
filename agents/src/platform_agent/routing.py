@@ -47,14 +47,21 @@ def after_ask(pipeline: Pipeline, node: Node, state: State) -> Way:
 def after_choose(pipeline: Pipeline, node: Node, state: State) -> Way:
     """The name was checked against the team, and here only a step of the team can be found."""
     if name := state["calls"][-1]["agent"]:
-        return Way(name, next(one.name for one in _team(pipeline, node) if one.member == name))
-    return _after_change(pipeline, node, state)
+        return Way(name, next(one.name for one in _team(pipeline, node) if one.agent == name))
+    return _after_team(pipeline, node, state)
 
 
 def after_check(pipeline: Pipeline, node: Node, state: State) -> Way:
-    if node.step.team and state["calls"][-1]["agent"]:
-        return Way("result", node.step.name)
-    return _after_change(pipeline, node, state)
+    if not node.step.team:
+        return _after_change(pipeline, node, state)
+    last = state["calls"][-1]
+    return Way("result", last["step"]) if last["agent"] else _after_team(pipeline, node, state)
+
+
+def _after_team(pipeline: Pipeline, node: Node, state: State) -> Way:
+    """The last call says which team ended. One inside another gives its result to the supervisor above."""
+    caller = pipeline.node(state["calls"][-1]["step"]).called_by
+    return Way("result", caller) if caller else _after_change(pipeline, node, state)
 
 
 def _after_change(pipeline: Pipeline, node: Node, state: State) -> Way:
@@ -117,9 +124,15 @@ def ways(pipeline: Pipeline, node: Node) -> list[Way]:
     ]
     if node.step and node.step.team:
         # The team can go on, end its work, or stop the run.
-        calls = [{"calls": [{"agent": name}]} for name in node.step.team]
-        ended = {"calls": [{"agent": ""}]}
-        changes = [*calls, *({**ended, "outcome": PASSED, **one} for one in changes)]
+        ended = {"calls": [{"step": node.step.name, "agent": ""}]}
+        changes = [{**ended, "outcome": PASSED, **one} for one in changes]
+        # A supervisor calls its own team. The guardrails come after an agent of any of them.
+        supervisors = [one for one in pipeline.nodes if one.step == node.step and one.action == "choose"]
+        for one in supervisors if node.action == "check" else [node]:
+            names = [member.agent for member in one.team]
+            if one.called_by:
+                names.append("")
+            changes += [{"calls": [{"step": one.name, "agent": name}]} for name in names]
         changes.append({**ended, "outcome": STOPPED})
     states = {"ask": [{}], "choose": changes, "check": changes}
     found = states.get(node.action, [{"outcome": outcome} for outcome in outcomes])
@@ -135,7 +148,7 @@ def ways(pipeline: Pipeline, node: Node) -> list[Way]:
 
 
 def _team(pipeline: Pipeline, node: Node) -> tuple[Node, ...]:
-    return tuple(one for one in pipeline.nodes if one.member and one.step == node.step)
+    return tuple(one for one in pipeline.nodes if one.step == node.step and one.called_by == node.name)
 
 
 def _after(pipeline: Pipeline, node: Node) -> tuple[Node, ...]:

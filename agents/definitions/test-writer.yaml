@@ -1,0 +1,15 @@
+name: test-writer
+description: Writes the automated tests of a change, and no other code
+model: default
+prompt: test-writer.md
+tools: [get_repository_tree, get_file_contents]
+limits:
+  max_attempts: 2
+  max_model_calls: 10
+  max_tool_calls: 16
+  max_cost: 0.40
+  max_output_tokens: 16000
+  max_changes: 4
+  max_file_bytes: 60000
+  max_total_bytes: 120000
+  max_read_bytes: 200000

@@ -1,0 +1,12 @@
+# What the tests change in ../gateway/docker-compose.yml.
+services:
+  # `fake` takes its place.
+  litellm:
+    profiles: [never]
+  # Only the containers use them, so they cannot take a port of the person.
+  postgres:
+    ports: !reset []
+  kafka:
+    ports: !reset []
+  redis:
+    ports: !reset []

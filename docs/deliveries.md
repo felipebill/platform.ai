@@ -109,11 +109,18 @@ During the run of [#195](https://github.com/felipebill/platform.ai/issues/195), 
 - **A person asked for the rest.** Claude Code added the option in a second commit, and the tests of the agent passed without a change.
 - **To avoid it**, [#213](https://github.com/felipebill/platform.ai/pull/213) splits the file, and adds a test that fails when a file is too large for the agents.
 
-From the label to the pull request, it took 6 min 48 s, with an interruption in the middle. During the run, a person paused all the agents and caused a failure:
+From the label to the pull request, it took 6 min 48 s. During the run, a person paused all the agents and caused a failure. `platform-agent versions` shows what happened:
+
+| Attempt | Agents | End |
+|---|---|---|
+| 1 | `coder`, 9 calls, for US$ 0.1455 | Stopped by the pause |
+| 2, about 2 minutes after the first one started | `reviewer`, 9 calls, for US$ 0.0912, and `coder`, 6 calls, for US$ 0.0930 | Finished |
+
+The cases to test were:
 
 | Case | Result |
 |---|---|
-| Pause all the agents | Done. The run went on after it, and opened its pull request |
+| Pause all the agents | Done. The second attempt used the change that `coder` had already written, and did not pay for it again |
 | Run a failed task again from the pages | Not reached. The run recovered from the failure that the person caused, so it never became a failed task |
 | Kill a worker, and see another one continue | Not tested with a real run. The run ended first |
 | Compare two versions of an agent | Partly. The page shows the current version of `coder`, with 5 runs, beside 4 runs from before the versions were recorded. `coder` has only one recorded version so far |

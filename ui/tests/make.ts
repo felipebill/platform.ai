@@ -1,4 +1,4 @@
-import type { Attempt, Graph, Run, RunList, Step, StepDetails } from '../src/api'
+import type { Attempt, Run, RunList, RunPipeline, Step, StepDetails } from '../src/api'
 
 export const makeRun = (changes: Partial<Run> = {}): Run => ({
   id: '12-1f3a9c07',
@@ -71,24 +71,14 @@ export const makeDetails = (changes: Partial<StepDetails> = {}): StepDetails => 
   ...changes,
 })
 
-/** Smaller than the real one, and with each type of arrow. */
-export const GRAPH: Graph = {
+export const PIPELINE: RunPipeline = {
+  name: 'with-plan',
+  version: '44e00817e1b3',
   steps: [
     { name: 'read', kind: 'code' },
     { name: 'approve', kind: 'person' },
     { name: 'code', kind: 'model' },
     { name: 'check', kind: 'code' },
     { name: 'publish', kind: 'code' },
-  ],
-  edges: [
-    { source: null, target: 'read', label: '' },
-    { source: 'read', target: 'approve', label: 'plan first' },
-    { source: 'read', target: 'code', label: 'no plan' },
-    { source: 'approve', target: 'code', label: 'approved' },
-    { source: 'code', target: 'check', label: '' },
-    { source: 'check', target: 'code', label: 'problems' },
-    { source: 'check', target: null, label: 'dry run' },
-    { source: 'check', target: 'publish', label: 'ready' },
-    { source: 'publish', target: null, label: '' },
   ],
 }

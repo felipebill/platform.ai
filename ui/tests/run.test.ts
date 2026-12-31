@@ -5,7 +5,7 @@ import type { Attempt, Run, Step, StepDetails } from '../src/api'
 import App from '../src/App.vue'
 import { choices } from '../src/sections'
 import { routes } from '../src/router'
-import { GRAPH, makeAttempt, makeDetails, makeRun, makeStep } from './make'
+import { makeAttempt, makeDetails, makeRun, makeStep, PIPELINE } from './make'
 
 const fetched = vi.fn<(path: string) => Promise<Response>>()
 let page: VueWrapper
@@ -13,11 +13,11 @@ let page: VueWrapper
 let attempts: Attempt[] = []
 /** What each step did, by its number. */
 let details: Record<string, Partial<StepDetails>> = {}
-const answer = (steps: Step[], run: Partial<Run> = {}, graph = GRAPH) =>
+const answer = (steps: Step[], run: Partial<Run> = {}, pipeline = PIPELINE) =>
   fetched.mockImplementation(async (path) => {
     const number = /\/steps\/(\d+)$/.exec(path)?.[1]
     if (number) return Response.json(makeDetails(details[number]))
-    return Response.json(path === '/api/graph' ? graph : { run: makeRun(run), steps, attempts, stop: null })
+    return Response.json({ run: makeRun(run), pipeline, steps, attempts, stop: null })
   })
 
 async function open(path = '/runs/12-1f3a9c07') {
@@ -87,14 +87,25 @@ test('the highlighted step changes while the run is going', async () => {
   expect(box('check').attributes('aria-current')).toBe('step')
   expect(box('code').attributes('aria-current')).toBeUndefined()
   expect(page.get('[aria-live]').text()).toBe('Running, step check')
-  // The graph is only of the program, so one question is enough.
-  expect(fetched.mock.calls.filter(([path]) => path === '/api/graph')).toHaveLength(1)
 })
 
-test('a type that the page does not know appears with its own name', async () => {
-  answer([makeStep('announce')], {}, { ...GRAPH, steps: [...GRAPH.steps, { name: 'announce', kind: 'robot' }] })
+test('the page says which pipeline the run used', async () => {
+  answer([makeStep('read')])
   await open()
-  expect(box('announce').text()).toContain('robot')
+  expect(page.get('dl.facts').text()).toContain('Pipelinewith-plan 44e00817e1b3')
+})
+
+test('a run from before the files has no name of a pipeline', async () => {
+  answer([makeStep('read')], {}, { ...PIPELINE, name: null, version: null })
+  await open()
+  expect(page.get('dl.facts').text()).toContain('PipelineUnknown')
+  expect(box('read').text()).toContain('Our code')
+})
+
+test('a step that is not in the pipeline says so', async () => {
+  answer([makeStep('announce')])
+  await open()
+  expect(section('step').text()).toContain('Not in the pipeline')
 })
 
 test('a run from before the steps were recorded says so', async () => {
@@ -104,9 +115,7 @@ test('a run from before the steps were recorded says so', async () => {
 })
 
 test('a run that does not exist says so', async () => {
-  fetched.mockImplementation(async (path) =>
-    path === '/api/graph' ? Response.json(GRAPH) : Response.json({ detail: 'there is no run 9-zz' }, { status: 404 }),
-  )
+  fetched.mockImplementation(async () => Response.json({ detail: 'there is no run 9-zz' }, { status: 404 }))
   await open('/runs/9-zz')
   expect(page.get('[role=alert]').text()).toContain('there is no run 9-zz')
   expect(page.find('.visit').exists()).toBe(false)
@@ -162,13 +171,11 @@ test('a section stays as the person left it, in another step too', async () => {
 
 test('a skeleton has the place of what did not load yet', async () => {
   let load: (answer: Response) => void = () => {}
-  fetched.mockImplementation((path) =>
-    path === '/api/graph' ? Promise.resolve(Response.json(GRAPH)) : new Promise((resolve) => (load = resolve)),
-  )
+  fetched.mockImplementation(() => new Promise((resolve) => (load = resolve)))
   await open()
   expect(page.findAll('.skeleton').length).toBeGreaterThan(5)
   expect(page.get('[role=status]').text()).toBe('Loading the run…')
-  load(Response.json({ run: makeRun(), steps: [makeStep('code')] }))
+  load(Response.json({ run: makeRun(), pipeline: PIPELINE, steps: [makeStep('code')] }))
   await flushPromises()
   // The run is here, and the details of its step are not.
   expect(page.get('h1').text()).toBe('Add a health check')

@@ -9,9 +9,10 @@ import pytest
 from platform_agent import cli, graph
 from platform_agent.errors import Cancelled, ServiceError
 from platform_agent.history import RunHistory, open_history
+from platform_agent.pipeline import load_pipeline
 from test_approval import code, waiting  # noqa: F401 - a fixture
 from test_checkpoints import DATABASE_URL, continue_run, saved, stop  # noqa: F401 - a fixture
-from test_run import gateway  # noqa: F401 - a fixture
+from test_run import SIMPLE, gateway  # noqa: F401 - a fixture
 
 needs_postgres = pytest.mark.skipif(not DATABASE_URL, reason="TEST_DATABASE_URL is not set")
 
@@ -25,7 +26,7 @@ def history():
     with open_history(DATABASE_URL) as history:
         history.connection.execute("DELETE FROM step_visits WHERE run_id = '12-a'")
         history.connection.execute("DELETE FROM runs WHERE run_id = '12-a'")
-        history.start_run("12-a", "Me/App", 12, "coder", dry_run=False)
+        history.start_run("12-a", "Me/App", 12, "coder", SIMPLE, dry_run=False)
         yield history
 
 
@@ -80,7 +81,9 @@ def test_a_run_that_waits_for_a_person_is_not_finished(waiting, gateway):  # noq
 
 def test_no_step_goes_to_itself():
     """`start_step` depends on it to tell an attempt from a new visit."""
-    assert all(edge["source"] != edge["target"] for edge in graph.describe()["edges"])
+    for path in cli.PIPELINES_DIR.glob("*.yaml"):
+        drawn = graph.build(load_pipeline(cli.PIPELINES_DIR, path.stem)).get_graph()
+        assert all(edge.source != edge.target for edge in drawn.edges)
 
 
 @needs_postgres

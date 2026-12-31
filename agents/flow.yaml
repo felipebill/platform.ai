@@ -1,15 +1,8 @@
-# The options of the flow of every run. Each one is optional, and these are the defaults.
+# The options of every run. Each one is optional, and these are the defaults.
 # README.md explains them: "Options of the flow".
 
-# The agents, which are files in `definitions/`.
-coder: coder
-reviewer: reviewer
-planner: planner
-
-# Wait for the approval of a plan before the change.
-plan_first: false
-# How many times a change can be reviewed. The maximum is 3.
-max_reviews: 3
+# The steps and who does them: a file in `pipelines/`.
+pipeline: simple
 
 harness:
   # How many times a call that failed is tried again, to the model or to a tool. The maximum is 3.

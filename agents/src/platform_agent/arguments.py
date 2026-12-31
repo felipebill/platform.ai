@@ -19,18 +19,29 @@ def read_arguments() -> argparse.Namespace:
     run_parser = commands.add_parser("run", help="work on an issue and open a pull request")
     run_parser.add_argument("--issue", type=int, required=True, help="number of the issue")
     run_parser.add_argument("--repo", default=DEFAULT_REPO, help="default: %(default)s")
-    run_parser.add_argument("--agent", help="agent definition (default: the one in flow.yaml)")
-    run_parser.add_argument(
+    run_parser.add_argument("--agent", help="who writes the change (default: the one of the pipeline)")
+    which = run_parser.add_mutually_exclusive_group()
+    which.add_argument("--pipeline", metavar="NAME", help="file in pipelines/ (default: as in flow.yaml)")
+    which.add_argument(
         "--plan",
-        action=argparse.BooleanOptionalAction,
-        help="wait for the approval of a plan first, or not (default: as in flow.yaml)",
+        dest="pipeline",
+        action="store_const",
+        const="with-plan",
+        help="wait for the approval of a plan first: the same as --pipeline with-plan",
+    )
+    which.add_argument(
+        "--no-plan",
+        dest="pipeline",
+        action="store_const",
+        const="simple",
+        help="the same as --pipeline simple",
     )
     run_parser.add_argument("--dry-run", action="store_true", help="write nothing to GitHub")
     continue_parser = commands.add_parser("continue", help="continue a run that stopped or waits for you")
     continue_parser.add_argument("run", help="id of the run, printed when it started")
     source_parser = commands.add_parser("source", help="put the approved issues in the queue of the workers")
     source_parser.add_argument("--repo", default=DEFAULT_REPO, help="default: %(default)s")
-    source_parser.add_argument("--agent", help="agent definition (default: the one in flow.yaml)")
+    source_parser.add_argument("--agent", help="who writes the change (default: the one of the pipeline)")
     source_parser.add_argument(
         "--every", type=_seconds, default=60, metavar="SECONDS", help="time between two reads (default: 60)"
     )
@@ -83,7 +94,8 @@ def read_arguments() -> argparse.Namespace:
         action="store_true",
         help="accept connections from outside the container, whose port must be only of this computer",
     )
-    commands.add_parser("graph", help="print the workflow as Mermaid")
+    graph_parser = commands.add_parser("graph", help="print a pipeline as Mermaid, with our own steps")
+    graph_parser.add_argument("--pipeline", metavar="NAME", help="default: as in flow.yaml")
     args = parser.parse_args()
     if args.command == "writes" and args.last is not None and args.of is not None:
         writes_parser.error("--last cannot be used with a run ID or pull request number")

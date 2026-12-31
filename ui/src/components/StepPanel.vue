@@ -64,7 +64,7 @@ const changesNote = computed(() => {
 </script>
 
 <template>
-  <PageSection name="step" :title="visitName(visit)" :note="`${kindName(visit.kind) || 'No longer in the graph'}, ${step.state}`">
+  <PageSection name="step" :title="visitName(visit)" :note="`${kindName(visit.kind) || 'Not in the pipeline'}, ${step.state}`">
     <p v-if="step.state === 'waiting'"><RouterLink class="btn primary" :to="{ path: '/approvals', hash: `#run-${runId}` }">Answer the plan</RouterLink></p>
     <p v-if="step.error" class="error"><strong>{{ step.state === 'done' ? 'An attempt before it failed:' : 'It stopped here:' }}</strong> {{ step.error }}</p>
     <dl class="facts">

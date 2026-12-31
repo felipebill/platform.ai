@@ -103,7 +103,7 @@ def _waiting_state(runs: Runs, run_id: str, code: str) -> RunState:
 
 
 def _asking(moment: Moment | None) -> RunState | None:
-    if moment is None or moment.next_step != "approve" or moment.state.get("version") != STATE_VERSION:
+    if moment is None or moment.action != "approve" or moment.state.get("version") != STATE_VERSION:
         return None
     return moment.state
 

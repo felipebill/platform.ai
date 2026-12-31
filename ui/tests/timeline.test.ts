@@ -1,8 +1,8 @@
 import { expect, test } from 'vitest'
 import { tell, visitName } from '../src/timeline'
-import { GRAPH, makeStep } from './make'
+import { PIPELINE, makeStep } from './make'
 
-const told = (...names: string[]) => tell(names.map((name) => makeStep(name)), GRAPH)
+const told = (...names: string[]) => tell(names.map((name) => makeStep(name)), PIPELINE)
 const rounds = (...names: string[]) =>
   told(...names).rounds.map(({ from, length, number, after }) => [
     names.slice(from, from + length).join(' '),

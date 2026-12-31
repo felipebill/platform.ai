@@ -36,14 +36,15 @@ from platform_agent.tokens import Tokens
 from platform_agent.writes import open_writes
 from test_checkpoints import DATABASE_URL
 from test_locks import event
+from test_run import SIMPLE
 
 pytestmark = pytest.mark.skipif(not DATABASE_URL, reason="TEST_DATABASE_URL is not set")
 
 KEY = "sk-virtual-coder"
 PLAN = "1f3a9c07"
 TABLES = (
-    "runs", "step_visits", "requests", "model_calls", "cancellations", "github_writes", "run_times",
-    "conversation_events", "pull_request_states", "pauses", "run_attempts",
+    "runs", "pipeline_versions", "step_visits", "requests", "model_calls", "cancellations", "github_writes",
+    "run_times", "conversation_events", "pull_request_states", "pauses", "run_attempts",
 )  # fmt: skip
 
 
@@ -103,7 +104,7 @@ class Server:
     def add(self, number, *steps, dry_run=False, finished=False):
         """A run that a person started, with the state of each step."""
         run_id = f"{number}-a"
-        self.history.start_run(run_id, "me/app", number, "coder", dry_run=dry_run)
+        self.history.start_run(run_id, "me/app", number, "coder", SIMPLE, dry_run=dry_run)
         for step, state in steps:
             visit = self.history.start_step(run_id, step)
             if state != "running":
@@ -214,7 +215,7 @@ def test_a_run_is_read_while_it_works_and_after_it_ended(server):
 
 def test_each_step_has_only_its_own_calls(server):
     run_id = "12-a"
-    server.history.start_run(run_id, "me/app", 12, "coder", dry_run=False)
+    server.history.start_run(run_id, "me/app", 12, "coder", SIMPLE, dry_run=False)
     used = {
         "read": [],
         "code": [("coder", Tokens(110, 100, 10, 50, 0), 0.25), ("coder", Tokens(220, 200, 20, 0, 0), 0.5)],
@@ -366,14 +367,26 @@ def test_a_run_has_its_pull_request(server):
     assert server.get(f"/api/runs/{run_id}")["run"]["pull_request"] == 50
 
 
-def test_the_graph_has_the_type_of_each_step(server):
-    found = server.get("/api/graph")
+def test_a_run_has_the_steps_of_its_pipeline(server):
+    run_id = server.add(12, ("read", "done"))
+    found = server.get(f"/api/runs/{run_id}")["pipeline"]
+    assert (found["name"], found["version"]) == ("simple", SIMPLE.version)
     kinds = {step["name"]: step["kind"] for step in found["steps"]}
-    assert (kinds["code"], kinds["check"], kinds["approve"]) == ("model", "code", "person")
-    assert found["steps"][0]["name"] == "read"
-    assert {"source": None, "target": "read", "label": ""} in found["edges"]
-    assert {"source": "publish", "target": None, "label": ""} in found["edges"]
-    assert {"source": "review", "target": "code", "label": "problems to correct"} in found["edges"]
+    assert kinds == {
+        "read": "code",
+        "code": "model",
+        "check": "code",
+        "review": "model",
+        "publish": "code",
+    }
+
+
+def test_an_older_run_has_the_steps_of_before_the_files(server):
+    run_id = server.add(12, ("read", "done"))
+    server.history.connection.execute("UPDATE runs SET pipeline_version = NULL WHERE run_id = %s", (run_id,))
+    found = server.get(f"/api/runs/{run_id}")["pipeline"]
+    assert (found["name"], found["version"]) == (None, None)
+    assert "approve" in [step["name"] for step in found["steps"]]
 
 
 def test_no_key_or_token_appears(server):
@@ -406,7 +419,7 @@ def test_no_key_or_token_appears(server):
 def test_a_request_of_another_site_is_refused(server, headers):
     run_id = server.add(12)
     headers = {name: value.format(port=server.port) for name, value in headers.items()}
-    for path in ("/api/runs", f"/api/runs/{run_id}", "/api/graph", "/api/openapi.json", "/nothing"):
+    for path in ("/api/runs", f"/api/runs/{run_id}", "/api/openapi.json", "/nothing"):
         assert server.ask(path, **headers) == 403
         assert run_id not in server.text
 
@@ -435,7 +448,7 @@ def test_our_own_address_is_accepted(server, headers):
 def test_no_method_changes_a_run(server, method):
     run_id = server.add(12)
     headers = {"Sec_Fetch_Site": "same-origin", "Content_Type": "application/json"}
-    for path in ("/api/runs", f"/api/runs/{run_id}", "/api/graph", "/api/plans"):
+    for path in ("/api/runs", f"/api/runs/{run_id}", "/api/plans"):
         assert server.ask(path, method, "{}", **headers) == 405
 
 

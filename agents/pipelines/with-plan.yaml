@@ -1,0 +1,23 @@
+# As `simple`, but a person approves a plan before anybody pays for the change.
+name: with-plan
+description: A person approves the plan before the change
+steps:
+  - name: plan
+    type: agent
+    agent: planner
+    writes: plan
+  - name: approve
+    type: approval
+    back_to: plan
+    # How many plans can be proposed. After the last one is rejected, the run ends.
+    max_rounds: 10
+  - name: code
+    type: agent
+    agent: coder
+    writes: change
+  - name: review
+    type: review
+    agent: reviewer
+    back_to: code
+    max_rounds: 3
+    after_last: continue

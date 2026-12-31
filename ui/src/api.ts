@@ -29,7 +29,7 @@ export type OpenedPullRequest = components['schemas']['OpenedPullRequest']
 export type PauseState = components['schemas']['PauseState']
 export type Queue = components['schemas']['Queue']
 export type QueuedTask = components['schemas']['QueuedTask']
-export type Graph = components['schemas']['Graph']
+export type RunPipeline = components['schemas']['RunPipeline']
 
 /** While something works, and while nothing does. */
 export const BUSY_MS = 2_000

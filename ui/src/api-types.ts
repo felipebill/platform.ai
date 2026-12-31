@@ -4,26 +4,6 @@
  */
 
 export interface paths {
-    "/api/graph": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Read Graph
-         * @description The steps of a run and the order in which they can happen.
-         */
-        get: operations["read_graph_api_graph_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/runs": {
         parameters: {
             query?: never;
@@ -496,29 +476,6 @@ export interface components {
             /** Diff */
             diff: string;
         };
-        /** Graph */
-        Graph: {
-            /** Steps */
-            steps: components["schemas"]["GraphStep"][];
-            /** Edges */
-            edges: components["schemas"]["GraphEdge"][];
-        };
-        /** GraphEdge */
-        GraphEdge: {
-            /** Source */
-            source: string | null;
-            /** Target */
-            target: string | null;
-            /** Label */
-            label: string;
-        };
-        /** GraphStep */
-        GraphStep: {
-            /** Name */
-            name: string;
-            /** Kind */
-            kind: string;
-        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -586,6 +543,16 @@ export interface components {
         /** PauseState */
         PauseState: {
             pause: components["schemas"]["Pause"] | null;
+        };
+        /** PipelineStep */
+        PipelineStep: {
+            /** Name */
+            name: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "model" | "code" | "person";
         };
         /** PlanToAnswer */
         PlanToAnswer: {
@@ -758,6 +725,7 @@ export interface components {
         /** RunDetails */
         RunDetails: {
             run: components["schemas"]["Run"];
+            pipeline: components["schemas"]["RunPipeline"];
             /** Steps */
             steps: components["schemas"]["Step"][];
             /** Attempts */
@@ -812,6 +780,18 @@ export interface components {
             cost: number | null;
             /** Total Cost */
             total_cost: number | null;
+        };
+        /**
+         * RunPipeline
+         * @description The one that the run started with, also after its file changed.
+         */
+        RunPipeline: {
+            /** Name */
+            name: string | null;
+            /** Version */
+            version: string | null;
+            /** Steps */
+            steps: components["schemas"]["PipelineStep"][];
         };
         /** RunToContinue */
         RunToContinue: {
@@ -996,26 +976,6 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    read_graph_api_graph_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Graph"];
-                };
-            };
-        };
-    };
     read_runs_api_runs_get: {
         parameters: {
             query?: {

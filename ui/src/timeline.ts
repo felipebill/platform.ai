@@ -1,4 +1,4 @@
-import type { Graph, Step } from './api'
+import type { RunPipeline, Step } from './api'
 
 const KINDS: Record<string, string> = { model: 'Model', code: 'Our code', person: 'You' }
 /** Who does the work of a step. A new type has at least its own name. */
@@ -7,7 +7,7 @@ export const kindName = (kind: string) => KINDS[kind] ?? kind
 /** One time that a step ran. */
 export interface Visit {
   step: Step
-  /** Empty when the graph no longer has the step, because it changed after the run. */
+  /** Empty in a step that the pipeline of the run does not have. */
   kind: string
   round: number | null
 }
@@ -26,9 +26,9 @@ export interface Timeline {
   rounds: Round[]
 }
 
-/** What ran, in order. It only looks at the names, so it works for any graph. */
-export function tell(steps: readonly Step[], graph: Graph | null): Timeline {
-  const kinds = new Map(graph?.steps.map(({ name, kind }) => [name, kind]))
+/** What ran, in order. It only looks at the names, so it works for any pipeline. */
+export function tell(steps: readonly Step[], pipeline: RunPipeline): Timeline {
+  const kinds = new Map(pipeline.steps.map(({ name, kind }) => [name, kind]))
   const names = steps.map(({ step }) => step)
 
   // A round starts at the step where the work comes back, also in the first time that it ran.

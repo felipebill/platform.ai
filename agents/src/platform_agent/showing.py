@@ -5,6 +5,8 @@ from collections.abc import Collection, Iterator
 from contextlib import nullcontext
 from pathlib import Path
 
+import yaml
+
 from .arguments import WRITES_SHOWN
 from .attempts import Failure, open_requests
 from .conversation import Event, open_conversations
@@ -15,6 +17,7 @@ from .github import SOURCE, task_key
 from .history import open_history
 from .locks import open_locks
 from .pauses import Pause, open_pauses
+from .pipeline import Pipeline, load_pipeline
 from .run_attempts import RunAttempt, open_run_attempts
 from .settings import database_url_of
 from .spending import AgentUse, open_model_calls
@@ -117,12 +120,15 @@ def print_writes(env: dict[str, str | None], repo: str, of: str | None, *, last:
         print(printable(line))
 
 
-def print_versions(env: dict[str, str | None], definitions: Path, of: str | None) -> None:
-    """The ones in the folder `definitions`, the versions that a run used, or all that one version says."""
+def print_versions(env: dict[str, str | None], definitions: Path, pipelines: Path, of: str | None) -> None:
+    """The ones in the folders, the versions that a run used, or all that one version says."""
     if of is None:
         for path in sorted(definitions.glob("*.yaml")):
             agent = load_named_agent(definitions, path.stem)
             print(printable(f"{agent.version}  {path.stem}: {agent.description}"))
+        for path in sorted(pipelines.glob("*.yaml")):
+            pipeline = load_pipeline(pipelines, path.stem)
+            print(printable(f"{pipeline.version}  pipeline {path.stem}: {pipeline.description}"))
         return
     database_url = database_url_of(env)
     with (
@@ -135,13 +141,19 @@ def print_versions(env: dict[str, str | None], definitions: Path, of: str | None
             uses, records = calls.uses(of), attempts.of_run(of)
             if not uses and not records:
                 raise AgentError(f"there is no attempt and no call to the model in the run {of}")
-            for line in _describe_attempts(records, uses):
+            for line in _describe_attempts(records, uses, history.pipeline_of_run(of)):
                 print(line)
             for hash_ in history.configurations_of(of):
                 print(f"{hash_}  the whole configuration")
             return
         found = calls.version(of)
-        whole = None if found else history.configuration(of)
+        used = None if found else history.pipeline(of)
+        whole = None if found or used else history.configuration(of)
+    if used is not None:
+        pipeline, first_used_at = used
+        print(f"Pipeline {of}, first used at {first_used_at.astimezone():%Y-%m-%d %H:%M}\n")
+        print(yaml.safe_dump(pipeline.saved(), sort_keys=False, allow_unicode=True), end="")
+        return
     if whole is not None:
         print(f"Configuration {of}\n")
         print(json.dumps(whole, indent=2))
@@ -157,11 +169,14 @@ def print_versions(env: dict[str, str | None], definitions: Path, of: str | None
         print(printable(line))
 
 
-def _describe_attempts(attempts: list[RunAttempt], uses: list[AgentUse]) -> Iterator[str]:
+def _describe_attempts(
+    attempts: list[RunAttempt], uses: list[AgentUse], pipeline: Pipeline | None
+) -> Iterator[str]:
     """Each attempt with its agents. First the calls that did not say their attempt."""
     if unknown := [use for use in uses if use.attempt_id is None]:
         yield "Before the attempts were recorded, so the worker and the commit are unknown:"
         yield from map(_describe_use, unknown)
+    steps = f"pipeline {pipeline.name} {pipeline.version}" if pipeline else "pipeline unknown"
     for attempt in attempts:
         # Nobody knows whether the last one still works: the lock says it, and `status` reads it.
         end = "without an end yet" if attempt.state == "running" else attempt.state
@@ -169,7 +184,7 @@ def _describe_attempts(attempts: list[RunAttempt], uses: list[AgentUse]) -> Iter
         yield printable(
             f"Attempt {attempt.number}, {attempt.started_at.astimezone():%Y-%m-%d %H:%M:%S}, "
             f"{attempt.kind} {attempt.worker}, {describe_commit(attempt.commit, attempt.has_changes)}, "
-            f"{end}{reason}"
+            f"{steps}, {end}{reason}"
         )
         yield from (_describe_use(use) for use in uses if use.attempt_id == attempt.id)
 

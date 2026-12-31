@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { nextTick } from 'vue'
 import RunTimeline from '../src/components/RunTimeline.vue'
 import { tell } from '../src/timeline'
-import { GRAPH, makeStep } from './make'
+import { PIPELINE, makeStep } from './make'
 
 // jsdom has no layout, so each step here is 100 px wide, and the screen is 350 px.
 const STEP = 100
@@ -24,7 +24,7 @@ async function wait() {
 async function open(amount: number, selected = 1) {
   const steps = Array.from({ length: amount }, (_, n) => makeStep(`step ${n + 1}`))
   page = mount(RunTimeline, {
-    props: { timeline: tell(steps, GRAPH), selected, isOver: true },
+    props: { timeline: tell(steps, PIPELINE), selected, isOver: true },
     attachTo: document.body,
   })
   await wait()
@@ -131,7 +131,7 @@ test('the strip shows what is on the screen, and goes to a step', async () => {
   await page.findAll('.little button')[9]!.trigger('click')
   expect(scrollTo.mock.lastCall![0].left).toBe(775)
   expect(chosen()).toBeUndefined()
-  await page.setProps({ timeline: tell(Array.from({ length: 12 }, (_, n) => makeStep(`${n}`)), GRAPH) })
+  await page.setProps({ timeline: tell(Array.from({ length: 12 }, (_, n) => makeStep(`${n}`)), PIPELINE) })
   await wait()
   expect(page.findAll('.little button')).toHaveLength(12)
 })

@@ -5,7 +5,7 @@ import type { Run, RunMessage } from '../src/api'
 import App from '../src/App.vue'
 import { fields, mark, target } from '../src/conversation'
 import { routes } from '../src/router'
-import { makeRun } from './make'
+import { PIPELINE, makeRun } from './make'
 
 const PART = 3
 const fetched = vi.fn<(path: string) => Promise<Response>>()
@@ -39,7 +39,7 @@ const makeTool = (number: number, output: string | null) =>
 /** The same rules as in the API. */
 async function serve(path: string) {
   const { pathname, searchParams } = new URL(path, 'http://here')
-  if (!pathname.endsWith('/messages')) return Response.json(pathname === '/api/graph' ? { steps: [], edges: [] } : { run, steps: [] })
+  if (!pathname.endsWith('/messages')) return Response.json({ run, pipeline: PIPELINE, steps: [] })
   const found = all.filter(({ text }) => text.includes(searchParams.get('search') ?? ''))
   const before = searchParams.get('before')
   const messages = before

@@ -98,7 +98,10 @@ def task_for(
     changes: str = "",
     limits: Mapping[str, int | float] | None = None,
 ) -> str:
-    """A person approved `plan`. Another agent found `problems` in `changes`, which this run made."""
+    """A person approved `plan`. Another agent found `problems` in `changes`, which this run made.
+
+    Without problems, `changes` are from the agents that worked before this one.
+    """
     max_changes = (limits or {}).get("max_changes", MAX_CHANGES)
     task = f"max_changes: {max_changes}\nis_update: {str(is_update).lower()}\n\n{issue.as_prompt()}"
     if review:
@@ -108,6 +111,12 @@ def task_for(
         task += f"\n\n<plan>\n{plan}\n</plan>"
     if problems:
         task += f"\n\n<changes>\n{changes}\n</changes>\n\n<problems>\n{problems}\n</problems>"
+    elif changes:
+        task += (
+            "\n\nAnother agent of this run already made the <changes> below, and the files you read include "
+            "them. Send only what is still missing for your part of the issue, or no changes if nothing is."
+            f"\n\n<changes>\n{changes}\n</changes>"
+        )
     return task
 
 

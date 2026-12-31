@@ -169,8 +169,8 @@ def test_a_pause_before_the_first_step_ends(gateway, work, requests, pauses, whi
 def test_nothing_is_written_while_it_is_paused(gateway, work, requests, pauses, while_paused, monkeypatch):  # noqa: F811
     review, writes = Steps.review, []
 
-    def pause_at_the_end(self, state):
-        result = review(self, state)
+    def pause_at_the_end(self, state, node):
+        result = review(self, state, node)
         pauses.start("ana")
         return result
 

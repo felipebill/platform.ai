@@ -189,7 +189,7 @@ sequenceDiagram
 | [v0.5.0](https://github.com/felipebill/platform.ai/milestone/5) | Runs started by events, with Kafka, Redis and parallel workers | Human, with Claude Code, and the agent |
 | [v0.6.0](https://github.com/felipebill/platform.ai/milestone/10) | Runs under control: cancel, limit of time, a key for each agent and a record of the writes | Human, with Claude Code, and the agent |
 | [v0.7.0](https://github.com/felipebill/platform.ai/milestone/7) | Local pages to follow the runs, read the conversations, approve plans and continue a run that stopped | Human, with Claude Code, and the agent |
-| [v0.8.0](https://github.com/felipebill/platform.ai/milestone/8) | Agents, results, queue and writes in the UI, and a pause for everything | The agent, with human help |
+| [v0.8.0](https://github.com/felipebill/platform.ai/milestone/8) | The queue, the agents and their results in the pages, a form to change an agent, and a pause for everything | Human, with Claude Code, and the agent |
 | [v0.9.0](https://github.com/felipebill/platform.ai/milestone/11) | Pipelines built in the UI, with supervisors, gates and approvals | Human, with Claude Code, and the agent |
 | [v0.10.0](https://github.com/felipebill/platform.ai/milestone/6) | RAG over the repository itself | The agent, with human help |
 | [v0.11.0](https://github.com/felipebill/platform.ai/milestone/9) | Experiments that compare agents, prompts and flows on the same tasks | The agent, with human help |
@@ -223,6 +223,12 @@ What needs you comes first, such as a plan that waits or a run that failed:
 You read the plan and answer it there, before the agent changes any code:
 
 ![The page Approvals: a plan with the files that it will change, a message for the agent, and the buttons to approve or reject](docs/images/approvals.png)
+
+The queue shows what each worker does now, what waits and what failed, with a button to run it again:
+
+![The page Queue: three tasks with a worker, two that wait and two that failed. The button to pause all the agents is on the left](docs/images/queue.png)
+
+You can also compare the versions of an agent, change it with a form that opens a pull request, and see everything that the agents wrote to GitHub.
 
 ## Repository layout
 

@@ -19,8 +19,9 @@ You write an issue, and an agent reads it and opens a pull request with the prop
 | [#143](https://github.com/felipebill/platform.ai/issues/143) | [#145](https://github.com/felipebill/platform.ai/pull/145) | The option `status --state` | 1 | US$ 0.3978 | None |
 | [#144](https://github.com/felipebill/platform.ai/issues/144) | [#187](https://github.com/felipebill/platform.ai/pull/187) | The option `writes --last` | 2 | US$ 0.6330 | Cancelled the first run, and approved the plan |
 | [#195](https://github.com/felipebill/platform.ai/issues/195) | [#198](https://github.com/felipebill/platform.ai/pull/198) | The option `failed --last` | 1 | US$ 0.3573 | Approved the plan, replaced the key of the provider and continued the run |
+| [#211](https://github.com/felipebill/platform.ai/issues/211) | [#212](https://github.com/felipebill/platform.ai/pull/212) | The option `log --step`, only its tests and documentation | 1 | US$ 0.3298 | Asked Claude Code to write the missing code, in the same pull request |
 
-Total: 15 deliveries, 21 runs and US$ 3.70.
+Total: 16 deliveries, 22 runs and US$ 4.03.
 
 ## The first delivery made by more than one agent
 
@@ -98,6 +99,24 @@ During the run of [#195](https://github.com/felipebill/platform.ai/issues/195), 
 - **The plan and the code did not run again.** Their 10 calls, for US$ 0.2138, were used as they were.
 - **Only the interrupted review started over.** Its 2 calls of before cost US$ 0.0189, 5% of the run.
 - From the click to the pull request, it took 1 min 30 s.
+
+## The first delivery without its code
+
+[#211](https://github.com/felipebill/platform.ai/issues/211) asked for a new option in the terminal, and was the test of v0.8.0. The run ended and opened [#212](https://github.com/felipebill/platform.ai/pull/212), but the option was not there:
+
+- **The file was too large.** An agent reads files of up to 60,000 bytes, and `cli.py` had passed that on the same day. The coder wrote the tests and the documentation, and said that it could not read the code.
+- **The reviewer noticed it.** The pull request started with a warning and the open problem, so nobody had to find it.
+- **A person asked for the rest.** Claude Code added the option in a second commit, and the tests of the agent passed without a change.
+- **To avoid it**, [#213](https://github.com/felipebill/platform.ai/pull/213) splits the file, and adds a test that fails when a file is too large for the agents.
+
+From the label to the pull request, it took 6 min 48 s, with an interruption in the middle. During the run, a person paused all the agents and caused a failure:
+
+| Case | Result |
+|---|---|
+| Pause all the agents | Done. The run went on after it, and opened its pull request |
+| Run a failed task again from the pages | Not reached. The run recovered from the failure that the person caused, so it never became a failed task |
+| Kill a worker, and see another one continue | Not tested with a real run. The run ended first |
+| Compare two versions of an agent | Partly. The page shows the current version of `coder`, with 5 runs, beside 4 runs from before the versions were recorded. `coder` has only one recorded version so far |
 
 ## What the agent still needs from a person
 

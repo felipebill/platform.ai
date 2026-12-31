@@ -1,0 +1,5 @@
+# The scenario in Python. The CI installs these exact versions.
+confluent-kafka==2.16.2
+psycopg[binary]==3.3.11
+pytest==9.2.0
+pytest-bdd==9.0.1

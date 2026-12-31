@@ -150,11 +150,12 @@ def describe(
     approval: str = "",
     review: Sequence[Comment] = (),
     rounds: Sequence[Mapping[str, Any]] = (),
+    calls: Sequence[Mapping[str, Any]] = (),
 ) -> str:
     """The text of the pull request.
 
     `approval` is the link to the approval of the plan. `review` is from the person, and
-    `rounds` from the gates of the pipeline.
+    `rounds` from the gates of the pipeline. `calls` are the ones of each supervisor to its team.
     """
     results, gates = _describe_gates(pipeline, rounds)
     sections = [
@@ -166,6 +167,7 @@ def describe(
             Run=f"`{budget.run_id}`",
         ),
         f"{heading('📝', 'What changed')}\n\n{proposal['summary']}",
+        *(_describe_team(step.name, calls) for step in pipeline.steps if step.team),
         gates,
     ]
     if review:
@@ -179,6 +181,24 @@ def describe(
         f"Written by the platform.ai agent `{author}`, {_mark(budget.run_id)}. A person has to review it."
     )
     return "\n\n".join(section for section in sections if section)
+
+
+def _describe_team(name: str, calls: Sequence[Mapping[str, Any]]) -> str:
+    """Who the supervisor chose, in order, with its reasons. In one line each, as they are from a model."""
+    lines = []
+    for call in calls:
+        if call["step"] != name:
+            continue
+        reason = " ".join(call["reason"].split())
+        if call["agent"]:
+            count = len(call["files"])
+            result = (
+                "did not finish" if call["problem"] else f"{count} changed file{'' if count == 1 else 's'}"
+            )
+            lines.append(f"- `{call['agent']}`, {result}: {reason}")
+        else:
+            lines.append(f"- End: {reason}")
+    return f"{heading('👥', f'Team `{name}`')}\n\n" + "\n".join(lines) if lines else ""
 
 
 def _describe_gates(pipeline: Pipeline, rounds: Sequence[Mapping[str, Any]]) -> tuple[dict[str, str], str]:
@@ -224,7 +244,7 @@ def _describe_rounds(rounds: Sequence[Mapping[str, Any]]) -> str:
     if last["problems"]:
         lines.append(f"**Problems that are still open:**\n\n{list_problems(last['problems'])}")
         if last["answer"]:
-            lines.append(f"**Answer of the coder:** {last['answer']}")
+            lines.append(f"**Answer of the agent:** {last['answer']}")
     elif last["failure"]:
         lines.append(f"**The last review did not finish:** {last['failure']}")
     else:
@@ -234,7 +254,7 @@ def _describe_rounds(rounds: Sequence[Mapping[str, Any]]) -> str:
         if round_["problems"]:
             lines.append(f"**Problems of round {number}:**\n\n{list_problems(round_['problems'])}")
         if round_["answer"]:
-            lines.append(f"**Answer of the coder:** {round_['answer']}")
+            lines.append(f"**Answer of the agent:** {round_['answer']}")
     return "\n\n".join(lines)
 
 

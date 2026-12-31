@@ -93,7 +93,7 @@ def test_a_run_that_continues_with_another_version_has_both(
 
 def test_lists_the_definitions_of_the_checkout(definitions, monkeypatch, capsys):
     output = show(monkeypatch, capsys)
-    for name in ("coder", "docs-writer", "planner", "reviewer"):
+    for name in ("coder", "docs-writer", "lead", "planner", "reviewer"):
         assert f"{load_named_agent(definitions, name).version}  {name}: " in output
 
 

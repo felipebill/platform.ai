@@ -51,7 +51,7 @@ def test_a_problem_goes_back_to_the_coder(gateway):  # noqa: F811
     assert gateway.pulls[0]["title"] == PROPOSAL["title"]
     assert "Approved in round 2." in body
     assert "**Problems of round 1:**\n\n- `README.md`: The command does not install" in body
-    assert "**Answer of the coder:** Correct the command." in body
+    assert "**Answer of the agent:** Correct the command." in body
     assert body.count("| coder |") == body.count("| reviewer |") == 2
     assert "| **Whole run** | | | 6 | | US$ 0.0150 |" in body
     assert "A person has to review it." in body
@@ -79,7 +79,7 @@ def test_the_coder_can_disagree(gateway):  # noqa: F811
     body, files = published(gateway)
     assert "Run `python src/app.py`." in files["README.md"]
     assert "**Problems that are still open:**" in body
-    assert "**Answer of the coder:** Nothing to install." in body
+    assert "**Answer of the agent:** Nothing to install." in body
 
 
 def test_a_correction_that_undoes_everything_publishes_nothing(gateway):  # noqa: F811

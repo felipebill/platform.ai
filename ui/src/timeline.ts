@@ -26,22 +26,41 @@ export interface Timeline {
   rounds: Round[]
 }
 
+/**
+ * The steps after a supervisor while its team works: each agent, its check, and the supervisor again.
+ * They repeat because the work goes on, and not because somebody sent it back.
+ */
+function insideTeams(names: readonly string[]): boolean[] {
+  const inside = names.map(() => false)
+  let n = 0
+  while (n < names.length) {
+    const supervisor = names[n]!
+    let next = n + 1
+    while (names[next]?.startsWith(`${supervisor}/`)) next += names[next + 2] === supervisor ? 3 : 2
+    inside.fill(true, n + 1, next)
+    n = next
+  }
+  return inside
+}
+
 /** What ran, in order. It only looks at the names, so it works for any pipeline. */
 export function tell(steps: readonly Step[], pipeline: RunPipeline): Timeline {
   const kinds = new Map(pipeline.steps.map(({ name, kind }) => [name, kind]))
   const names = steps.map(({ step }) => step)
+  const isInside = insideTeams(names)
 
   // A round starts at the step where the work comes back, also in the first time that it ran.
   const heads = new Set<string>()
   let seen = new Set<string>()
-  for (const name of names) {
+  for (const [n, name] of names.entries()) {
+    if (isInside[n]) continue
     if (seen.has(name)) {
       heads.add(name)
       seen = new Set()
     }
     seen.add(name)
   }
-  const starts = names.flatMap((name, n) => (heads.has(name) ? [n] : []))
+  const starts = names.flatMap((name, n) => (heads.has(name) && !isInside[n] ? [n] : []))
   const isRepeated = (name: string) => names.indexOf(name) !== names.lastIndexOf(name)
   const rounds = starts.map((from, n) => {
     // What comes after the last repeated step, such as the end of the run, is not a part of it.

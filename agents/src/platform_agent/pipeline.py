@@ -15,16 +15,19 @@ from typing import Any, Literal
 import yaml
 
 from .errors import AgentError, Refused
-from .guardrails import MAX_APPROVALS, MAX_PIPELINE_STEPS, MAX_REVIEWS
+from .guardrails import MAX_APPROVALS, MAX_PIPELINE_STEPS, MAX_REVIEWS, MAX_TEAM_CALLS
 from .rules import MAX_VALUE, RULES
 
-Action = Literal["read", "plan", "ask", "approve", "code", "check", "review", "rule", "publish", "stop"]
+Action = Literal[
+    "read", "plan", "ask", "approve", "choose", "code", "check", "review", "rule", "publish", "stop"
+]
 Kind = Literal["model", "code", "person"]
 
 _FIELDS = ("name", "description", "steps")
 # The fields of each type of step. All of them are required.
 _TYPES = {
     "agent": ("name", "type", "agent", "writes"),
+    "supervisor": ("name", "type", "agent", "writes", "team", "max_calls"),
     "approval": ("name", "type", "back_to", "max_rounds"),
     "review": ("name", "type", "agent", "back_to", "max_rounds", "after_last"),
     "rule": ("name", "type", "rule", "value", "back_to", "max_rounds", "after_last"),
@@ -37,6 +40,8 @@ _MAX_DESCRIPTION = 200
 # `check-` or `ask-`.
 _FIXED = ("read", "ask", "check", "publish", "stop")
 _FIXED_PREFIXES = ("ask-", "check-")
+# What a supervisor answers when the work is ready, so no agent of a team can have this name.
+DONE = "done"
 
 
 @dataclass(frozen=True)
@@ -55,11 +60,16 @@ class Step:
     # One of `RULES`, and its number.
     rule: str = ""
     value: int = 0
+    # The agents that a supervisor can call, and how many times each time that the work comes to it.
+    team: tuple[str, ...] = ()
+    max_calls: int = 0
 
     @property
     def can_stop(self) -> bool:
-        """Whether this gate can end the run. Nobody goes on without the approval of a person."""
-        return self.type == "approval" or self.after_last == "stop"
+        """Whether it can end the run with a reason. Nobody goes on without the approval of a person, or
+        when a team made nothing.
+        """
+        return self.type in ("approval", "supervisor") or self.after_last == "stop"
 
 
 @dataclass(frozen=True)
@@ -72,6 +82,13 @@ class Node:
     kind: Kind
     # The step of the file that it belongs to. Ours before and after all of them have none.
     step: Step | None = None
+    # In the steps of a team, the agent that works.
+    member: str = ""
+
+    @property
+    def agent(self) -> str:
+        """Who works in it. Empty in a step without a model."""
+        return self.member or (self.step.agent if self.step and self.kind == "model" else "")
 
 
 @dataclass(frozen=True)
@@ -83,6 +100,8 @@ class Pipeline:
     def saved(self) -> dict[str, Any]:
         """For the state of the run, in the same format as the file."""
         steps = [{field: getattr(step, field) for field in _TYPES[step.type]} for step in self.steps]
+        # A tuple would not be the same after it is saved.
+        steps = [{**step, "team": list(step["team"])} if "team" in step else step for step in steps]
         return {"name": self.name, "description": self.description, "steps": steps}
 
     @property
@@ -108,7 +127,8 @@ class Pipeline:
     @property
     def agents(self) -> tuple[str, ...]:
         """Each one once, in order."""
-        return tuple(dict.fromkeys(step.agent for step in self.steps if step.agent))
+        names = (name for step in self.steps for name in (step.agent, *step.team))
+        return tuple(dict.fromkeys(name for name in names if name))
 
     @property
     def asks_a_person(self) -> bool:
@@ -134,8 +154,15 @@ class Pipeline:
             elif step.writes == "plan":
                 found.append(Node(step.name, "plan", "model", step))
             else:
-                check = "check" if len(self.writers) == 1 else f"check-{step.name}"
-                found += [Node(step.name, "code", "model", step), Node(check, "check", "code", step)]
+                check = Node(
+                    "check" if len(self.writers) == 1 else f"check-{step.name}", "check", "code", step
+                )
+                if step.team:
+                    # No name in a file can have a slash.
+                    team = (Node(f"{step.name}/{name}", "code", "model", step, name) for name in step.team)
+                    found += [Node(step.name, "choose", "model", step), *team, check]
+                else:
+                    found += [Node(step.name, "code", "model", step), check]
         found.append(Node("publish", "publish", "code"))
         if any(step.can_stop for step in self.steps):
             found.append(Node("stop", "stop", "code"))
@@ -144,7 +171,9 @@ class Pipeline:
     @property
     def max_steps(self) -> int:
         """More than any run can need. It only stops a mistake in our own code."""
-        return len(self.nodes) * (1 + sum(step.max_rounds for step in self.steps)) + 1
+        # Each call of a team is three steps: who chooses, who works, and the guardrails.
+        once = len(self.nodes) + sum(3 * step.max_calls for step in self.steps)
+        return once * (1 + sum(step.max_rounds for step in self.steps)) + 1
 
     def node(self, name: str | None) -> Node | None:
         return next((node for node in self.nodes if node.name == name), None)
@@ -158,7 +187,7 @@ class Pipeline:
         """The same steps, with another agent that writes the change."""
         if agent == self.author:
             return self
-        if len(self.writers) > 1:
+        if len(self.writers) > 1 or self.writers[0].team:
             raise AgentError(
                 f"the pipeline {self.name!r} has more than one agent that writes the change, "
                 "so choose them in its file"
@@ -205,7 +234,7 @@ def pipeline_of(state: Mapping[str, Any] | None) -> Pipeline | None:
 
 def as_saved(content: Mapping[str, Any]) -> Pipeline:
     """An old one, only to show it. It does not check it, because a rule can be new."""
-    steps = tuple(Step(**step) for step in content["steps"])
+    steps = tuple(Step(**{**step, "team": tuple(step.get("team", ()))}) for step in content["steps"])
     return Pipeline(content["name"], content["description"], steps)
 
 
@@ -240,6 +269,9 @@ def _step(data: object, number: int) -> Step:
         raise AgentError(f"{place}: agent: expected the name of an agent")
     if "writes" in fields and fields["writes"] not in ("plan", "change"):
         raise AgentError(f"{place}: writes: expected plan or change")
+    if "team" in fields:
+        _check_team(fields, place)
+        fields = {**fields, "team": tuple(fields["team"])}
     if "max_rounds" in fields:
         # In Python, `true` is a number too.
         if type(fields["max_rounds"]) is not int:
@@ -257,6 +289,27 @@ def _step(data: object, number: int) -> Step:
     return Step(**fields)
 
 
+def _check_team(fields: dict[str, Any], place: str) -> None:
+    if fields["writes"] != "change":
+        raise AgentError(f"{place}: writes: a team can only write a change")
+    team = fields["team"]
+    if not isinstance(team, list) or not team:
+        raise AgentError(f"{place}: team: expected a list of agents")
+    for name in team:
+        # It becomes the name of a step.
+        _name(name, f"{place}: team")
+    if len(set(team)) != len(team):
+        raise AgentError(f"{place}: team: an agent is repeated")
+    if DONE in team:
+        raise Refused(f"{place}: team: {DONE!r} is what a supervisor answers when the work is ready")
+    if fields["agent"] in team:
+        raise Refused(f"{place}: team: {fields['agent']!r} cannot be in its own team")
+    if type(fields["max_calls"]) is not int:
+        raise AgentError(f"{place}: max_calls: expected an integer")
+    if not 1 <= fields["max_calls"] <= MAX_TEAM_CALLS:
+        raise Refused(f"{place}: max_calls: must be between 1 and {MAX_TEAM_CALLS}")
+
+
 def _check_order(steps: tuple[Step, ...]) -> None:
     names = [step.name for step in steps]
     if repeated := next((name for name in names if names.count(name) > 1), None):
@@ -269,7 +322,7 @@ def _check_order(steps: tuple[Step, ...]) -> None:
         raise AgentError("steps: before the change there can be only a plan, and its approval right after it")
     # What each gate looks at has to come before it, and it can only go back to who wrote that.
     for number, step in enumerate(steps):
-        if not step.back_to and step.type == "agent":
+        if step.writes:
             continue
         looks_at = "change" if number > first else "plan"
         if not any(one.name == step.back_to and one.writes == looks_at for one in steps[:number]):

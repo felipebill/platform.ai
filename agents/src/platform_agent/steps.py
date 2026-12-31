@@ -17,12 +17,12 @@ from .errors import AgentError, Cancelled, GateStopped, NoTimeError, Paused, Ref
 from .flow import Flow
 from .formatting import SETTINGS_FILE, PythonFormatter
 from .github import Comment, File, Issue, IssueComment, PullRequest, Repository, comment_on, label_of
-from .guardrails import check_contents, check_issue, check_text
+from .guardrails import MAX_COST, MAX_MODEL_CALLS, check_contents, check_issue, check_text
 from .history import RunHistory
 from .locks import TaskLost
 from .log import say, warn
 from .markdown import has_heading
-from .pipeline import Node, Pipeline
+from .pipeline import DONE, Node, Pipeline
 from .planner import (
     Decision,
     Plan,
@@ -38,10 +38,11 @@ from .planner import (
 )
 from .publisher import LABEL, branch_prefix, describe, publish
 from .reviewer import WHOLE, Review, check_review, list_problems, review_task
-from .routing import BACK, PASSED, STOPPED, after_check, after_gate
+from .routing import BACK, PASSED, STOPPED, after_check, after_choose, after_gate
 from .rules import broken, describe_rule
 from .runtime import Agent, Gateway, Usage, run_agent
 from .spending import RunBudget
+from .supervisor import Choice, check_choice, new_call, open_calls, supervisor_task
 from .tools import ReadTools
 
 # Changes with the state, because a run that was saved with another one cannot continue.
@@ -74,7 +75,10 @@ class RunState(TypedDict, total=False):
     # From `code`: the last answer, and the files that the agent read before it.
     answer: dict[str, Any]
     contents: dict[str, str]
-    # From `plan`, `code` and `review`: what each agent spent, in order.
+    # From `choose`: each call of a supervisor to its team, with the reason. `code` and `check` add how
+    # it ended. The one without an agent is the end of the work of the team.
+    calls: list[dict[str, Any]]
+    # From `plan`, `choose`, `code` and `review`: what each agent spent, in order.
     usages: list[dict[str, Any]]
     # From `check`: the whole change, with the corrections. `publish` accepts only the files in `after`.
     proposal: dict[str, Any]
@@ -172,7 +176,9 @@ class Steps:
     def plan(self, state: RunState, node: Node) -> RunState:
         """An agent proposes what to change, before anybody pays for the change."""
         planner = self.agents[node.step.agent]
-        limits = self.agents[self.pipeline.author].limits
+        # In a team, nobody knows yet who will write.
+        writer = self.pipeline.writers[0]
+        limits = {} if writer.team else self.agents[writer.agent].limits
         pull_request = _pull_request(state)
         self._read_from(pull_request)
         tools = ReadTools(self._reader(planner), _files(state), limits=planner.limits)
@@ -319,7 +325,7 @@ class Steps:
         if (
             rounds[-1]["problems"]
             and len(rounds) < node.step.max_rounds
-            and self.budget.has_room_for(*(agent.limits for agent in self._between(node)))
+            and self.budget.has_room_for(*self._between(node))
         ):
             return _back(node, "change")
         if node.step.after_last == "continue":
@@ -344,28 +350,111 @@ class Steps:
                 return comment.url
         return self._comments().comment(state["number"], text)
 
+    def choose(self, state: RunState, node: Node) -> RunState:
+        """The supervisor of a team says who works now, or that the work is ready. It only reads."""
+        supervisor, step = self.agents[node.agent], node.step
+        pull_request = _pull_request(state)
+        self._read_from(pull_request)
+        after = state.get("after", {})
+        tools = ReadTools(self._reader(supervisor), _files(state), limits=supervisor.limits, changed=after)
+        calls = open_calls(state, step.name)
+        problems, rejection = self._asked(state)
+        reasons = {one["path"]: one["reason"] for one in state.get("proposal", {}).get("changes", [])}
+        say(f"Call {len(calls) + 1} of up to {step.max_calls} to the team")
+        usages = state.get("usages", [])
+        try:
+            choice, usage = run_agent(
+                supervisor,
+                supervisor_task(
+                    _issue(state),
+                    team={name: self.agents[name].description for name in step.team},
+                    calls_left=step.max_calls - len(calls),
+                    is_update=pull_request is not None,
+                    review=_review(state),
+                    plan=_approved_plan(state),
+                    files={path: reasons.get(path, "Changed") for path in after},
+                    problems=problems,
+                    rejection=rejection,
+                    calls=calls,
+                ),
+                tools=tools.by_name(),
+                answer=Choice,
+                check=lambda choice: check_choice(
+                    choice, step.team, may_end=bool(calls or after or pull_request)
+                ),
+                gateway=self.gateway,
+                budget=self.budget,
+                record=AgentRecorder(self.recorder, node.name, supervisor.name),
+                harness=self.flow.harness,
+            )
+        except (Refused, Cancelled, Paused, ServiceError, NoTimeError):
+            raise
+        except AgentError as error:
+            if not after:
+                raise
+            # What the team made passed the guardrails, so it is not lost.
+            say(f"The supervisor did not finish: {error}")
+            return self._end_team(state, node, f"The supervisor did not finish: {error}")
+        _print_usage(usage)
+        usages = [*usages, asdict(usage)]
+        say(f"\nNext: {choice.agent}. {choice.reason}\n")
+        if choice.agent != DONE:
+            call = new_call(step.name, choice.agent, choice.task, choice.reason)
+            return {"calls": [*state.get("calls", []), call], "usages": usages}
+        done = {**self._end_team(state, node, choice.reason), "usages": usages}
+        if state["dry_run"] and after_choose(self.pipeline, node, {**state, **done}).target is None:
+            say("Dry run: nothing was written to GitHub.")
+        return done
+
+    def _end_team(self, state: RunState, node: Node, reason: str) -> RunState:
+        """The work goes on to the next step of the file, if there is a change."""
+        calls = open_calls(state, node.step.name)
+        ended = new_call(node.step.name, "", "", reason)
+        answers = [call["answer"] for call in calls if call["answer"]]
+        done: RunState = {
+            "calls": [*state.get("calls", []), ended],
+            # An update can need nothing. In the others, a team without a change did not do its work.
+            "after": state.get("after", {}),
+            "has_changes": any(call["files"] for call in calls),
+            **_answered(state, "\n\n".join(answers) or reason),
+            "outcome": PASSED,
+        }
+        is_missing = state["pull_request"] is None or any(call["problem"] for call in calls)
+        if not done["after"] and is_missing:
+            say("The team made no change, so the run ends without a pull request.")
+            problems = [f"{call['agent']}: {call['problem']}" for call in calls if call["problem"]]
+            stopped = "\n".join([f"`{node.step.name}`: the team made no change. {reason}", *problems])
+            return {**done, "outcome": STOPPED, "stopped": stopped}
+        return done
+
+    def _asked(self, state: RunState) -> tuple[str, str]:
+        """What a gate asks to correct: the problems of an agent or a rule, or the reason of a person."""
+        gate = self.pipeline.node(state.get("asked_by"))
+        if gate is None:
+            return "", ""
+        problems = state["rounds"][-1]["problems"]
+        return ("", problems[0]["reason"]) if gate.action == "approve" else (list_problems(problems), "")
+
     def code(self, state: RunState, node: Node) -> RunState:
         """An agent writes the change, or corrects it. It gets the guardrails, to fix its own answer."""
-        agent = self.agents[node.step.agent]
+        agent = self.agents[node.agent]
         # First, because wrong settings must stop the run before it pays for the model.
         formatter = PythonFormatter(state["format_settings"])
         pull_request = _pull_request(state)
         self._read_from(pull_request)
         changed = state.get("after", {})
         tools = ReadTools(self._reader(agent), _files(state), limits=agent.limits, changed=changed)
-        gate = self.pipeline.node(state.get("asked_by"))
-        is_correction = gate is not None
-        problems = state["rounds"][-1]["problems"] if gate else []
-        by_person = gate is not None and gate.action == "approve"
+        problems, rejection = self._asked(state)
         task = task_for(
             _issue(state),
             is_update=pull_request is not None,
             review=_review(state),
             plan=_approved_plan(state),
-            problems="" if by_person else list_problems(problems),
-            rejection=problems[0]["reason"] if by_person else "",
+            problems=problems,
+            rejection=rejection,
             # Also the ones of the agents before this one.
             changes=diff(state["originals"], changed) if changed else "",
+            assignment=state["calls"][-1]["task"] if node.member else "",
             limits=agent.limits,
         )
         try:
@@ -383,7 +472,11 @@ class Steps:
         except (Refused, Cancelled, Paused, ServiceError, NoTimeError):
             raise
         except AgentError as error:
-            if not is_correction:
+            if node.member:
+                # The supervisor decides what to do, with the calls that are left.
+                say(f"The agent did not finish: {error}")
+                return {"calls": _with_result(state, problem=str(error))}
+            if not state.get("asked_by"):
                 raise
             # The change from before it passed the guardrails, so it is not lost.
             say(f"The correction did not finish: {error}")
@@ -400,6 +493,26 @@ class Steps:
 
     def check(self, state: RunState, node: Node) -> RunState:
         """Apply the guardrails to the whole change, whatever happened inside the agent."""
+        done = self._check(state, node)
+        if node.step.team:
+            calls = open_calls({**state, **done}, node.step.name)
+            if len(calls) >= node.step.max_calls:
+                # The supervisor is not paid to say that it cannot call anybody.
+                times = "its only call" if len(calls) == 1 else f"all its {len(calls)} calls"
+                done = {**done, **self._end_team({**state, **done}, node, f"The team used {times}.")}
+        else:
+            done = {**done, "has_changes": bool(state["answer"]["changes"])}
+            done = {**done, **_answered(state, state["answer"]["summary"])}
+        if state["dry_run"] and after_check(self.pipeline, node, {**state, **done}).target is None:
+            say("Dry run: nothing was written to GitHub.")
+        return done
+
+    def _check(self, state: RunState, node: Node) -> RunState:
+        """The whole change, with the last answer on top."""
+        worker = state["calls"][-1]["agent"] if node.step.team else node.step.agent
+        if node.step.team and state["calls"][-1]["problem"]:
+            # There is no answer, and what the team made before it was already checked.
+            return {"after": state.get("after", {})}
         answer = Proposal.model_validate(state["answer"])
         contents = state["contents"]
         after = self._apply_guardrails(
@@ -407,7 +520,7 @@ class Steps:
             state,
             contents,
             PythonFormatter(state["format_settings"]),
-            self.agents[node.step.agent],
+            self.agents[worker],
         )
         before = state.get("after", {})
         for change in answer.changes:
@@ -420,21 +533,14 @@ class Steps:
             say("The change stays as it was.")
         else:
             say("Nothing is missing, so nothing is published.")
-        corrected_for = state.get("asked_by", "")
-        rounds = state.get("rounds", [])
-        if corrected_for:
-            rounds = [*rounds[:-1], {**rounds[-1], "answer": answer.summary}]
         done: RunState = {
             "proposal": _join(state.get("proposal"), answer, after),
             "originals": _originals(state, answer),
             "after": after,
-            "has_changes": bool(answer.changes),
-            "corrected_for": corrected_for,
-            "rounds": rounds,
-            "asked_by": "",
         }
-        if state["dry_run"] and after_check(self.pipeline, node, {**state, **done}).target is None:
-            say("Dry run: nothing was written to GitHub.")
+        if node.step.team:
+            files = [change.path for change in answer.changes]
+            done["calls"] = _with_result(state, answer=answer.summary, files=files)
         return done
 
     def review(self, state: RunState, node: Node) -> RunState:
@@ -519,6 +625,7 @@ class Steps:
                 approval=state["plans"][-1]["url"] if state.get("approved") else "",
                 review=_review(state) if pull_request else (),
                 rounds=state["rounds"],
+                calls=state.get("calls", []),
             ),
             state["after"],
             run_id=state["run_id"],
@@ -538,11 +645,20 @@ class Steps:
             self.repository.confirm(label_of(published, LABEL), published.url)
         return {"url": published.url}
 
-    def _between(self, gate: Node) -> list[Agent]:
-        """Who works again when a gate sends the work back, with the agent of the gate."""
+    def _between(self, gate: Node) -> list[Mapping[str, int | float]]:
+        """The limits of who works again when a gate sends the work back, with the agent of the gate."""
         names = [step.name for step in self.pipeline.steps]
         steps = self.pipeline.steps[names.index(gate.step.back_to) : names.index(gate.name) + 1]
-        return [self.agents[step.agent] for step in steps if step.agent]
+        agents = [self.agents[step.agent].limits for step in steps if step.agent]
+        # At least one agent of a team works too, and it can be the most expensive one.
+        teams = [[self.agents[name].limits for name in step.team] for step in steps if step.team]
+        return agents + [
+            {
+                "max_cost": max(limits.get("max_cost", MAX_COST) for limits in team),
+                "max_model_calls": max(limits.get("max_model_calls", MAX_MODEL_CALLS) for limits in team),
+            }
+            for team in teams
+        ]
 
     def _check_issue_is_the_same(self, state: RunState) -> None:
         issue = _issue(state)
@@ -604,10 +720,23 @@ class Steps:
         after = {path: text for path, text in after.items() if originals.get(path) != text}
         if after:
             check_contents(after)
-        if len(self.pipeline.writers) == 1:
+        if len(self.pipeline.writers) == 1 and not self.pipeline.writers[0].team:
             # With more agents, the limits of each one are only for its own answer, checked above.
             check_write_limits(after, agent.limits)
         return after
+
+
+def _answered(state: RunState, answer: str) -> RunState:
+    """The end of a correction, if it was one."""
+    asked_by, rounds = state.get("asked_by", ""), state.get("rounds", [])
+    if asked_by:
+        rounds = [*rounds[:-1], {**rounds[-1], "answer": answer}]
+    return {"corrected_for": asked_by, "asked_by": "", "rounds": rounds}
+
+
+def _with_result(state: RunState, **result: Any) -> list[dict[str, Any]]:
+    """The calls of the teams, with how the last one ended."""
+    return [*state["calls"][:-1], {**state["calls"][-1], **result}]
 
 
 def _rounds_of(state: RunState, gate: str) -> list[dict[str, Any]]:

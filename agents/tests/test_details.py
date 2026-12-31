@@ -19,8 +19,10 @@ from test_api import (
 )
 from test_approval import PLAN, code, waiting  # noqa: F401 - a fixture
 from test_checkpoints import DATABASE_URL, continue_run, saved, stop  # noqa: F401 - a fixture
+from test_pipeline import NOTHING, pipelines  # noqa: F401 - a fixture
 from test_review import CORRECTION, REJECTED
-from test_run import APPROVED, gateway, read  # noqa: F401 - a fixture
+from test_run import APPROVED, PROPOSAL, gateway, read  # noqa: F401 - a fixture
+from test_team import DONE, WITH_TEAM, call
 
 needs_postgres = pytest.mark.skipif(not DATABASE_URL, reason="TEST_DATABASE_URL is not set")
 in_postgres = pytest.mark.parametrize("saved", ["postgres"], indirect=True)
@@ -79,6 +81,28 @@ def test_each_visit_shows_its_own_answer_files_and_changes(gateway, saved):  # n
     assert "+Run `uv run src/app.py`." in publish.changes[0].diff.splitlines()
     assert "python src" not in publish.changes[0].diff
     assert texts(publish.output) == {"Pull request": "https://github.com/me/app/pull/50"}
+
+
+@needs_postgres
+@in_postgres
+def test_the_calls_of_a_team(gateway, saved, pipelines):  # noqa: F811
+    pipelines(WITH_TEAM)
+    gateway.choices = [call("docs-writer"), call("coder", "Write the command."), DONE]
+    gateway.answers = [NOTHING] * 2 + [read("README.md"), PROPOSAL]
+    cli.main()
+    found = details(newest_run())
+    assert [step for step, _ in found][4:8] == ["build", "build/coder", "check", "build"]
+    _, first, failed, nothing, second, coder, checked, ended, *_ = [step for _, step in found]
+    assert texts(first.output)["Chose"] == "docs-writer"
+    assert "It did not finish" in texts(failed.output)["Result"]
+    assert failed.changes == nothing.changes == []
+    assert "did not finish" in texts(nothing.output)["Result"]
+    assert texts(second.output) == {
+        "Chose": "coder", "Reason": "It is for coder.", "Task": "Write the command.",
+    }  # fmt: skip
+    assert "Write the command." in texts(coder.input)["Task for the model"]
+    assert [change.path for change in coder.changes] == ["README.md"] == [one.path for one in checked.changes]
+    assert texts(ended.output) == {"The work of the team ended": "The criteria are met."}
 
 
 @needs_postgres

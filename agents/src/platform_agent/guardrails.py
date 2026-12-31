@@ -26,6 +26,8 @@ MAX_REVIEWS = 3
 # How many plans a person can reject, and how many steps a file can have.
 MAX_APPROVALS = 10
 MAX_PIPELINE_STEPS = 10
+# How many times a supervisor can call the agents of its team, each time that the work comes to it.
+MAX_TEAM_CALLS = 8
 # How many times a call that failed is tried again, to the model or to a tool.
 MAX_CALL_RETRIES = 3
 

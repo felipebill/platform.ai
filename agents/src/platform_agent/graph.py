@@ -148,6 +148,11 @@ def _diagram_only(state: RunState) -> RunState:
 def mermaid(pipeline: Pipeline) -> str:
     """Draw the compiled workflow locally, without creating the services a run needs."""
     graph = build(pipeline).get_graph()
+
+    def key(name: str) -> str:
+        # Mermaid does not accept the slash of the agents of a team outside a label.
+        return name.replace("/", "__")
+
     lines = ["flowchart TD"]
     for name, node in sorted(graph.nodes.items()):
         if name == START:
@@ -155,12 +160,12 @@ def mermaid(pipeline: Pipeline) -> str:
         elif name == END:
             lines.append(f"    {name}([End])")
         else:
-            lines.append(f'    {name}["{name}"]:::{node.metadata["kind"]}')
+            lines.append(f'    {key(name)}["{name}"]:::{node.metadata["kind"]}')
 
     for edge in sorted(graph.edges, key=lambda edge: (edge.source, edge.target, str(edge.data))):
         arrow = "-.->" if edge.conditional else "-->"
         label = f"|{edge.data}|" if edge.data is not None else ""
-        lines.append(f"    {edge.source} {arrow}{label} {edge.target}")
+        lines.append(f"    {key(edge.source)} {arrow}{label} {key(edge.target)}")
 
     lines.extend(["", "    subgraph legend [Legend]"])
     for kind, (label, _, _) in STEP_STYLES.items():

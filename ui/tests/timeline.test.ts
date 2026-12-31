@@ -30,6 +30,22 @@ test('a step can send the work back before the next ones', () => {
   ])
 })
 
+test('the calls of a team are not rounds, and what a gate sends back is', () => {
+  const call = (name: string) => [`build/${name}`, 'check', 'build']
+  const team = ['build', ...call('coder'), ...call('coder'), 'review']
+  expect(rounds('read', ...team, 'publish')).toEqual([])
+  expect(rounds('read', ...team, ...team, 'publish')).toEqual([
+    [team.join(' '), 1, null],
+    [team.join(' '), 2, 'review'],
+  ])
+  // After the last call, the supervisor is not asked again.
+  const last = ['build', 'build/coder', 'check', 'build', 'build/docs', 'check', 'review']
+  expect(rounds(...last, ...last)).toEqual([
+    [last.join(' '), 1, null],
+    [last.join(' '), 2, 'review'],
+  ])
+})
+
 test('the plan and the code have their own rounds', () => {
   const plan = ['plan', 'ask', 'approve']
   const code = ['code', 'check', 'review']

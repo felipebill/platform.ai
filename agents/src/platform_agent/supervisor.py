@@ -36,10 +36,12 @@ def supervisor_task(
     files: Mapping[str, str] | None = None,
     problems: str = "",
     rejection: str = "",
+    assignment: str = "",
     calls: Sequence[Mapping[str, Any]] = (),
 ) -> str:
     """`team` has the description of each agent. `files` are the ones that the run changed until now.
 
+    `assignment` is from the supervisor above, when there is one.
     `calls` has the results of the team, and never the conversations of its agents.
     """
     task = f"calls_left: {calls_left}\nis_update: {str(is_update).lower()}\n\n{issue.as_prompt()}"
@@ -57,6 +59,12 @@ def supervisor_task(
         task += f"\n\n<problems>\n{problems}\n</problems>"
     if rejection:
         task += f"\n\n<rejection>\n{rejection}\n</rejection>"
+    if assignment:
+        task += (
+            "\n\nYour team is inside another one, and its supervisor gave you the <assignment> below. Your "
+            f"team does only this part, and answers `{DONE}` when it is ready.\n\n"
+            f"<assignment>\n{assignment}\n</assignment>"
+        )
     for call in calls:
         text = f"Task: {call['task']}\n\n{describe_result(call)}"
         task += f'\n\n<result agent="{call["agent"]}">\n{text}\n</result>'

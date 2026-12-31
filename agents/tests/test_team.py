@@ -8,7 +8,7 @@ from platform_agent.guardrails import ALLOWED_TOOLS
 from platform_agent.pipeline import as_saved, load_pipeline, read_pipeline
 from platform_agent.supervisor import Choice, check_choice, supervisor_task
 from test_checkpoints import continue_run, saved, stop  # noqa: F401 - a fixture
-from test_gates import APPROVE, NOTES, REVIEW, SMALL, TEAM, code_of, make
+from test_gates import APPROVE, HIERARCHY, INSIDE, NOTES, REVIEW, SMALL, TEAM, code_of, make
 from test_pipeline import NOTHING, changed, names, pipelines  # noqa: F401 - a fixture
 from test_review import CORRECTION, REJECTED
 from test_run import PROPOSAL, gateway, read  # noqa: F401 - a fixture
@@ -210,6 +210,116 @@ def test_the_command_cannot_choose_who_writes_in_a_team(gateway, pipelines):  # 
         cli.main()
 
 
+WITH_HIERARCHY = make(HIERARCHY, {**REVIEW, "back_to": "build"})
+TESTED = {"title": "test: check it", "summary": "Add a test.", "changes": [{**NOTES, "path": "tests/a.py"}]}
+LEAD, INNER = "build", "build/code-lead"
+
+
+def test_a_supervisor_calls_another_one(gateway, pipelines):  # noqa: F811
+    pipelines(WITH_HIERARCHY)
+    gateway.choices = [
+        call("code-lead", "The command and its test."), call("coder", "Write the command."),
+        call("test-writer", "Write the test."), call("docs-writer", "Write notes."), DONE,
+    ]  # fmt: skip
+    gateway.answers = [read("README.md"), PROPOSAL, TESTED, DOCUMENTED]
+    cli.main()
+    # The second call of the inner team is its last one, so its supervisor is not asked again.
+    assert names(gateway) == [
+        "read", LEAD, INNER, f"{INNER}/coder", "check", INNER, f"{INNER}/test-writer", "check",
+        LEAD, "build/docs-writer", "check", LEAD, "review", "publish",
+    ]  # fmt: skip
+    assert "- code-lead: Leads the code and its tests" in asked(gateway, 0)
+    assert "It leads a team: coder, test-writer" in asked(gateway, 0)
+    assert "<assignment>\nThe command and its test.\n</assignment>" in asked(gateway, 1)
+    assert "<assignment>" not in asked(gateway, 0)
+    # The one above sees one result, and not who worked below.
+    above = asked(gateway, 3)
+    assert above.count("<result") == 1
+    assert "Add a section.\n\nAdd a test.\n\nChanged files: README.md, tests/a.py" in above
+    assert "calls_left: 2" in above
+    assert (
+        "- `code-lead`, 2 changed files: It is for code-lead.\n"
+        "  - `coder`, 1 changed file: It is for coder.\n"
+        "  - `test-writer`, 1 changed file: It is for test-writer.\n"
+        "  - End: The team used all its 2 calls.\n"
+        "- `docs-writer`, 1 changed file: It is for docs-writer.\n"
+        "- End: The criteria are met."
+    ) in gateway.pulls[0]["body"]
+
+
+def test_the_last_calls_of_two_teams_end_together(gateway, pipelines):  # noqa: F811
+    inside = {**INSIDE, "max_calls": 1}
+    pipelines(changed(WITH_HIERARCHY, build={"team": [inside, "docs-writer"], "max_calls": 1}))
+    gateway.choices = [call("code-lead"), call("coder")]
+    cli.main()
+    assert names(gateway) == ["read", LEAD, INNER, f"{INNER}/coder", "check", "review", "publish"]
+
+
+def test_a_team_inside_that_made_nothing_is_a_result(gateway, pipelines):  # noqa: F811
+    pipelines(WITH_HIERARCHY)
+    gateway.choices = [
+        call("code-lead"), call("nobody"), call("nobody"), call("docs-writer"), DONE,
+    ]  # fmt: skip
+    gateway.answers = [DOCUMENTED]
+    cli.main()
+    assert names(gateway)[1:4] == [LEAD, INNER, LEAD]
+    assert "It did not finish: The supervisor did not finish: " in asked(gateway, 3)
+    assert "- `code-lead`, did not finish: " in gateway.pulls[0]["body"]
+
+
+def test_the_problems_of_the_agents_reach_the_supervisor_above(gateway, pipelines):  # noqa: F811
+    pipelines(changed(WITH_HIERARCHY, build={"team": [{**INSIDE, "max_calls": 1}], "max_calls": 1}))
+    gateway.choices = [call("code-lead"), call("coder")]
+    gateway.answers = [NOTHING] * 3
+    with pytest.raises(SystemExit, match="coder: the model gave no valid answer in 3 attempts"):
+        cli.main()
+    assert names(gateway)[-2:] == ["check", "stop"]
+
+
+def test_a_stop_in_the_inner_team_is_not_paid_again(gateway, saved, pipelines, capsys, monkeypatch):  # noqa: F811
+    pipelines(WITH_HIERARCHY)
+    gateway.choices = [call("code-lead"), call("coder"), call("test-writer"), DONE]
+    gateway.answers = [read("README.md"), PROPOSAL, read("src/app.py")]
+    gateway.failing_tool = "get_file_contents"
+    gateway.tool_errors = [None, "GitHub is down"]
+    run_id = stop(capsys, "GitHub is down")
+    gateway.failing_tool = None
+    gateway.answers = [TESTED]
+    choices = len(gateway.choice_requests)
+    continue_run(monkeypatch, run_id)
+    assert f"from the step '{INNER}/test-writer'" in capsys.readouterr().out
+    assert len(gateway.choice_requests) == choices + 1
+
+
+def test_the_steps_of_a_hierarchy():
+    pipeline = read_pipeline(WITH_HIERARCHY)
+    assert {node.name: node.called_by for node in pipeline.nodes if node.called_by} == {
+        INNER: LEAD, f"{INNER}/coder": INNER, f"{INNER}/test-writer": INNER, "build/docs-writer": LEAD,
+        "check": LEAD,
+    }  # fmt: skip
+    assert pipeline.agents == ("lead", "code-lead", "coder", "test-writer", "docs-writer", "reviewer")
+    assert read_pipeline(pipeline.saved()) == as_saved(pipeline.saved()) == pipeline
+    assert pipeline.saved()["steps"][0] == HIERARCHY
+
+
+@pytest.mark.parametrize(
+    ("inside", "message"),
+    [
+        ({"team": ["coder", "lead"]}, "'lead' cannot be in its own team"),
+        ({"team": ["code-lead"]}, "'code-lead' cannot be in its own team"),
+        ({"team": [{"agent": "third", "team": ["coder"], "max_calls": 1}]}, "more than 2 supervisors"),
+        ({"team": []}, "code-lead: team: expected a list of agents"),
+        ({"max_calls": 9}, "code-lead: max_calls: must be between 1 and 8"),
+        ({"tools": []}, "'tools': unknown field"),
+        ({"agent": "docs-writer"}, "'docs-writer' is repeated"),
+        ({"agent": "done"}, "is what a supervisor answers"),
+    ],
+)
+def test_a_hierarchy_that_is_not_valid(inside, message):
+    with pytest.raises(AgentError, match=message):
+        read_pipeline(changed(WITH_HIERARCHY, build={"team": [{**INSIDE, **inside}, "docs-writer"]}))
+
+
 @pytest.mark.parametrize(
     ("fields", "message"),
     [
@@ -217,7 +327,7 @@ def test_the_command_cannot_choose_who_writes_in_a_team(gateway, pipelines):  # 
         ({"team": []}, "team: expected a list of agents"),
         ({"team": "coder"}, "team: expected a list of agents"),
         ({"team": [1]}, "team: expected up to 40 lowercase"),
-        ({"team": ["coder", "coder"]}, "an agent is repeated"),
+        ({"team": ["coder", "coder"]}, "'coder' is repeated"),
         ({"team": ["coder", "lead"]}, "'lead' cannot be in its own team"),
         ({"team": ["done"]}, "is what a supervisor answers"),
         ({"max_calls": None}, "max_calls: required field is missing"),

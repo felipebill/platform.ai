@@ -6,7 +6,7 @@ an earlier one. Our own steps are never in the file: `nodes` adds them, so nobod
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from hashlib import sha256
 from pathlib import Path
@@ -15,7 +15,7 @@ from typing import Any, Literal
 import yaml
 
 from .errors import AgentError, Refused
-from .guardrails import MAX_APPROVALS, MAX_PIPELINE_STEPS, MAX_REVIEWS, MAX_TEAM_CALLS
+from .guardrails import MAX_APPROVALS, MAX_PIPELINE_STEPS, MAX_REVIEWS, MAX_TEAM_CALLS, MAX_TEAM_DEPTH
 from .rules import MAX_VALUE, RULES
 
 Action = Literal[
@@ -45,6 +45,15 @@ DONE = "done"
 
 
 @dataclass(frozen=True)
+class Member:
+    """One agent of a team. With its own team, it is a supervisor too, and never works itself."""
+
+    agent: str
+    team: "tuple[Member, ...]" = ()
+    max_calls: int = 0
+
+
+@dataclass(frozen=True)
 class Step:
     """One step of the file. What its type does not have is empty."""
 
@@ -61,7 +70,7 @@ class Step:
     rule: str = ""
     value: int = 0
     # The agents that a supervisor can call, and how many times each time that the work comes to it.
-    team: tuple[str, ...] = ()
+    team: tuple[Member, ...] = ()
     max_calls: int = 0
 
     @property
@@ -82,18 +91,26 @@ class Node:
     kind: Kind
     # The step of the file that it belongs to. Ours before and after all of them have none.
     step: Step | None = None
-    # In the steps of a team, the agent that works.
-    member: str = ""
+    # In the steps of a team, who works, and the step of the supervisor that called it. The guardrails of
+    # the team have only the first supervisor, because they come after any agent.
+    member: Member | None = None
+    called_by: str | None = None
 
     @property
     def agent(self) -> str:
         """Who works in it. Empty in a step without a model."""
-        return self.member or (self.step.agent if self.step and self.kind == "model" else "")
+        if self.member:
+            return self.member.agent
+        return self.step.agent if self.step and self.kind == "model" else ""
 
     @property
-    def called_by(self) -> str | None:
-        """The step of the supervisor, in the ones where its team works."""
-        return self.step.name if self.step and self.step.team and self.name != self.step.name else None
+    def team(self) -> tuple[Member, ...]:
+        """Who the supervisor of this step can call."""
+        return (self.member or self.step).team if self.action == "choose" else ()
+
+    @property
+    def max_calls(self) -> int:
+        return (self.member or self.step).max_calls if self.action == "choose" else 0
 
 
 @dataclass(frozen=True)
@@ -106,7 +123,7 @@ class Pipeline:
         """For the state of the run, in the same format as the file."""
         steps = [{field: getattr(step, field) for field in _TYPES[step.type]} for step in self.steps]
         # A tuple would not be the same after it is saved.
-        steps = [{**step, "team": list(step["team"])} if "team" in step else step for step in steps]
+        steps = [{**step, "team": _saved_team(step["team"])} if "team" in step else step for step in steps]
         return {"name": self.name, "description": self.description, "steps": steps}
 
     @property
@@ -132,7 +149,7 @@ class Pipeline:
     @property
     def agents(self) -> tuple[str, ...]:
         """Each one once, in order."""
-        names = (name for step in self.steps for name in (step.agent, *step.team))
+        names = (name for step in self.steps for name in (step.agent, *_names(step.team)))
         return tuple(dict.fromkeys(name for name in names if name))
 
     @property
@@ -163,9 +180,8 @@ class Pipeline:
                     "check" if len(self.writers) == 1 else f"check-{step.name}", "check", "code", step
                 )
                 if step.team:
-                    # No name in a file can have a slash.
-                    team = (Node(f"{step.name}/{name}", "code", "model", step, name) for name in step.team)
-                    found += [Node(step.name, "choose", "model", step), *team, check]
+                    check = replace(check, called_by=step.name)
+                    found += [Node(step.name, "choose", "model", step), *_team_nodes(step), check]
                 else:
                     found += [Node(step.name, "code", "model", step), check]
         found.append(Node("publish", "publish", "code"))
@@ -176,8 +192,7 @@ class Pipeline:
     @property
     def max_steps(self) -> int:
         """More than any run can need. It only stops a mistake in our own code."""
-        # Each call of a team is three steps: who chooses, who works, and the guardrails.
-        once = len(self.nodes) + sum(3 * step.max_calls for step in self.steps)
+        once = len(self.nodes) + sum(_most_steps(step) for step in self.steps)
         return once * (1 + sum(step.max_rounds for step in self.steps)) + 1
 
     def node(self, name: str | None) -> Node | None:
@@ -239,7 +254,7 @@ def pipeline_of(state: Mapping[str, Any] | None) -> Pipeline | None:
 
 def as_saved(content: Mapping[str, Any]) -> Pipeline:
     """An old one, only to show it. It does not check it, because a rule can be new."""
-    steps = tuple(Step(**{**step, "team": tuple(step.get("team", ()))}) for step in content["steps"])
+    steps = tuple(Step(**{**step, "team": _members(step.get("team", ()))}) for step in content["steps"])
     return Pipeline(content["name"], content["description"], steps)
 
 
@@ -275,8 +290,10 @@ def _step(data: object, number: int) -> Step:
     if "writes" in fields and fields["writes"] not in ("plan", "change"):
         raise AgentError(f"{place}: writes: expected plan or change")
     if "team" in fields:
-        _check_team(fields, place)
-        fields = {**fields, "team": tuple(fields["team"])}
+        if fields["writes"] != "change":
+            raise AgentError(f"{place}: writes: a team can only write a change")
+        _check_team(fields, place, ())
+        fields = {**fields, "team": _members(fields["team"])}
     if "max_rounds" in fields:
         # In Python, `true` is a number too.
         if type(fields["max_rounds"]) is not int:
@@ -294,25 +311,78 @@ def _step(data: object, number: int) -> Step:
     return Step(**fields)
 
 
-def _check_team(fields: dict[str, Any], place: str) -> None:
-    if fields["writes"] != "change":
-        raise AgentError(f"{place}: writes: a team can only write a change")
+def _check_team(fields: dict[str, Any], place: str, above: tuple[str, ...]) -> None:
+    """`above` are the supervisors over this one, from the first."""
+    supervisors = (*above, fields["agent"])
+    if len(supervisors) > MAX_TEAM_DEPTH:
+        raise Refused(
+            f"{place}: team: there are more than {MAX_TEAM_DEPTH} supervisors, one inside the other"
+        )
     team = fields["team"]
     if not isinstance(team, list) or not team:
         raise AgentError(f"{place}: team: expected a list of agents")
-    for name in team:
-        # It becomes the name of a step.
-        _name(name, f"{place}: team")
-    if len(set(team)) != len(team):
-        raise AgentError(f"{place}: team: an agent is repeated")
-    if DONE in team:
-        raise Refused(f"{place}: team: {DONE!r} is what a supervisor answers when the work is ready")
-    if fields["agent"] in team:
-        raise Refused(f"{place}: team: {fields['agent']!r} cannot be in its own team")
     if type(fields["max_calls"]) is not int:
         raise AgentError(f"{place}: max_calls: expected an integer")
     if not 1 <= fields["max_calls"] <= MAX_TEAM_CALLS:
         raise Refused(f"{place}: max_calls: must be between 1 and {MAX_TEAM_CALLS}")
+    names = []
+    for member in team:
+        if isinstance(member, dict):
+            member = _mapping(member, ("agent", "team", "max_calls"), f"{place}: team")
+        # It becomes the name of a step.
+        name = _name(member["agent"] if isinstance(member, dict) else member, f"{place}: team")
+        if name == DONE:
+            raise Refused(f"{place}: team: {DONE!r} is what a supervisor answers when the work is ready")
+        if name in supervisors:
+            raise Refused(f"{place}: team: {name!r} cannot be in its own team")
+        if name in names:
+            raise AgentError(f"{place}: team: {name!r} is repeated")
+        names.append(name)
+        if isinstance(member, dict):
+            _check_team(member, f"{place}: {name}", supervisors)
+
+
+def _members(team: Iterable[Any]) -> tuple[Member, ...]:
+    """From the file: a name, or a supervisor with its own team."""
+    return tuple(
+        Member(one["agent"], _members(one["team"]), one["max_calls"])
+        if isinstance(one, dict)
+        else Member(one)
+        for one in team
+    )
+
+
+def _saved_team(team: tuple[Member, ...]) -> list[Any]:
+    return [
+        {"agent": one.agent, "team": _saved_team(one.team), "max_calls": one.max_calls}
+        if one.team
+        else one.agent
+        for one in team
+    ]
+
+
+def _names(team: tuple[Member, ...]) -> Iterator[str]:
+    for member in team:
+        yield member.agent
+        yield from _names(member.team)
+
+
+def _team_nodes(step: Step, name: str = "", team: tuple[Member, ...] | None = None) -> Iterator[Node]:
+    """The steps below a supervisor. Each name has the path to it, and no name in a file has a slash."""
+    caller = name or step.name
+    for member in step.team if team is None else team:
+        own = f"{caller}/{member.agent}"
+        action: Action = "choose" if member.team else "code"
+        yield Node(own, action, "model", step, member, caller)
+        if member.team:
+            yield from _team_nodes(step, own, member.team)
+
+
+def _most_steps(supervisor: Step | Member) -> int:
+    """Each call is who chooses, who works, and the guardrails. At the end, it can choose again."""
+    if not supervisor.team:
+        return 0
+    return supervisor.max_calls * (2 + max(1, *(_most_steps(one) for one in supervisor.team))) + 1
 
 
 def _check_order(steps: tuple[Step, ...]) -> None:

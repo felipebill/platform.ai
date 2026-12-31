@@ -186,7 +186,8 @@ def _approve(before: RunState, after: RunState | None) -> Texts:
 def _choose(before: RunState, after: RunState | None) -> Texts:
     if after is None:
         return [], []
-    call = after["calls"][-1]
+    # The first one that is new. After it, the supervisor above can have ended too.
+    call = after["calls"][len(before.get("calls", []))]
     if not call["agent"]:
         return [], [Part("The work of the team ended", call["reason"])]
     return [], [Part("Chose", call["agent"]), Part("Reason", call["reason"]), Part("Task", call["task"])]

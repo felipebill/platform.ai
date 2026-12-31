@@ -1,0 +1,22 @@
+# A team inside another one, for an issue with code, tests and documentation.
+# It is the most expensive one, because two supervisors are paid to choose.
+name: with-hierarchy
+description: A supervisor leads another one, with the code and the tests, and the writer of the documentation
+steps:
+  - name: build
+    type: supervisor
+    agent: lead
+    writes: change
+    team:
+      # This one is a supervisor too, with its own team and its own number of calls.
+      - agent: code-lead
+        team: [coder, test-writer]
+        max_calls: 3
+      - docs-writer
+    max_calls: 3
+  - name: review
+    type: review
+    agent: reviewer
+    back_to: build
+    max_rounds: 2
+    after_last: continue
